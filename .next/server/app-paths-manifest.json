@@ -1,5 +1,0 @@
-{
-  "/page": "app/page.js",
-  "/workspace/[workspaceId]/page": "app/workspace/[workspaceId]/page.js",
-  "/auth/welcome/page": "app/auth/welcome/page.js"
-}
