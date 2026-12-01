@@ -1,0 +1,6 @@
+{
+  "/auth/signin/page": "app/auth/signin/page.js",
+  "/auth/signup/page": "app/auth/signup/page.js",
+  "/workspace/[workspaceId]/page": "app/workspace/[workspaceId]/page.js",
+  "/auth/welcome/page": "app/auth/welcome/page.js"
+}

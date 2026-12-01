@@ -1,0 +1,14 @@
+{
+  "contexts/AuthContext.tsx -> ../lib/supabaseClient": {
+    "id": "contexts/AuthContext.tsx -> ../lib/supabaseClient",
+    "files": []
+  },
+  "contexts/AuthContext.tsx -> ../lib/supabaseService": {
+    "id": "contexts/AuthContext.tsx -> ../lib/supabaseService",
+    "files": []
+  },
+  "views/Auth/SignIn.tsx -> ../../lib/supabaseService": {
+    "id": "views/Auth/SignIn.tsx -> ../../lib/supabaseService",
+    "files": []
+  }
+}

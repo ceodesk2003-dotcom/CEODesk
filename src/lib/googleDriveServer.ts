@@ -1,0 +1,317 @@
+import { createSupabaseServerClient } from './supabaseServer';
+import { supabaseAdmin } from './supabaseAdmin';
+
+export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+export interface DriveConnectionRow {
+  id: string;
+  user_id: string;
+  google_email: string | null;
+  access_token: string;
+  refresh_token: string | null;
+  expiry_date: number | null;
+  scope: string;
+}
+
+export function getGoogleOAuthConfig(origin?: string) {
+  const clientId = process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
+  const redirectUri =
+    process.env.GOOGLE_REDIRECT_URI ||
+    (origin ? `${origin}/api/google-drive/callback` : 'http://localhost:3000/api/google-drive/callback');
+
+  if (!clientId || !clientSecret) {
+    throw new Error('Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET environment variables.');
+  }
+
+  return { clientId, clientSecret, redirectUri };
+}
+
+export function buildGoogleDriveAuthUrl(params: { state: string; origin: string }) {
+  const { clientId, redirectUri } = getGoogleOAuthConfig(params.origin);
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('redirect_uri', redirectUri);
+  url.searchParams.set('response_type', 'code');
+  // Strictly free-tier per-file / Picker scope only (no drive or drive.readonly)
+  url.searchParams.set('scope', GOOGLE_DRIVE_FILE_SCOPE);
+  url.searchParams.set('access_type', 'offline');
+  url.searchParams.set('prompt', 'consent');
+  url.searchParams.set('include_granted_scopes', 'false');
+  url.searchParams.set('state', params.state);
+  return url.toString();
+}
+
+export async function exchangeCodeForTokens(code: string, origin: string) {
+  const { clientId, clientSecret, redirectUri } = getGoogleOAuthConfig(origin);
+  const body = new URLSearchParams({
+    code,
+    client_id: clientId,
+    client_secret: clientSecret,
+    redirect_uri: redirectUri,
+    grant_type: 'authorization_code',
+  });
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error_description || data.error || 'Failed to exchange Google OAuth code.');
+  }
+  return data as {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+    scope?: string;
+    token_type?: string;
+  };
+}
+
+export async function refreshGoogleAccessToken(refreshToken: string) {
+  const { clientId, clientSecret } = getGoogleOAuthConfig();
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token',
+  });
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error_description || data.error || 'Failed to refresh Google Drive token.');
+  }
+  return data as {
+    access_token: string;
+    expires_in: number;
+    scope?: string;
+  };
+}
+
+export async function fetchGoogleAboutEmail(accessToken: string): Promise<string | null> {
+  try {
+    const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.user?.emailAddress || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAuthenticatedSupabaseUser(request?: any) {
+  // 1) Check Authorization header (Bearer <token>)
+  if (request) {
+    const authHeader =
+      typeof request.headers?.get === 'function'
+        ? request.headers.get('authorization')
+        : request.headers?.authorization;
+
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.substring(7).trim();
+      if (token) {
+        try {
+          const { data, error } = await supabaseAdmin.auth.getUser(token);
+          if (!error && data?.user) {
+            return data.user;
+          }
+        } catch {
+          // fallback to cookies
+        }
+      }
+    }
+  }
+
+  // 2) Fallback to cookies via createSupabaseServerClient
+  try {
+    const supabase = createSupabaseServerClient();
+    const { data, error } = await supabase.auth.getUser();
+    if (!error && data?.user) {
+      return data.user;
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+export async function getValidDriveTokenForUser(userId: string): Promise<{
+  accessToken: string;
+  connection: DriveConnectionRow;
+}> {
+  const { data, error } = await supabaseAdmin
+    .from('google_drive_connections')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new Error('Google Drive is not connected for this user.');
+  }
+
+  const connection = data as DriveConnectionRow;
+  const now = Date.now();
+  const expiresAt = Number(connection.expiry_date || 0);
+
+  // Refresh 60s before expiry
+  if (expiresAt > 0 && now < expiresAt - 60_000) {
+    return { accessToken: connection.access_token, connection };
+  }
+
+  if (!connection.refresh_token) {
+    throw new Error('Google Drive session expired. Please reconnect Google Drive.');
+  }
+
+  const refreshed = await refreshGoogleAccessToken(connection.refresh_token);
+  const newExpiry = Date.now() + Number(refreshed.expires_in || 3600) * 1000;
+
+  await supabaseAdmin
+    .from('google_drive_connections')
+    .update({
+      access_token: refreshed.access_token,
+      expiry_date: newExpiry,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId);
+
+  return {
+    accessToken: refreshed.access_token,
+    connection: {
+      ...connection,
+      access_token: refreshed.access_token,
+      expiry_date: newExpiry,
+    },
+  };
+}
+
+export async function listDriveFolderItems(accessToken: string, folderId: string) {
+  const escapedId = folderId.replace(/'/g, "\\'");
+  const url = new URL('https://www.googleapis.com/drive/v3/files');
+  url.searchParams.set('q', `'${escapedId}' in parents and trashed = false`);
+  url.searchParams.set(
+    'fields',
+    'files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink)'
+  );
+  url.searchParams.set('orderBy', 'folder,name');
+  url.searchParams.set('pageSize', '100');
+
+  const res = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || 'Failed to list Google Drive folder contents.');
+  }
+  return (data.files || []) as Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    iconLink?: string;
+  }>;
+}
+
+export async function createDriveSubfolder(
+  accessToken: string,
+  name: string,
+  parentFolderId?: string
+) {
+  const metadata: Record<string, unknown> = {
+    name,
+    mimeType: 'application/vnd.google-apps.folder',
+  };
+  if (parentFolderId) {
+    metadata.parents = [parentFolderId];
+  }
+
+  const res = await fetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,modifiedTime,webViewLink,iconLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(metadata),
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || 'Failed to create subfolder in Google Drive.');
+  }
+  return data;
+}
+
+export async function uploadFileToDriveFolder(
+  accessToken: string,
+  params: {
+    fileName: string;
+    mimeType: string;
+    bytes: ArrayBuffer;
+    parentFolderId?: string;
+  }
+) {
+  const boundary = `ceodesk_drive_${Date.now()}`;
+  const metadata: Record<string, unknown> = {
+    name: params.fileName,
+  };
+  if (params.parentFolderId) {
+    metadata.parents = [params.parentFolderId];
+  }
+
+  const encoder = new TextEncoder();
+  const part1 = encoder.encode(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(
+      metadata
+    )}\r\n--${boundary}\r\nContent-Type: ${params.mimeType || 'application/octet-stream'}\r\n\r\n`
+  );
+  const part2 = new Uint8Array(params.bytes);
+  const part3 = encoder.encode(`\r\n--${boundary}--`);
+
+  const body = new Uint8Array(part1.length + part2.length + part3.length);
+  body.set(part1, 0);
+  body.set(part2, part1.length);
+  body.set(part3, part1.length + part2.length);
+
+  const res = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,iconLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || 'Failed to upload file to Google Drive.');
+  }
+  return data;
+}
+
+export async function deleteDriveFile(accessToken: string, fileId: string) {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok && res.status !== 204) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error?.message || 'Failed to delete file from Google Drive.');
+  }
+}
