@@ -341,7 +341,7 @@ const SignUp = () => {
               variant="plain"
               size="sm"
               startDecorator={<ArrowBackIcon sx={{ fontSize: 15 }} />}
-              onClick={() => navigate('/auth/welcome')}
+              onClick={() => navigate('/')}
               sx={{
                 color: linearTokens.colors.textTertiary,
                 fontSize: '12px',

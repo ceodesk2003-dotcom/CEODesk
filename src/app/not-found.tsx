@@ -58,7 +58,7 @@ export default function NotFound() {
         The page you are looking for does not exist or has been moved.
       </p>
       <Link
-        href="/auth/welcome"
+        href="/"
         style={{
           display: 'inline-block',
           backgroundColor: '#ffffff',

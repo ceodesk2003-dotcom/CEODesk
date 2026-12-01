@@ -146,7 +146,7 @@ function SignIn() {
               variant="plain"
               size="sm"
               startDecorator={<ArrowBackIcon sx={{ fontSize: 15 }} />}
-              onClick={() => navigate('/auth/welcome')}
+              onClick={() => navigate('/')}
               sx={{
                 color: '#8a8f98',
                 fontSize: '12px',

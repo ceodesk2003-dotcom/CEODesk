@@ -1,7 +1,5 @@
-'use client';
-
-import Welcome from '@/views/Auth/Welcome';
+import { redirect } from 'next/navigation';
 
 export default function WelcomePage() {
-  return <Welcome />;
+  redirect('/');
 }
