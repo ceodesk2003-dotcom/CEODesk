@@ -1,7 +1,5 @@
-'use client';
-
-import ForgotPassword from '@/views/Auth/ForgotPassword';
+import { redirect } from 'next/navigation';
 
 export default function ForgotPasswordPage() {
-  return <ForgotPassword />;
+  redirect('/auth/signin');
 }
