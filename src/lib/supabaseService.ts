@@ -13,6 +13,10 @@ export async function createUser(userData) {
     email: userData.email,
     password: userData.password,
     options: {
+      emailRedirectTo:
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/auth/callback`
+          : 'https://ceodesk.space/auth/callback',
       data: {
         first_name: userData.firstname,
         last_name: userData.lastname,
