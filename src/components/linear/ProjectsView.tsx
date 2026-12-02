@@ -207,16 +207,31 @@ export default function ProjectsView({
     }
   };
 
+  const isAdminScoped = capabilities?.role === 'admin';
+  const totalActiveIssues = issues.filter((i) => i.status !== 'done' && i.status !== 'canceled').length;
+  const totalSolvedIssues = issues.filter((i) => i.status === 'done').length;
+  const totalLifetimeIssues = totalActiveIssues + totalSolvedIssues;
+
+  const totalErrors = issues.filter((i) => i.issue_type === 'bug' && i.status !== 'done' && i.status !== 'canceled').length;
+  const totalSolvedErrors = issues.filter((i) => i.issue_type === 'bug' && i.status === 'done').length;
+  const totalLifetimeErrors = totalErrors + totalSolvedErrors;
+
+  const totalBlocked = issues.filter((i) => i.status === 'blocked').length;
+
   return (
     <Box sx={{ flex: 1, overflowY: 'auto', p: 3, bgcolor: linearTokens.colors.canvas }}>
       {/* Header */}
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 3 }}>
         <Box>
           <Typography level="title-lg" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-            Projects & Team Ownership
+            {isAdminScoped ? 'Team Dashboard' : 'Projects & Team Ownership'}
           </Typography>
           <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-            {capabilities?.isOverviewOnly
+            {isAdminScoped
+              ? departments.length > 0
+                ? `Executive overview for ${departments.map((d) => d.name).join(', ')} — projects, owners, errors, and blockers.`
+                : 'Executive overview for your assigned teams — projects, owners, errors, and blockers.'
+              : capabilities?.isOverviewOnly
               ? 'Executive overview across teams, owners, active errors, and blockers.'
               : 'Live rollup of active projects, owners, errors, and blockers across teams.'}
           </Typography>
@@ -238,6 +253,64 @@ export default function ProjectsView({
         )}
       </Box>
 
+      {/* Executive Summary Strip */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)' },
+          gap: 1.5,
+          mb: 3,
+        }}
+      >
+        {[
+          {
+            label: isAdminScoped ? 'My Teams' : 'Teams',
+            value: departments.length,
+            sub: `${visibleProjects.length} active project${visibleProjects.length === 1 ? '' : 's'}`,
+            color: linearTokens.colors.textPrimary,
+          },
+          {
+            label: 'Active Tasks',
+            value: totalActiveIssues,
+            sub: `${totalSolvedIssues} solved · ${totalLifetimeIssues} total`,
+            color: linearTokens.colors.status.in_progress.color,
+          },
+          {
+            label: 'Open Errors',
+            value: totalErrors,
+            sub: `${totalSolvedErrors} fixed · ${totalLifetimeErrors} total`,
+            color: linearTokens.colors.status.blocked.color,
+          },
+          {
+            label: 'Blocked',
+            value: totalBlocked,
+            sub: totalBlocked === 0 ? 'All clear' : 'Needs attention',
+            color: linearTokens.colors.status.todo.color,
+          },
+        ].map((stat) => (
+          <Box
+            key={stat.label}
+            sx={{
+              px: 1.75,
+              py: 1.25,
+              borderRadius: linearTokens.radii.sm,
+              bgcolor: linearTokens.colors.subtle,
+              border: `1px solid ${linearTokens.colors.borderSubtle}`,
+            }}
+          >
+            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, fontSize: '11px', mb: 0.35 }}>
+              {stat.label}
+            </Typography>
+            <Typography sx={{ color: stat.color, fontSize: '20px', fontWeight: 600, lineHeight: 1.2 }}>
+              {stat.value}
+            </Typography>
+            <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontSize: '10.5px', mt: 0.4 }}>
+              {stat.sub}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+
       {visibleProjects.length === 0 ? (
         <Box sx={{ py: 4, textAlign: 'center' }}>
           <Typography level="body-sm" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
@@ -253,9 +326,10 @@ export default function ProjectsView({
             const dept = project.department_id ? deptMap[project.department_id] : null;
             const lead = project.lead_id ? memberMap[project.lead_id] : null;
             const projectIssues = issues.filter((i) => i.project_id === project.id);
-            const activeCount = projectIssues.filter((i) => i.status === 'in_progress' || i.status === 'todo').length;
+            const activeCount = projectIssues.filter((i) => i.status !== 'done' && i.status !== 'canceled').length;
+            const solvedCount = projectIssues.filter((i) => i.status === 'done').length;
             const blockedCount = projectIssues.filter((i) => i.status === 'blocked').length;
-            const errorCount = projectIssues.filter((i) => i.issue_type === 'bug' && i.status !== 'done').length;
+            const errorCount = projectIssues.filter((i) => i.issue_type === 'bug' && i.status !== 'done' && i.status !== 'canceled').length;
 
             // Assigned members on this project (fallback to active issue owners if none explicitly assigned)
             const assignedIds: string[] = project.memberIds && project.memberIds.length > 0
@@ -370,7 +444,7 @@ export default function ProjectsView({
                       Lead: {lead ? (lead.name || lead.email) : 'Unassigned'}
                     </Typography>
                     <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                      {activeCount} active
+                      {activeCount} active · {solvedCount} solved ({activeCount + solvedCount} total)
                     </Typography>
                     {activeOwners.length > 0 && (
                       <Box

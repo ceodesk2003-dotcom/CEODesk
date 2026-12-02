@@ -84,6 +84,7 @@ export default function LinearShell() {
   const { currentWorkspace, currentUser, capabilities, signOut } = useAuth();
   const navigate = useNavigate();
   const ceoMode = capabilities?.role === 'ceo';
+  const adminMode = capabilities?.role === 'admin';
   const [modLabel, setModLabel] = useState<'Cmd' | 'Ctrl'>('Cmd');
   useEffect(() => {
     setModLabel(getModKeyLabel());
@@ -309,6 +310,49 @@ export default function LinearShell() {
   const currentMemberRecord = members.find((m) => m.uid === currentUid);
   const myTeamNames: string[] = currentMemberRecord?.departmentNames || (currentMemberRecord?.departmentName ? [currentMemberRecord.departmentName] : []);
   const myTeamLabel = myTeamNames.length > 0 ? myTeamNames.join(', ') : null;
+
+  // Scope Admin ("CEO of their team(s)") strictly to the teams they belong to
+  const myDepartmentIds: string[] = currentMemberRecord?.departmentIds || (currentMemberRecord?.departmentId ? [currentMemberRecord.departmentId] : []);
+  const visibleDepartments = adminMode
+    ? departments.filter((d) => myDepartmentIds.includes(d.id))
+    : departments;
+  const visibleProjects = adminMode
+    ? projects.filter(
+        (p) =>
+          (p.department_id && myDepartmentIds.includes(p.department_id)) ||
+          (Array.isArray(p.memberIds) && p.memberIds.includes(currentUid))
+      )
+    : projects;
+  const visibleProjectIdSet = new Set(visibleProjects.map((p) => p.id));
+  const visibleIssues = adminMode
+    ? issues.filter(
+        (i) =>
+          (i.department_id && myDepartmentIds.includes(i.department_id)) ||
+          (i.departmentId && myDepartmentIds.includes(i.departmentId)) ||
+          (i.project_id && visibleProjectIdSet.has(i.project_id)) ||
+          (i.projectId && visibleProjectIdSet.has(i.projectId)) ||
+          i.assignee_id === currentUid ||
+          i.ownerUid === currentUid ||
+          i.created_by === currentUid ||
+          i.createdByUid === currentUid
+      )
+    : issues;
+  const visibleMembers = adminMode
+    ? members.filter((m) => {
+        if (m.uid === currentUid) return true;
+        const mDepts: string[] = m.departmentIds || (m.departmentId ? [m.departmentId] : []);
+        return mDepts.some((did) => myDepartmentIds.includes(did));
+      })
+    : members;
+
+  // Ensure admin's selectedDepartment stays within their own teams
+  useEffect(() => {
+    if (adminMode && visibleDepartments.length > 0) {
+      if (!selectedDepartment || !myDepartmentIds.includes(selectedDepartment.id)) {
+        setSelectedDepartment(visibleDepartments[0]);
+      }
+    }
+  }, [adminMode, visibleDepartments.length, selectedDepartment?.id]);
 
   const handleCreateTeam = async (teamNameInput?: string) => {
     const finalName = (teamNameInput ?? newTeamName).trim();
@@ -630,11 +674,11 @@ export default function LinearShell() {
             onClick={() => setActiveView('notifications')}
           />
 
-          {/* CEO-First Management Radar */}
-          {ceoMode && (
+          {/* Executive Rollup Radar (CEO = Workspace-wide, Admin = Team-scoped) */}
+          {(ceoMode || adminMode) && (
             <SidebarItem
               icon={<FolderOutlinedIcon sx={{ fontSize: 16 }} />}
-              label="Projects & Rollup"
+              label={ceoMode ? 'Projects & Rollup' : 'Team Dashboard'}
               shortcut={`${modLabel}+P`}
               active={activeView === 'projects'}
               onClick={() => setActiveView('projects')}
@@ -686,7 +730,7 @@ export default function LinearShell() {
               >
                 TEAMS
               </Typography>
-              {capabilities?.canManageWorkspace && (
+              {ceoMode && capabilities?.canManageWorkspace && (
                 <Tooltip title="Create Team">
                   <IconButton
                     size="sm"
@@ -715,23 +759,23 @@ export default function LinearShell() {
                     </Box>
                   ))}
                 </Box>
-              ) : departments.length === 0 ? (
+              ) : visibleDepartments.length === 0 ? (
                 <Typography
                   level="body-xs"
-                  onClick={() => capabilities?.canManageWorkspace && setShowCreateTeamModal(true)}
+                  onClick={() => ceoMode && capabilities?.canManageWorkspace && setShowCreateTeamModal(true)}
                   sx={{
                     px: 1,
                     py: 0.5,
                     color: linearTokens.colors.textMuted,
                     fontSize: linearTokens.typography.fontSize.mini,
-                    cursor: capabilities?.canManageWorkspace ? 'pointer' : 'default',
-                    '&:hover': capabilities?.canManageWorkspace ? { color: linearTokens.colors.textSecondary } : {},
+                    cursor: ceoMode && capabilities?.canManageWorkspace ? 'pointer' : 'default',
+                    '&:hover': ceoMode && capabilities?.canManageWorkspace ? { color: linearTokens.colors.textSecondary } : {},
                   }}
                 >
-                  {capabilities?.canManageWorkspace ? '+ Create first team' : 'No teams yet'}
+                  {ceoMode && capabilities?.canManageWorkspace ? '+ Create first team' : adminMode ? 'No teams assigned' : 'No teams yet'}
                 </Typography>
               ) : (
-                departments.map((dept) => {
+                visibleDepartments.map((dept) => {
                   const isExpanded = !!expandedTeamIds[dept.id];
                   const isMemberOfTeam = (currentMemberRecord?.departmentIds || []).includes(dept.id);
                   const isCurrentTeam = selectedDepartment?.id === dept.id && activeView === 'teamview';
@@ -780,7 +824,7 @@ export default function LinearShell() {
                           />
                         </Box>
 
-                        {capabilities?.canManageWorkspace && (
+                        {ceoMode && capabilities?.canManageWorkspace && (
                           <>
                             <Tooltip title="Rename Team">
                               <IconButton
@@ -1142,11 +1186,11 @@ export default function LinearShell() {
               initialTypeFilter="all"
               initialProjectId={selectedProjectFilter}
               initialIssueId={selectedIssueFromNotification}
-              initialScope={ceoMode || capabilities?.role === 'admin' ? issueScope : undefined}
-              projects={projects}
-              departments={departments}
-              members={members}
-              externalIssues={issues}
+              initialScope={ceoMode || adminMode ? issueScope : undefined}
+              projects={visibleProjects}
+              departments={visibleDepartments}
+              members={visibleMembers}
+              externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
               onIssueDeleted={(deletedId) => {
                 setIssues((prev) => {
@@ -1165,10 +1209,10 @@ export default function LinearShell() {
             <IssuesWorkspace
               initialTypeFilter="bug"
               initialProjectId={selectedProjectFilter}
-              projects={projects}
-              departments={departments}
-              members={members}
-              externalIssues={issues}
+              projects={visibleProjects}
+              departments={visibleDepartments}
+              members={visibleMembers}
+              externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
               onIssueDeleted={(deletedId) => {
                 setIssues((prev) => {
@@ -1185,10 +1229,10 @@ export default function LinearShell() {
 
           {activeView === 'projects' && (
             <ProjectsView
-              projects={projects}
-              departments={departments}
-              members={members}
-              externalIssues={issues}
+              projects={visibleProjects}
+              departments={visibleDepartments}
+              members={visibleMembers}
+              externalIssues={visibleIssues}
               onOpenProjectIssues={(projectId) => {
                 setSelectedProjectFilter(projectId);
                 setActiveView('issues');
@@ -1202,7 +1246,7 @@ export default function LinearShell() {
           )}
 
           {activeView === 'eod' && (
-            <EodReportsView departments={departments} members={members} />
+            <EodReportsView departments={visibleDepartments} members={visibleMembers} />
           )}
 
           {activeView === 'teamview' && (
@@ -1210,10 +1254,10 @@ export default function LinearShell() {
               department={selectedDepartment}
               initialTab={teamTab}
               onTabChange={setTeamTab}
-              departments={departments}
-              members={members}
-              projects={projects}
-              issues={issues}
+              departments={visibleDepartments}
+              members={visibleMembers}
+              projects={visibleProjects}
+              issues={visibleIssues}
               onOpenProjectIssues={(projectId) => {
                 setSelectedProjectFilter(projectId);
                 setActiveView('issues');
@@ -1244,8 +1288,8 @@ export default function LinearShell() {
 
           {activeView === 'channels' && (
             <CompanyChannels
-              departments={departments}
-              projects={projects}
+              departments={visibleDepartments}
+              projects={visibleProjects}
               selectedDepartment={selectedDepartment}
               selectedProject={selectedProject}
               onSelectDepartment={setSelectedDepartment}
@@ -1262,9 +1306,9 @@ export default function LinearShell() {
           {activeView === 'documents' && (
             <Box sx={{ flex: 1, overflow: 'auto' }}>
               <DriveDocumentManager
-                departments={departments}
-                projects={projects}
-                members={members}
+                departments={visibleDepartments}
+                projects={visibleProjects}
+                members={visibleMembers}
                 activeDepartment={selectedDepartment}
                 activeProject={selectedProject}
               />
@@ -1274,8 +1318,8 @@ export default function LinearShell() {
           {activeView === 'team' && (
             <Box sx={{ flex: 1, overflow: 'auto', p: 3 }}>
               <TeamManagement
-                initialMembers={members}
-                initialDepartments={departments}
+                initialMembers={visibleMembers}
+                initialDepartments={visibleDepartments}
                 initialInvitations={invitations}
                 onOpenCreateTeam={() => setShowCreateTeamModal(true)}
                 onOpenInvite={() => setShowTeammateModal(true)}

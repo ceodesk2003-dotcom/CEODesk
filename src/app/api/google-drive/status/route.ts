@@ -79,7 +79,9 @@ export async function GET(request: NextRequest) {
 
     const userDeptIds = new Set((deptRows || []).map((r: any) => r.department_id).filter(Boolean));
     const userProjIds = new Set((projRows || []).map((r: any) => r.project_id).filter(Boolean));
-    const isAdmin = wsMember?.role === 'owner' || wsMember?.role === 'admin';
+    // Only workspace owner / CEO gets unrestricted access across all teams & projects;
+    // team admins are scoped to their own teams/projects + company-wide docs.
+    const isAdmin = wsMember?.role === 'owner' || wsMember?.role === 'ceo';
 
     const projDeptMap: Record<string, string> = {};
     (allProjects || []).forEach((p: any) => {

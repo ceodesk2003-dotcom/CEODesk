@@ -394,7 +394,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         if (depts.length > 0) {
           setUserDepartmentIds((prev) => Array.from(new Set([...prev, ...depts])));
         }
-        if (me.role === 'owner' || me.role === 'admin') {
+        if (me.role === 'owner' || me.role === 'ceo') {
           setIsWorkspaceAdmin(true);
         }
       }

@@ -219,13 +219,25 @@ export default function EodReportsView({
     }
   };
 
+  const visibleDeptIds = useMemo(
+    () => new Set(departments.map((d) => d.id)),
+    [departments]
+  );
+  const isAdminScoped = capabilities?.role === 'admin';
+
   const visibleReports = useMemo(() => {
     return reports.filter((r) => {
+      if (isAdminScoped && r.user_id !== uid) {
+        // Admin only sees EOD reports for teams they belong to
+        if (!r.department_id || !visibleDeptIds.has(r.department_id)) {
+          return false;
+        }
+      }
       if (dateScope === 'today' && r.report_date !== todayStr) return false;
       if (teamFilter !== 'all' && r.department_id !== teamFilter) return false;
       return true;
     });
-  }, [reports, dateScope, todayStr, teamFilter]);
+  }, [reports, dateScope, todayStr, teamFilter, isAdminScoped, uid, visibleDeptIds]);
 
   return (
     <Box

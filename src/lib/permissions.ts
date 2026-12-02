@@ -41,7 +41,7 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
     canComment: true,
     canUseGodsEye: true,
     canManageWorkspace: true,
-    defaultView: 'issues',
+    defaultView: 'projects',
     defaultIssueScope: 'all',
   },
   member: {
