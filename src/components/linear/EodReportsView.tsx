@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Avatar,
   Box,
@@ -27,6 +27,7 @@ import {
   subscribeToWorkspaceEodReports,
 } from '../../lib/supabaseService';
 import { ListRowsSkeleton } from './ShimmerSkeleton';
+import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 
 const MOOD_META = {
   on_track: {
@@ -52,9 +53,11 @@ const MOOD_META = {
 export default function EodReportsView({
   departments = [],
   members = [],
+  highlightSnippet = null,
 }: {
   departments?: any[];
   members?: any[];
+  highlightSnippet?: string | null;
 }) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const [reports, setReports] = useState<any[]>([]);
@@ -72,6 +75,26 @@ export default function EodReportsView({
   const [deleting, setDeleting] = useState(false);
   const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
   const [teamFilter, setTeamFilter] = useState<string>('all');
+  const highlightedEodRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!highlightSnippet || reports.length === 0) return;
+    const hasMatchInToday = reports.some(
+      (r) =>
+        r.report_date === todayStr &&
+        matchesHighlightSnippet(
+          [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
+          highlightSnippet
+        )
+    );
+    if (!hasMatchInToday) {
+      setDateScope('all');
+    }
+    const t = setTimeout(() => {
+      highlightedEodRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    return () => clearTimeout(t);
+  }, [highlightSnippet, reports, todayStr]);
 
   const uid = currentUser?.uid || currentUser?.id;
   const isManagerView = Boolean(capabilities?.canManageWorkspace);
@@ -453,19 +476,30 @@ export default function EodReportsView({
                 r.created_at &&
                 new Date(r.updated_at).getTime() - new Date(r.created_at).getTime() > 2000;
 
+              const isHighlighted = matchesHighlightSnippet(
+                [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
+                highlightSnippet
+              );
               return (
                 <Box
                   key={r.id}
+                  ref={isHighlighted ? highlightedEodRef : undefined}
                   sx={{
                     px: 1,
                     py: 1.5,
                     borderRadius: linearTokens.radii.sm,
-                    bgcolor: linearTokens.colors.cardSurface,
+                    bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.09)' : linearTokens.colors.cardSurface,
+                    border: isHighlighted
+                      ? '1px solid rgba(129, 140, 248, 0.30)'
+                      : '1px solid transparent',
+                    boxShadow: isHighlighted
+                      ? '0 0 12px rgba(129, 140, 248, 0.08)'
+                      : 'none',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 1,
-                    transition: 'background-color 0.15s ease',
-                    '&:hover': { bgcolor: linearTokens.colors.hover },
+                    transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
+                    '&:hover': { bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.12)' : linearTokens.colors.hover },
                   }}
                 >
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>

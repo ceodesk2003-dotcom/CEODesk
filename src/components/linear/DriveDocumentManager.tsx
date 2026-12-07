@@ -46,6 +46,9 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import TopicRoundedIcon from '@mui/icons-material/TopicRounded';
 import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabaseClient';
 import { getDepartments, getProjects } from '../../lib/supabaseService';
@@ -66,6 +69,7 @@ export interface DriveDocumentManagerProps {
   members?: any[];
   activeDepartment?: any | null;
   activeProject?: any | null;
+  highlightDocName?: string | null;
 }
 
 interface LinkedDriveItem {
@@ -278,6 +282,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   members: membersProp,
   activeDepartment: activeDepartmentProp,
   activeProject: activeProjectProp,
+  highlightDocName = null,
 }) => {
   const { user, currentWorkspace } = useAuth();
   const workspaceId = currentWorkspace?.id || 'default';
@@ -290,6 +295,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [links, setLinks] = useState<LinkedDriveItem[]>([]);
   const [folderItems, setFolderItems] = useState<DriveFileEntry[]>([]);
+  const [folderRestricted, setFolderRestricted] = useState(false);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbNode[]>([
     { id: null, name: 'Linked Google Drive' },
   ]);
@@ -352,6 +358,20 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [addLinkProjectId, setAddLinkProjectId] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const aiPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const [aiDocsByRef, setAiDocsByRef] = useState<
+    Record<
+      string,
+      {
+        id: string;
+        indexing_status: 'not_indexed' | 'processing' | 'indexed' | 'failed';
+        total_pages?: number;
+        error_message?: string | null;
+      }
+    >
+  >({});
+  const [indexingDocId, setIndexingDocId] = useState<string | null>(null);
+  const [uploadingAiPdf, setUploadingAiPdf] = useState(false);
   const currentFolder = breadcrumbs[breadcrumbs.length - 1];
   const activeFolderId = currentFolder?.id || null;
 
@@ -480,8 +500,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     return headers;
   }, []);
 
-  const loadStatus = useCallback(async () => {
-    setLoading(true);
+  const loadStatus = useCallback(async (options?: { silent?: boolean }) => {
+    if (!options?.silent) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const headers = await getAuthHeaders();
@@ -505,6 +527,27 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       if (typeof data.isAdmin === 'boolean') {
         setIsWorkspaceAdmin(data.isAdmin);
       }
+
+      // Fetch AI indexing statuses for GodsEye (only when a real workspace is selected)
+      if (workspaceId && workspaceId !== 'default') {
+        try {
+          const aiRes = await fetch(
+            `/api/ai/ingest?workspaceId=${encodeURIComponent(workspaceId)}`,
+            { headers, credentials: 'include', cache: 'no-store' }
+          );
+          if (aiRes.ok) {
+            const aiData = await aiRes.json();
+            const map: Record<string, any> = {};
+            (aiData.documents || []).forEach((d: any) => {
+              if (d.source_ref) map[d.source_ref] = d;
+              if (d.document_name) map[`name:${d.document_name}`] = d;
+            });
+            setAiDocsByRef(map);
+          }
+        } catch {
+          // Non-fatal if AI tables not yet queried
+        }
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load Google Drive.');
     } finally {
@@ -515,6 +558,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const loadFolderContents = useCallback(
     async (folderId: string) => {
       setFolderLoading(true);
+      setFolderRestricted(false);
       setErrorMsg(null);
       try {
         const headers = await getAuthHeaders();
@@ -525,6 +569,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to list folder contents.');
         setFolderItems(Array.isArray(data.files) ? data.files : []);
+        setFolderRestricted(Boolean(data.isRestricted));
       } catch (err: any) {
         setErrorMsg(err?.message || 'Could not load folder contents.');
       } finally {
@@ -553,10 +598,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (activeFolderId && connected) {
+    if (activeFolderId) {
       loadFolderContents(activeFolderId);
     }
-  }, [activeFolderId, connected, loadFolderContents]);
+  }, [activeFolderId, loadFolderContents]);
 
   const handleConnectDrive = () => {
     const returnTo =
@@ -665,7 +710,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   body: JSON.stringify({ workspaceId, items: picked }),
                 });
                 if (saveRes.ok) {
-                  await loadStatus();
+                  await loadStatus({ silent: true });
                   setSuccessMsg(`✓ Linked ${picked.length} item${picked.length > 1 ? 's' : ''} from Google Drive.`);
                 } else {
                   const errData = await saveRes.json().catch(() => ({}));
@@ -737,7 +782,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             }],
           }),
         });
-        await loadStatus();
+        await loadStatus({ silent: true });
       }
       setSuccessMsg(`✓ Uploaded "${file.name}" to Google Drive.`);
     } catch (err: any) {
@@ -794,7 +839,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             }],
           }),
         });
-        await loadStatus();
+        await loadStatus({ silent: true });
       }
       setSuccessMsg(`✓ Created folder "${folderName}" in Google Drive.`);
     } catch (err: any) {
@@ -822,14 +867,24 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         headers,
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to remove item.');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to remove item.');
+      }
 
       const targetName = deleteTarget.name;
+      const deletedLinkId = deleteTarget.linkId;
+      const deletedFileId = deleteTarget.id;
       setDeleteTarget(null);
+
       if (activeFolderId) {
-        await loadFolderContents(activeFolderId);
-      } else {
-        await loadStatus();
+        setFolderItems((prev) => prev.filter((f) => f.id !== deletedFileId));
+      } else if (deletedLinkId) {
+        setLinks((prev) => prev.filter((l) => l.id !== deletedLinkId));
+      }
+
+      if (!activeFolderId) {
+        loadStatus({ silent: true });
       }
       setSuccessMsg(
         isRootLink
@@ -848,6 +903,117 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     navigator.clipboard.writeText(item.webViewLink);
     setCopiedId(item.id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleIndexDrivePdf = async (entry: DriveFileEntry) => {
+    const refKey = entry.linkId || entry.id;
+    setIndexingDocId(entry.id);
+    setErrorMsg(null);
+    setAiDocsByRef((prev) => ({
+      ...prev,
+      [refKey]: { id: prev[refKey]?.id || '', indexing_status: 'processing' },
+    }));
+
+    try {
+      const headers = await getAuthHeaders('application/json');
+      const res = await fetch('/api/ai/ingest', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          workspaceId,
+          linkId: entry.linkId || null,
+          driveFileId: entry.id,
+          documentName: entry.name,
+          mimeType: entry.mimeType,
+          visibility: entry.visibility || 'company',
+          departmentId: entry.departmentId || null,
+          projectId: entry.projectId || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to index PDF for GodsEye.');
+      }
+
+      setAiDocsByRef((prev) => ({
+        ...prev,
+        [refKey]: {
+          id: data.documentId,
+          indexing_status: 'indexed',
+          total_pages: data.totalPages,
+          error_message: null,
+        },
+      }));
+      setSuccessMsg(
+        `✓ Indexed "${entry.name}" for GodsEye (${data.totalPages} page${data.totalPages === 1 ? '' : 's'}).`
+      );
+    } catch (err: any) {
+      setAiDocsByRef((prev) => ({
+        ...prev,
+        [refKey]: {
+          id: prev[refKey]?.id || '',
+          indexing_status: 'failed',
+          error_message: err?.message || 'Indexing failed',
+        },
+      }));
+      setErrorMsg(err?.message || 'Failed to index PDF for GodsEye.');
+    } finally {
+      setIndexingDocId(null);
+    }
+  };
+
+  const handleDirectAiPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingAiPdf(true);
+    setErrorMsg(null);
+    try {
+      const targetVisibility =
+        structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
+      const targetDeptId =
+        structureTab === 'teams' && selectedTeamFilter !== 'all'
+          ? selectedTeamFilter
+          : myDepartments[0]?.id || '';
+      const targetProjId =
+        structureTab === 'projects' && selectedProjectFilter !== 'all'
+          ? selectedProjectFilter
+          : myProjects[0]?.id || '';
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('workspaceId', workspaceId);
+      formData.append('visibility', targetVisibility);
+      if (targetVisibility === 'team' && targetDeptId) {
+        formData.append('departmentId', targetDeptId);
+      }
+      if (targetVisibility === 'project' && targetProjId) {
+        formData.append('projectId', targetProjId);
+      }
+
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/ai/ingest', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to ingest PDF for GodsEye.');
+      }
+
+      await loadStatus({ silent: true });
+      setSuccessMsg(
+        `✓ Indexed "${file.name}" for GodsEye (${data.totalPages} page${data.totalPages === 1 ? '' : 's'}, ${data.vectorsInserted} vector${data.vectorsInserted === 1 ? '' : 's'}).`
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to index PDF.');
+    } finally {
+      setUploadingAiPdf(false);
+      if (aiPdfInputRef.current) aiPdfInputRef.current.value = '';
+    }
   };
 
   // Move / Permissions modal handler
@@ -890,7 +1056,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to update document structure.');
 
-      await loadStatus();
+      await loadStatus({ silent: true });
       setMoveModalOpen(false);
       const destName = VISIBILITY_CONFIG[moveVisibility]?.label || 'Workspace';
       setSuccessMsg(`✓ Updated access to "${destName}".`);
@@ -981,7 +1147,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         throw new Error(data.error || 'Failed to save Drive link.');
       }
       resetAddLinkModal();
-      await loadStatus();
+      await loadStatus({ silent: true });
       setSuccessMsg(`✓ Added "${finalTitle}" to Workspace Documents.`);
     } catch (err: any) {
       setLinkCheckError(err?.message || 'Could not save Drive link.');
@@ -2122,6 +2288,31 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             style={{ display: 'none' }}
             onChange={handleUploadChange}
           />
+          <input
+            ref={aiPdfInputRef}
+            type="file"
+            accept=".pdf,.txt,.md,.markdown,.py,.json,.csv,.ts,.tsx,.js,.jsx,.sql,.yaml,.yml"
+            style={{ display: 'none' }}
+            onChange={handleDirectAiPdfUpload}
+          />
+
+          <Button
+            size="sm"
+            loading={uploadingAiPdf}
+            onClick={() => aiPdfInputRef.current?.click()}
+            startDecorator={<AutoAwesomeOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
+            sx={{
+              bgcolor: '#ffffff',
+              color: '#000000',
+              fontWeight: 600,
+              fontSize: '0.78rem',
+              border: 'none',
+              borderRadius: linearTokens.radii.sm,
+              '&:hover': { bgcolor: '#e6e6e6' },
+            }}
+          >
+            Index File for GodsEye
+          </Button>
 
           <Button
             size="sm"
@@ -2761,7 +2952,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               {searchQuery
                 ? 'No matching files found'
                 : activeFolderId
-                ? 'This folder is empty'
+                ? folderRestricted
+                  ? 'Folder access restricted'
+                  : 'This folder is empty'
                 : structureTab === 'teams'
                 ? myDepartments.length === 0
                   ? 'You are not assigned to any team yet'
@@ -2780,7 +2973,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               {searchQuery
                 ? `No documents matching "${searchQuery}". Clear your search query to view all items.`
                 : activeFolderId
-                ? 'Upload files or create subfolders inside this Drive folder.'
+                ? folderRestricted
+                  ? 'This folder is private in Google Drive. Change General access to "Anyone with the link" in Google Drive or pick it via "Select from Drive" to browse its contents here.'
+                  : 'Upload files or create subfolders inside this Drive folder.'
                 : structureTab === 'teams' && myDepartments.length === 0
                 ? 'Team documents are restricted to team members. Once you are added to a team, documents will appear here.'
                 : structureTab === 'projects' && myProjects.length === 0
@@ -2827,20 +3022,34 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         ) : (
           displayedEntries.map((entry) => {
             const isFolder = entry.mimeType === 'application/vnd.google-apps.folder';
+            const lowerName = entry.name.toLowerCase();
+            const isPdf =
+              !isFolder &&
+              (entry.mimeType.includes('pdf') ||
+                lowerName.endsWith('.pdf') ||
+                ['.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'].some((ext) =>
+                  lowerName.endsWith(ext)
+                ) ||
+                entry.mimeType.startsWith('text/') ||
+                entry.mimeType.includes('python') ||
+                entry.mimeType.includes('markdown'));
+            const aiDocRecord =
+              aiDocsByRef[entry.linkId || entry.id] || aiDocsByRef[`name:${entry.name}`];
+            const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
             const typeMeta = getFileTypeMeta(entry.mimeType);
             const locMeta = getLocationMeta(entry);
+            const isDocHighlighted = Boolean(
+              highlightDocName &&
+                entry.name &&
+                entry.name.toLowerCase() === highlightDocName.toLowerCase()
+            );
 
             return (
               <Box
                 key={entry.id}
                 onClick={() => {
                   if (isFolder) {
-                    if (connected) {
-                      setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
-                    } else if (entry.webViewLink) {
-                      window.open(entry.webViewLink, '_blank', 'noopener,noreferrer');
-                      setSuccessMsg('Opened folder in Google Drive. Connect Google Drive to browse subfolders inline.');
-                    }
+                    setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
                   } else {
                     setIframeLoading(true);
                     setPreviewItem(entry);
@@ -2858,13 +3067,18 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   minHeight: linearTokens.dimensions.rowHeight,
                   py: { xs: 1, md: 0.75 },
                   cursor: 'pointer',
-                  border: 'none',
-                  bgcolor: 'transparent',
+                  border: isDocHighlighted
+                    ? '1px solid rgba(129, 140, 248, 0.30)'
+                    : '1px solid transparent',
+                  bgcolor: isDocHighlighted ? 'rgba(129, 140, 248, 0.09)' : 'transparent',
+                  boxShadow: isDocHighlighted
+                    ? '0 0 12px rgba(129, 140, 248, 0.08)'
+                    : 'none',
                   color: '#ffffff',
                   borderRadius: linearTokens.radii.xs,
-                  transition: 'background-color 120ms ease',
+                  transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
                   '&:hover': {
-                    bgcolor: linearTokens.colors.hover,
+                    bgcolor: isDocHighlighted ? 'rgba(129, 140, 248, 0.12)' : linearTokens.colors.hover,
                     '& .row-actions': { opacity: 1 },
                   },
                 }}
@@ -2914,6 +3128,39 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                           </Chip>
                         </Tooltip>
                       ) : null}
+                      {isPdf && aiStatus !== 'not_indexed' && (
+                        <Chip
+                          size="sm"
+                          variant="plain"
+                          sx={{
+                            height: 18,
+                            fontSize: '0.62rem',
+                            fontWeight: 500,
+                            bgcolor:
+                              aiStatus === 'indexed'
+                                ? 'rgba(16, 185, 129, 0.12)'
+                                : aiStatus === 'processing'
+                                ? 'rgba(56, 189, 248, 0.12)'
+                                : 'rgba(235, 87, 87, 0.12)',
+                            color:
+                              aiStatus === 'indexed'
+                                ? '#10b981'
+                                : aiStatus === 'processing'
+                                ? '#38bdf8'
+                                : '#eb5757',
+                            borderRadius: linearTokens.radii.xs,
+                            px: 0.6,
+                            flexShrink: 0,
+                            border: 'none',
+                          }}
+                        >
+                          {aiStatus === 'indexed'
+                            ? 'GodsEye Indexed'
+                            : aiStatus === 'processing'
+                            ? 'Indexing...'
+                            : 'Index Failed'}
+                        </Chip>
+                      )}
                     </Box>
                     {isFolder && (
                       <Typography
@@ -3025,6 +3272,47 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     gap: 0.5,
                   }}
                 >
+                  {/* Index for GodsEye (PDFs only) */}
+                  {isPdf && (
+                    <Tooltip
+                      title={
+                        aiStatus === 'indexed'
+                          ? `Indexed for GodsEye (${aiDocRecord?.total_pages || '?'} pages) — Click to re-index`
+                          : aiStatus === 'processing'
+                          ? 'Indexing for GodsEye...'
+                          : aiStatus === 'failed'
+                          ? `Indexing failed: ${aiDocRecord?.error_message || 'Retry'}`
+                          : 'Index for GodsEye (Not indexed)'
+                      }
+                    >
+                      <IconButton
+                        size="sm"
+                        variant="plain"
+                        disabled={indexingDocId === entry.id || aiStatus === 'processing'}
+                        onClick={() => handleIndexDrivePdf(entry)}
+                        sx={{
+                          color:
+                            aiStatus === 'indexed'
+                              ? '#10b981'
+                              : aiStatus === 'failed'
+                              ? '#eb5757'
+                              : '#ffffff',
+                          '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)' },
+                        }}
+                      >
+                        {indexingDocId === entry.id || aiStatus === 'processing' ? (
+                          <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />
+                        ) : aiStatus === 'indexed' ? (
+                          <CheckCircleRoundedIcon sx={{ fontSize: 16 }} />
+                        ) : aiStatus === 'failed' ? (
+                          <ErrorOutlineRoundedIcon sx={{ fontSize: 16 }} />
+                        ) : (
+                          <AutoAwesomeOutlinedIcon sx={{ fontSize: 16 }} />
+                        )}
+                      </IconButton>
+                    </Tooltip>
+                  )}
+
                   {/* Access / Move / Categorize */}
                   {entry.linkId && (
                     <Tooltip title="Configure Access & Location">

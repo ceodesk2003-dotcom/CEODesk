@@ -2,6 +2,8 @@ import { createSupabaseServerClient } from './supabaseServer';
 import { supabaseAdmin } from './supabaseAdmin';
 
 export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const GOOGLE_DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const GOOGLE_DRIVE_SCOPES = `${GOOGLE_DRIVE_FILE_SCOPE} ${GOOGLE_DRIVE_READONLY_SCOPE}`;
 
 export interface DriveConnectionRow {
   id: string;
@@ -33,8 +35,8 @@ export function buildGoogleDriveAuthUrl(params: { state: string; origin: string 
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('response_type', 'code');
-  // Strictly free-tier per-file / Picker scope only (no drive or drive.readonly)
-  url.searchParams.set('scope', GOOGLE_DRIVE_FILE_SCOPE);
+  // Per-file upload/create + read-only access for browsing imported/shared folders
+  url.searchParams.set('scope', GOOGLE_DRIVE_SCOPES);
   url.searchParams.set('access_type', 'offline');
   url.searchParams.set('prompt', 'consent');
   url.searchParams.set('include_granted_scopes', 'false');
@@ -135,7 +137,7 @@ export async function getAuthenticatedSupabaseUser(request?: any) {
 
   // 2) Fallback to cookies via createSupabaseServerClient
   try {
-    const supabase = createSupabaseServerClient();
+    const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.getUser();
     if (!error && data?.user) {
       return data.user;
@@ -206,6 +208,8 @@ export async function listDriveFolderItems(accessToken: string, folderId: string
   );
   url.searchParams.set('orderBy', 'folder,name');
   url.searchParams.set('pageSize', '100');
+  url.searchParams.set('supportsAllDrives', 'true');
+  url.searchParams.set('includeItemsFromAllDrives', 'true');
 
   const res = await fetch(url.toString(), {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -223,6 +227,103 @@ export async function listDriveFolderItems(accessToken: string, folderId: string
     webViewLink?: string;
     iconLink?: string;
   }>;
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'");
+}
+
+export async function listPublicDriveFolderItems(folderId: string): Promise<{
+  files: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    iconLink?: string;
+  }>;
+  isRestricted: boolean;
+}> {
+  const url = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    redirect: 'follow',
+  });
+
+  if (!res.ok || res.url.includes('accounts.google.com')) {
+    return { files: [], isRestricted: true };
+  }
+
+  const html = await res.text();
+  if (
+    html.includes('accounts.google.com/ServiceLogin') ||
+    html.includes('You need access') ||
+    html.includes('Request access')
+  ) {
+    return { files: [], isRestricted: true };
+  }
+
+  const chunks = html.split('<div class="flip-entry" id="entry-').slice(1);
+  const files: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    iconLink?: string;
+  }> = [];
+
+  for (const chunk of chunks) {
+    const idMatch = chunk.match(/^([a-zA-Z0-9_-]+)"/);
+    if (!idMatch) continue;
+    const id = idMatch[1];
+
+    const hrefMatch = chunk.match(/<a href="([^"]+)"/);
+    const webViewLink = hrefMatch ? decodeHtmlEntities(hrefMatch[1]) : undefined;
+
+    const titleMatch = chunk.match(/<div class="flip-entry-title">([^<]+)<\/div>/);
+    const name = titleMatch ? decodeHtmlEntities(titleMatch[1].trim()) : id;
+
+    const iconMatch = chunk.match(/<div class="flip-entry-list-icon"><img src="([^"]+)"/);
+    const iconLink = iconMatch ? iconMatch[1] : undefined;
+
+    let mimeType = 'application/octet-stream';
+    if (webViewLink && webViewLink.includes('/folders/')) {
+      mimeType = 'application/vnd.google-apps.folder';
+    } else if (iconLink && iconLink.includes('/type/')) {
+      mimeType = iconLink.split('/type/')[1] || mimeType;
+    }
+
+    const modMatch = chunk.match(/<div class="flip-entry-last-modified"><div>([^<]+)<\/div><\/div>/);
+    const modifiedTime = modMatch ? modMatch[1].trim() : undefined;
+
+    files.push({
+      id,
+      name,
+      mimeType,
+      modifiedTime,
+      webViewLink,
+      iconLink,
+    });
+  }
+
+  // Sort folders first, then alphabetically by name
+  files.sort((a, b) => {
+    const aFolder = a.mimeType === 'application/vnd.google-apps.folder' ? 0 : 1;
+    const bFolder = b.mimeType === 'application/vnd.google-apps.folder' ? 0 : 1;
+    if (aFolder !== bFolder) return aFolder - bFolder;
+    return a.name.localeCompare(b.name);
+  });
+
+  return { files, isRestricted: false };
 }
 
 export async function createDriveSubfolder(
@@ -314,4 +415,24 @@ export async function deleteDriveFile(accessToken: string, fileId: string) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data?.error?.message || 'Failed to delete file from Google Drive.');
   }
+}
+
+export async function downloadDriveFileBytes(
+  accessToken: string,
+  fileId: string
+): Promise<Buffer> {
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(
+      data?.error?.message || `Failed to download file from Google Drive (HTTP ${res.status}).`
+    );
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  return Buffer.from(arrayBuffer);
 }

@@ -39,7 +39,7 @@ import CompanyChannels from './CompanyChannels';
 import CommandPalette from './CommandPalette';
 import EodReportsView from './EodReportsView';
 import NotificationsView from './NotificationsView';
-import GodsEye from '../../views/GodsEye';
+import GodsEye, { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import TeamManagement from '../../views/TeamManagement';
 import AddTeammateModal from '../AddTeammateModal';
 import { DriveDocumentManager } from './DriveDocumentManager';
@@ -112,6 +112,18 @@ export default function LinearShell() {
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [expandedTeamIds, setExpandedTeamIds] = useState<Record<string, boolean>>({});
   const [teamTab, setTeamTab] = useState<'overview' | 'projects' | 'channel' | 'tasks'>('overview');
+  const [highlightedSource, setHighlightedSource] = useState<{
+    snippet: string;
+    title?: string;
+    documentId?: string | null;
+    nonce: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!highlightedSource) return;
+    const timer = setTimeout(() => setHighlightedSource(null), 1100);
+    return () => clearTimeout(timer);
+  }, [highlightedSource]);
 
   // Sync initial view when role resolves unless overridden by URL
   useEffect(() => {
@@ -709,10 +721,8 @@ export default function LinearShell() {
             <SidebarItem
               icon={<VisibilityOutlinedIcon sx={{ fontSize: 16, transform: 'rotate(90deg)' }} />}
               label={ceoMode ? 'GodsEye (CEO AI)' : 'GodsEye AI'}
-              active={false}
-              disabled
-              tooltip="Coming soon"
-              onClick={() => {}}
+              active={activeView === 'godseye'}
+              onClick={() => setActiveView('godseye')}
             />
           )}
 
@@ -1186,6 +1196,7 @@ export default function LinearShell() {
               initialTypeFilter="all"
               initialProjectId={selectedProjectFilter}
               initialIssueId={selectedIssueFromNotification}
+              highlightSnippet={highlightedSource?.snippet || null}
               initialScope={ceoMode || adminMode ? issueScope : undefined}
               projects={visibleProjects}
               departments={visibleDepartments}
@@ -1246,7 +1257,11 @@ export default function LinearShell() {
           )}
 
           {activeView === 'eod' && (
-            <EodReportsView departments={visibleDepartments} members={visibleMembers} />
+            <EodReportsView
+              departments={visibleDepartments}
+              members={visibleMembers}
+              highlightSnippet={highlightedSource?.snippet || null}
+            />
           )}
 
           {activeView === 'teamview' && (
@@ -1294,12 +1309,58 @@ export default function LinearShell() {
               selectedProject={selectedProject}
               onSelectDepartment={setSelectedDepartment}
               onSelectProject={setSelectedProject}
+              highlightSnippet={highlightedSource?.snippet || null}
             />
           )}
 
           {activeView === 'godseye' && (
             <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-              <GodsEye />
+              <GodsEye
+                onNavigateSource={(target: GodsEyeSourceTarget, source: GodsEyeSource) => {
+                  setHighlightedSource({
+                    snippet: source?.snippet || '',
+                    title: source?.title,
+                    documentId: target?.documentId || null,
+                    nonce: Date.now(),
+                  });
+                  if (target.kind === 'project_channel' && target.projectId) {
+                    const proj = visibleProjects.find((p: any) => p.id === target.projectId);
+                    if (proj) {
+                      setSelectedDepartment(null);
+                      setSelectedProject(proj);
+                    }
+                    setActiveView('channels');
+                    return;
+                  }
+                  if (target.kind === 'channel') {
+                    const dept = target.departmentId
+                      ? visibleDepartments.find((d: any) => d.id === target.departmentId)
+                      : null;
+                    if (dept) {
+                      setSelectedProject(null);
+                      setSelectedDepartment(dept);
+                    }
+                    setActiveView('channels');
+                    return;
+                  }
+                  if (target.kind === 'issue') {
+                    if (target.issueId) {
+                      setSelectedIssueFromNotification(target.issueId);
+                    } else if (target.projectId) {
+                      setSelectedProjectFilter(target.projectId);
+                    }
+                    setActiveView('issues');
+                    return;
+                  }
+                  if (target.kind === 'eod') {
+                    setActiveView('eod');
+                    return;
+                  }
+                  if (target.kind === 'document') {
+                    setActiveView('documents');
+                  }
+                }}
+              />
             </Box>
           )}
 
@@ -1311,6 +1372,7 @@ export default function LinearShell() {
                 members={visibleMembers}
                 activeDepartment={selectedDepartment}
                 activeProject={selectedProject}
+                highlightDocName={highlightedSource?.title || null}
               />
             </Box>
           )}

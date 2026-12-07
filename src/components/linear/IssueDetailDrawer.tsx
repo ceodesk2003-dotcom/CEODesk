@@ -39,6 +39,7 @@ import {
   getMentionInsertion,
   getMentionSuggestions,
 } from './MentionSupport';
+import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 
 interface IssueDetailDrawerProps {
   issue: any | null;
@@ -47,6 +48,7 @@ interface IssueDetailDrawerProps {
   projects?: any[];
   departments?: any[];
   members?: any[];
+  highlightSnippet?: string | null;
 }
 
 export default function IssueDetailDrawer({
@@ -56,6 +58,7 @@ export default function IssueDetailDrawer({
   projects = [],
   departments = [],
   members = [],
+  highlightSnippet = null,
 }: IssueDetailDrawerProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const canEditStatus = capabilities?.canEditIssue ?? false;
@@ -73,6 +76,15 @@ export default function IssueDetailDrawer({
   const [isClosing, setIsClosing] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const highlightedCommentRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!highlightSnippet || comments.length === 0) return;
+    const t = setTimeout(() => {
+      highlightedCommentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    return () => clearTimeout(t);
+  }, [highlightSnippet, comments]);
   const [mentionDetail, setMentionDetail] = useState<{ type: 'user'; data: any } | { type: 'issue'; data: any } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const commentsEndRef = useRef<HTMLDivElement>(null);
@@ -643,14 +655,22 @@ export default function IssueDetailDrawer({
                 const commentAuthor = c.author_id ? members.find((m) => m.uid === c.author_id) : null;
                 const authorAvatar = commentAuthor?.avatarUrl || commentAuthor?.avatar_url || c.author_avatar_url || undefined;
                 const authorInitial = (c.author_name || commentAuthor?.name || 'M').trim().charAt(0).toUpperCase();
+                const isHighlighted = matchesHighlightSnippet(c.body, highlightSnippet);
                 return (
                 <Box
                   key={c.id}
+                  ref={isHighlighted ? highlightedCommentRef : undefined}
                   sx={{
                     p: 1.25,
-                    bgcolor: linearTokens.colors.canvas,
-                    border: `1px solid ${linearTokens.colors.borderSubtle}`,
+                    bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.09)' : linearTokens.colors.canvas,
+                    border: isHighlighted
+                      ? '1px solid rgba(129, 140, 248, 0.30)'
+                      : `1px solid ${linearTokens.colors.borderSubtle}`,
+                    boxShadow: isHighlighted
+                      ? '0 0 12px rgba(129, 140, 248, 0.08)'
+                      : 'none',
                     borderRadius: linearTokens.radii.sm,
+                    transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
                   }}
                 >
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>

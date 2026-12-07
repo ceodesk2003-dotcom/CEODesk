@@ -38,7 +38,7 @@ async function geminiCall(prompt) {
   lastGeminiCallTime = Date.now();
 
   // Use the correct hostname for SSL
-  const url = 'https://generativeai.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent';
+  const url = 'https://generativeai.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
   let retries = 3;
   let backoff = 30000; // initial backoff in ms
   while (true) {

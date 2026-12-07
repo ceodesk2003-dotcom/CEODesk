@@ -46,6 +46,7 @@ interface IssuesWorkspaceProps {
   externalIssues?: any[];
   externalCreateTrigger?: { type: 'feature' | 'bug' | 'todo'; nonce: number } | null;
   onIssueDeleted?: (issueId: string) => void;
+  highlightSnippet?: string | null;
 }
 
 export default function IssuesWorkspace({
@@ -60,6 +61,7 @@ export default function IssuesWorkspace({
   externalIssues,
   externalCreateTrigger = null,
   onIssueDeleted,
+  highlightSnippet = null,
 }: IssuesWorkspaceProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
 
@@ -753,6 +755,7 @@ export default function IssuesWorkspace({
           projects={projects}
           departments={departments}
           members={members}
+          highlightSnippet={highlightSnippet}
         />
       )}
 

@@ -26,6 +26,7 @@ export default function CompanyChannels({
   selectedProject,
   onSelectDepartment,
   onSelectProject,
+  highlightSnippet = null,
 }: {
   departments?: any[];
   projects?: any[];
@@ -33,6 +34,7 @@ export default function CompanyChannels({
   selectedProject?: any;
   onSelectDepartment?: (dept: any) => void;
   onSelectProject?: (proj: any) => void;
+  highlightSnippet?: string | null;
 }) {
   const { currentWorkspace, currentUser } = useAuth();
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'files'
@@ -218,6 +220,7 @@ export default function CompanyChannels({
               department={activeMode === 'department' ? currentChannel : null}
               project={activeMode === 'project' ? selectedProject : null}
               workspaceId={currentWorkspace?.id}
+              highlightSnippet={highlightSnippet}
             />
           ) : (
             <Box sx={{ flex: 1, overflow: 'auto', p: 2.5 }}>

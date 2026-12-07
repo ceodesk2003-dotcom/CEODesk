@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { linearTokens } from '../theme/linearTheme';
 import { getWorkspaceCache } from '../lib/sessionCache';
+import { matchesHighlightSnippet } from '../lib/highlightMatch';
 import { MessageThreadSkeleton } from './linear/ShimmerSkeleton';
 import {
   MentionAutocompletePopover,
@@ -27,7 +28,17 @@ import {
   getMentionSuggestions,
 } from './linear/MentionSupport';
 
-const Chat = ({ department, project, workspaceId }: { department?: any; project?: any; workspaceId?: any }) => {
+const Chat = ({
+  department,
+  project,
+  workspaceId,
+  highlightSnippet = null,
+}: {
+  department?: any;
+  project?: any;
+  workspaceId?: any;
+  highlightSnippet?: string | null;
+}) => {
   const channelTarget = project?.id
     ? { projectId: project.id }
     : department?.id
@@ -49,6 +60,7 @@ const Chat = ({ department, project, workspaceId }: { department?: any; project?
   const [mentionDetail, setMentionDetail] = useState<{ type: 'user'; data: any } | { type: 'issue'; data: any } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const messagesEndRef = useRef(null);
+  const highlightedMsgRef = useRef<HTMLDivElement | null>(null);
   const { currentUser, currentWorkspace } = useAuth();
   const wsId = workspaceId || currentWorkspace?.id;
   const wsCache = wsId ? getWorkspaceCache(wsId) : null;
@@ -67,6 +79,14 @@ const Chat = ({ department, project, workspaceId }: { department?: any; project?
   useEffect(() => {
     setMentionIndex(0);
   }, [mentionTrigger?.type, mentionTrigger?.query]);
+
+  useEffect(() => {
+    if (!highlightSnippet || messages.length === 0) return;
+    const t = setTimeout(() => {
+      highlightedMsgRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [highlightSnippet, messages]);
 
   // Real-time chat updates
   useEffect(() => {
@@ -225,9 +245,14 @@ const Chat = ({ department, project, workspaceId }: { department?: any; project?
             }
             return null;
           }
+          const isHighlighted = matchesHighlightSnippet(
+            message.text || message.message,
+            highlightSnippet
+          );
           return (
             <Box
               key={message.id}
+              ref={isHighlighted ? highlightedMsgRef : undefined}
               sx={{
                 mb: 2,
                 display: 'flex',
@@ -285,9 +310,14 @@ const Chat = ({ department, project, workspaceId }: { department?: any; project?
                     borderRadius: 'lg',
                     maxWidth: '70%',
                     position: 'relative',
-                    boxShadow: 'sm',
-                    bgcolor: 'background.level2',
-                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.09)' : 'background.level2',
+                    border: isHighlighted
+                      ? '1px solid rgba(129, 140, 248, 0.30)'
+                      : '1px solid rgba(255, 255, 255, 0.2)',
+                    boxShadow: isHighlighted
+                      ? '0 0 12px rgba(129, 140, 248, 0.08)'
+                      : 'sm',
+                    transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
                     // fontWeight: 'bold',
                     overflowWrap: 'break-word',    // break long words
 wordBreak: 'break-word',       // break at arbitrary points if needed

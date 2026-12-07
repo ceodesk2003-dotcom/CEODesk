@@ -1,9 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: false,
-  experimental: {
-    esmExternals: 'loose',
-  },
+  turbopack: {},
+  serverExternalPackages: ['@zilliz/milvus2-sdk-node'],
   webpack: (config, { isServer }) => {
     config.resolve.fallback = {
       ...config.resolve.fallback,

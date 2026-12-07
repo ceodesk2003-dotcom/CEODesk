@@ -1049,6 +1049,11 @@ export async function getFiles(workspaceId, departmentId) {
 // GODSEYE CHAT
 // ==============================================================================
 export async function addGodsEyeChatMessage(workspaceId, uid, dateKey, message) {
+  const metadata =
+    Array.isArray(message?.sources) && message.sources.length > 0
+      ? { sources: message.sources }
+      : {};
+
   const { error } = await supabase
     .from('godseye_chats')
     .insert({
@@ -1057,6 +1062,7 @@ export async function addGodsEyeChatMessage(workspaceId, uid, dateKey, message) 
       sender: message.sender || 'user',
       message: message.text,
       date_key: dateKey || getTodayDateKey(),
+      metadata,
     });
 
   if (error) throw error;
@@ -1082,6 +1088,7 @@ export async function getGodsEyeChatMessages(workspaceId, uid) {
       sender: row.sender,
       text: row.message,
       timestamp: row.created_at,
+      sources: Array.isArray(row.metadata?.sources) ? row.metadata.sources : [],
     });
   });
 

@@ -5,6 +5,7 @@ import {
   getAuthenticatedSupabaseUser,
   getValidDriveTokenForUser,
   listDriveFolderItems,
+  listPublicDriveFolderItems,
   uploadFileToDriveFolder,
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
@@ -24,10 +25,29 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Missing folderId' }, { status: 400 });
     }
 
-    const { accessToken } = await getValidDriveTokenForUser(user.id);
-    const files = await listDriveFolderItems(accessToken, folderId);
+    let driveApiFiles: any[] = [];
+    let hasDriveAuth = false;
 
-    return NextResponse.json({ files });
+    try {
+      const { accessToken } = await getValidDriveTokenForUser(user.id);
+      hasDriveAuth = true;
+      driveApiFiles = await listDriveFolderItems(accessToken, folderId);
+    } catch {
+      // User may be in Link-Only mode or folder not created by this app (drive.file scope)
+    }
+
+    if (driveApiFiles.length > 0) {
+      return NextResponse.json({ files: driveApiFiles, source: 'drive_api', isRestricted: false });
+    }
+
+    // Fallback: list public / Anyone-with-the-link folder contents via Google Drive embedded view
+    const publicResult = await listPublicDriveFolderItems(folderId);
+    return NextResponse.json({
+      files: publicResult.files,
+      source: 'public_embed',
+      isRestricted: publicResult.isRestricted,
+      hasDriveAuth,
+    });
   } catch (err: any) {
     console.error('[google-drive/files GET] Error:', err);
     return NextResponse.json(
@@ -100,11 +120,55 @@ export async function DELETE(request: NextRequest) {
     const mode = request.nextUrl.searchParams.get('mode') || 'unlink';
 
     if (linkId) {
-      await supabaseAdmin
+      const { data: linkRow, error: fetchErr } = await supabaseAdmin
+        .from('google_drive_links')
+        .select('id, workspace_id, user_id')
+        .eq('id', linkId)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!linkRow) {
+        return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
+      }
+
+      let canUnlink = linkRow.user_id === user.id;
+      if (!canUnlink && linkRow.workspace_id) {
+        const [{ data: ws }, { data: member }] = await Promise.all([
+          supabaseAdmin
+            .from('workspaces')
+            .select('ceo_uid')
+            .eq('id', linkRow.workspace_id)
+            .maybeSingle(),
+          supabaseAdmin
+            .from('workspace_members')
+            .select('role')
+            .eq('workspace_id', linkRow.workspace_id)
+            .eq('user_id', user.id)
+            .maybeSingle(),
+        ]);
+        if (
+          ws?.ceo_uid === user.id ||
+          member?.role === 'ceo' ||
+          member?.role === 'owner' ||
+          member?.role === 'admin'
+        ) {
+          canUnlink = true;
+        }
+      }
+
+      if (!canUnlink) {
+        return NextResponse.json(
+          { error: 'Only the uploader or a workspace CEO/Admin can unlink this document.' },
+          { status: 403 }
+        );
+      }
+
+      const { error: delErr } = await supabaseAdmin
         .from('google_drive_links')
         .delete()
-        .eq('id', linkId)
-        .eq('user_id', user.id);
+        .eq('id', linkId);
+
+      if (delErr) throw delErr;
     }
 
     if (mode === 'delete' && fileId) {
