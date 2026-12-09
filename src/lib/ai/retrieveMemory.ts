@@ -352,6 +352,21 @@ export async function retrieveHybridConversationMemory(params: {
       const chunkMap = new Map<string, any>();
       (chunks || []).forEach((c: any) => chunkMap.set(c.id, c));
 
+      // Resolve issue_id for historical issue_comment chunks so clicking opens the exact issue drawer
+      const commentIdsToResolve = (chunks || [])
+        .filter((c: any) => c.source_type === 'issue_comment' && Array.isArray(c.source_ids) && c.source_ids[0])
+        .map((c: any) => c.source_ids[0]);
+      const commentToIssueId = new Map<string, string>();
+      if (commentIdsToResolve.length > 0) {
+        const { data: commentRows } = await supabaseAdmin
+          .from('issue_comments')
+          .select('id, issue_id')
+          .in('id', commentIdsToResolve);
+        (commentRows || []).forEach((cr: any) => {
+          if (cr.id && cr.issue_id) commentToIssueId.set(cr.id, cr.issue_id);
+        });
+      }
+
       for (const hit of hits) {
         const chunk = chunkMap.get(hit.chunk_id || hit.id);
         if (!chunk) continue;
@@ -382,10 +397,16 @@ export async function retrieveHybridConversationMemory(params: {
           continue;
         }
 
+        const resolvedIssueId =
+          chunk.source_type === 'issue_comment' && sourceIds[0]
+            ? commentToIssueId.get(sourceIds[0]) || null
+            : null;
+
         const target: MemoryNavigationTarget =
           chunk.source_type === 'issue_comment'
             ? {
                 kind: 'issue',
+                issueId: resolvedIssueId,
                 departmentId: chunk.department_id || null,
                 projectId: chunk.project_id || null,
               }

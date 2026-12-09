@@ -54,10 +54,12 @@ export default function EodReportsView({
   departments = [],
   members = [],
   highlightSnippet = null,
+  onHighlightShown,
 }: {
   departments?: any[];
   members?: any[];
   highlightSnippet?: string | null;
+  onHighlightShown?: () => void;
 }) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const [reports, setReports] = useState<any[]>([]);
@@ -91,10 +93,13 @@ export default function EodReportsView({
       setDateScope('all');
     }
     const t = setTimeout(() => {
-      highlightedEodRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 150);
+      if (highlightedEodRef.current) {
+        highlightedEodRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onHighlightShown?.();
+      }
+    }, 80);
     return () => clearTimeout(t);
-  }, [highlightSnippet, reports, todayStr]);
+  }, [highlightSnippet, reports, todayStr, dateScope, onHighlightShown]);
 
   const uid = currentUser?.uid || currentUser?.id;
   const isManagerView = Boolean(capabilities?.canManageWorkspace);

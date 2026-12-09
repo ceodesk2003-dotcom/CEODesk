@@ -9,6 +9,7 @@ import {
   uploadFileToDriveFolder,
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+import { deleteDocumentVectors } from '../../../../lib/ai/zilliz';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -119,10 +120,15 @@ export async function DELETE(request: NextRequest) {
     const linkId = request.nextUrl.searchParams.get('linkId');
     const mode = request.nextUrl.searchParams.get('mode') || 'unlink';
 
+    let workspaceIdForCleanup: string | null = null;
+    const candidateSourceRefs = new Set<string>();
+    if (fileId) candidateSourceRefs.add(fileId);
+    if (linkId) candidateSourceRefs.add(linkId);
+
     if (linkId) {
       const { data: linkRow, error: fetchErr } = await supabaseAdmin
         .from('google_drive_links')
-        .select('id, workspace_id, user_id')
+        .select('id, workspace_id, user_id, drive_file_id, drive_folder_id')
         .eq('id', linkId)
         .maybeSingle();
 
@@ -131,12 +137,16 @@ export async function DELETE(request: NextRequest) {
         return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
       }
 
+      workspaceIdForCleanup = linkRow.workspace_id || null;
+      if (linkRow.drive_file_id) candidateSourceRefs.add(linkRow.drive_file_id);
+      if (linkRow.drive_folder_id) candidateSourceRefs.add(linkRow.drive_folder_id);
+
       let canUnlink = linkRow.user_id === user.id;
       if (!canUnlink && linkRow.workspace_id) {
         const [{ data: ws }, { data: member }] = await Promise.all([
           supabaseAdmin
             .from('workspaces')
-            .select('ceo_uid')
+            .select('ceo_id')
             .eq('id', linkRow.workspace_id)
             .maybeSingle(),
           supabaseAdmin
@@ -147,7 +157,7 @@ export async function DELETE(request: NextRequest) {
             .maybeSingle(),
         ]);
         if (
-          ws?.ceo_uid === user.id ||
+          ws?.ceo_id === user.id ||
           member?.role === 'ceo' ||
           member?.role === 'owner' ||
           member?.role === 'admin'
@@ -163,6 +173,19 @@ export async function DELETE(request: NextRequest) {
         );
       }
 
+      // If this link is a folder, collect its direct Drive children so any indexed files inside are also un-indexed
+      if (linkRow.drive_folder_id) {
+        try {
+          const { accessToken } = await getValidDriveTokenForUser(user.id);
+          const folderItems = await listDriveFolderItems(accessToken, linkRow.drive_folder_id);
+          for (const child of folderItems || []) {
+            if (child?.id) candidateSourceRefs.add(child.id);
+          }
+        } catch {
+          // Non-fatal if Drive token isn't available when unlinking
+        }
+      }
+
       const { error: delErr } = await supabaseAdmin
         .from('google_drive_links')
         .delete()
@@ -171,12 +194,39 @@ export async function DELETE(request: NextRequest) {
       if (delErr) throw delErr;
     }
 
+    // Clean up any indexed vectors in Zilliz and rows in ai_documents / ai_document_chunks
+    let unindexedCount = 0;
+    const refs = Array.from(candidateSourceRefs).filter(Boolean);
+    if (refs.length > 0) {
+      try {
+        let docQuery = supabaseAdmin
+          .from('ai_documents')
+          .select('id, workspace_id')
+          .in('source_ref', refs);
+        if (workspaceIdForCleanup) {
+          docQuery = docQuery.eq('workspace_id', workspaceIdForCleanup);
+        }
+        const { data: matchingDocs } = await docQuery;
+        for (const doc of matchingDocs || []) {
+          try {
+            await deleteDocumentVectors(doc.id, doc.workspace_id);
+          } catch (zErr: any) {
+            console.warn('[google-drive/files DELETE] Zilliz cleanup warning:', zErr?.message);
+          }
+          await supabaseAdmin.from('ai_documents').delete().eq('id', doc.id);
+          unindexedCount++;
+        }
+      } catch (cleanupErr: any) {
+        console.warn('[google-drive/files DELETE] AI index cleanup warning:', cleanupErr?.message);
+      }
+    }
+
     if (mode === 'delete' && fileId) {
       const { accessToken } = await getValidDriveTokenForUser(user.id);
       await deleteDriveFile(accessToken, fileId);
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, unindexedCount });
   } catch (err: any) {
     console.error('[google-drive/files DELETE] Error:', err);
     return NextResponse.json(

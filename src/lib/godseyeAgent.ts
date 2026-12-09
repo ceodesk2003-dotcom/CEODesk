@@ -583,28 +583,58 @@ export async function runGodsEyeAgent(
     workspace_id: context.workspaceId,
     user_id: context.userId,
   });
-  const queryTerms = query
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'are', 'how', 'what', 'when', 'who', 'with', 'team', 'things', 'moving'].includes(w));
+  const queryLower = query.toLowerCase();
+  const isBroadQuery =
+    Boolean(finalState.retrieved_memory?.resolvedRange) ||
+    /\b(overview|status|summary|summarize|blockers?|progress|happening|all teams|today|yesterday|recent|last|week|monday|updates?)\b/i.test(
+      queryLower
+    );
 
-  const scoreSourceRelevance = (m: any): number => {
-    const hay = `${m.channelLabel || ''} ${m.content || ''}`.toLowerCase();
+  const STOPWORDS = new Set([
+    'the', 'and', 'for', 'are', 'was', 'were', 'has', 'have', 'had', 'did', 'does',
+    'can', 'could', 'will', 'would', 'should', 'may', 'might', 'must', 'how', 'what',
+    'when', 'where', 'which', 'who', 'whom', 'why', 'with', 'from', 'into', 'onto',
+    'about', 'this', 'that', 'these', 'those', 'they', 'them', 'their', 'our', 'your',
+    'been', 'being', 'there', 'here', 'not', 'but', 'all', 'any', 'some', 'more',
+    'team', 'things', 'moving', 'implemented', 'implement', 'explain', 'tell', 'show',
+  ]);
+
+  const queryTerms = queryLower
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+
+  const countTermHits = (text: string): number => {
+    const hay = text.toLowerCase();
     let hits = 0;
     for (const term of queryTerms) {
-      if (hay.includes(term)) hits++;
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`, 'i').test(hay)) {
+        hits++;
+      }
     }
     return hits;
   };
 
   const memoryItems = (finalState.retrieved_memory?.items || [])
     .filter((m: any) => m.sourceType !== 'godseye_chat')
-    .slice()
+    .map((m: any) => {
+      const termHits = countTermHits(`${m.channelLabel || ''} ${m.content || ''}`);
+      const semanticScore = m.retrievalSource === 'zilliz_semantic' ? Number(m.score || 0) : 0;
+      return {
+        item: m,
+        termHits,
+        semanticScore,
+        relevance: termHits * 2 + semanticScore,
+      };
+    })
+    .filter((entry: any) => {
+      if (isBroadQuery) return true;
+      return entry.termHits > 0 || entry.semanticScore >= 0.68;
+    })
     .sort((a: any, b: any) => {
-      const relDiff = scoreSourceRelevance(b) - scoreSourceRelevance(a);
-      if (relDiff !== 0) return relDiff;
-      const aTime = new Date(a.createdAtUtc || 0).getTime();
-      const bTime = new Date(b.createdAtUtc || 0).getTime();
+      if (b.relevance !== a.relevance) return b.relevance - a.relevance;
+      const aTime = new Date(a.item.createdAtUtc || 0).getTime();
+      const bTime = new Date(b.item.createdAtUtc || 0).getTime();
       return bTime - aTime;
     });
 
@@ -648,7 +678,7 @@ export async function runGodsEyeAgent(
     };
   };
 
-  const memorySources = memoryItems.slice(0, 6).map((m: any) => {
+  const memorySources = memoryItems.slice(0, 6).map(({ item: m, relevance }: any) => {
     const { snippet, extractedChannel, extractedAuthor } = cleanMemorySnippet(m.content);
     const rawTitle = String(m.channelLabel || '');
     const isInternalKey = /^(dept|proj|issue|eod|godseye|workspace):/i.test(rawTitle);
@@ -666,12 +696,35 @@ export async function runGodsEyeAgent(
       timestampLocal: formatShortLocalTime(m.createdAtLocal, m.createdAtUtc),
       snippet,
       target: m.target || null,
+      _relevance: relevance,
     };
   });
 
+  const cleanDocSnippet = (raw: string): string => {
+    return String(raw || '')
+      .replace(/^Document:\s*[^|]+\|\s*Section\s*\d+\s*/i, '')
+      .replace(/&?nbsp;/gi, ' ')
+      .replace(/\\([#*_`~>])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 220);
+  };
+
   const docSources = (finalState.retrieved_docs || [])
+    .map((d: RetrievedDocumentChunk) => {
+      const termHits = countTermHits(`${d.documentName} ${d.contentText}`);
+      return {
+        doc: d,
+        termHits,
+        relevance: termHits * 2 + Number(d.score || 0),
+      };
+    })
+    .filter((entry: any) => {
+      if (isBroadQuery) return entry.doc.score >= 0.45 || entry.termHits > 0;
+      return entry.doc.score >= 0.48 || entry.termHits > 0;
+    })
     .slice(0, 4)
-    .map((d: RetrievedDocumentChunk) => ({
+    .map(({ doc: d, relevance }: any) => ({
       id: `${d.documentId}-p${d.pageNumber}`,
       kind: 'document' as const,
       title: d.documentName,
@@ -679,16 +732,22 @@ export async function runGodsEyeAgent(
       timestampLocal: `Page ${d.pageNumber}`,
       pageNumber: d.pageNumber,
       score: d.score,
-      snippet: String(d.contentText || '').trim().slice(0, 280),
+      snippet: cleanDocSnippet(d.contentText),
       target: {
         kind: 'document' as const,
         documentId: d.documentId,
       },
+      _relevance: relevance,
     }));
+
+  const combinedSources = [...docSources, ...memorySources]
+    .sort((a: any, b: any) => (b._relevance || 0) - (a._relevance || 0))
+    .slice(0, 6)
+    .map(({ _relevance, ...rest }: any) => rest);
 
   return {
     response: finalState.final_response,
-    sources: [...memorySources, ...docSources].slice(0, 8),
+    sources: combinedSources,
     memoryCount: finalState.retrieved_memory?.items?.length || 0,
   };
 }

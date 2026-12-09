@@ -22,6 +22,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
 import { addGodsEyeChatMessage, subscribeToGodsEyeChat } from '../lib/supabaseService';
 import { linearTokens } from '../theme/linearTheme';
+import { MessageThreadSkeleton, ShimmerBox } from '../components/linear/ShimmerSkeleton';
 
 export interface GodsEyeSourceTarget {
   kind: 'channel' | 'project_channel' | 'issue' | 'eod' | 'document' | 'godseye';
@@ -53,14 +54,34 @@ const SUGGESTED_PROMPTS = [
   'Summarize recent team progress and tasks',
 ];
 
+const THINKING_STEPS = [
+  'Checking team chats & tasks...',
+  'Searching workspace memory & documents...',
+  'Putting together a clear summary...',
+];
+
 const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [thinkingStepIdx, setThinkingStepIdx] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [messages, setMessages] = useState<any[]>([]);
   const [chatStarted, setChatStarted] = useState(false);
   const [expandedSourcesMap, setExpandedSourcesMap] = useState<Record<string, boolean>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const { currentWorkspace, currentUser } = useAuth();
+
+  // Cycle subtle thinking status labels while waiting for AI response
+  useEffect(() => {
+    if (!loading) {
+      setThinkingStepIdx(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setThinkingStepIdx((prev) => (prev + 1) % THINKING_STEPS.length);
+    }, 1800);
+    return () => clearInterval(interval);
+  }, [loading]);
 
   // Scroll to bottom of chat when messages change
   useEffect(() => {
@@ -71,12 +92,14 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
   useEffect(() => {
     if (!currentWorkspace?.id || !(currentUser?.uid || currentUser?.id)) return;
     const uid = currentUser.uid || currentUser.id;
+    setHistoryLoading(true);
     const unsubscribe = subscribeToGodsEyeChat(
       currentWorkspace.id,
       uid,
       (msgs) => {
         setMessages(msgs);
         setChatStarted(msgs.length > 0);
+        setHistoryLoading(false);
       }
     );
     return () => {
@@ -90,12 +113,15 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         sx={{
           height: '100%',
           display: 'flex',
-          alignItems: 'center',
           justifyContent: 'center',
           bgcolor: '#000000',
+          px: { xs: 2, md: 4 },
+          py: 4,
         }}
       >
-        <CircularProgress size="md" />
+        <Box sx={{ width: '100%', maxWidth: 780 }}>
+          <MessageThreadSkeleton count={3} />
+        </Box>
       </Box>
     );
   }
@@ -208,7 +234,11 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
           flexDirection: 'column',
         }}
       >
-        {!chatStarted ? (
+        {historyLoading && !chatStarted ? (
+          <Box sx={{ width: '100%', maxWidth: 780, mx: 'auto', pt: 1 }}>
+            <MessageThreadSkeleton count={3} />
+          </Box>
+        ) : !chatStarted ? (
           <Box
             sx={{
               flex: 1,
@@ -590,11 +620,14 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
               <Box
                 sx={{
                   display: 'flex',
-                  alignItems: 'center',
+                  alignItems: 'flex-start',
                   gap: 1.5,
                   width: '100%',
                   px: 2,
-                  py: 1.25,
+                  py: 1.75,
+                  borderRadius: linearTokens.radii.md,
+                  bgcolor: 'transparent',
+                  border: '1px solid transparent',
                 }}
               >
                 <Avatar
@@ -607,15 +640,43 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                     bgcolor: linearTokens.colors.elevated,
                     color: '#ffffff',
                     border: `1px solid ${linearTokens.colors.borderSubtle}`,
+                    mt: 0.15,
+                    flexShrink: 0,
                   }}
                 >
                   AI
                 </Avatar>
-                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-                  <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />
-                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                    Searching documents &amp; thinking...
-                  </Typography>
+                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.9 }}>
+                    <Box
+                      sx={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        bgcolor: '#818cf8',
+                        animation: 'godseyePulse 1.4s ease-in-out infinite',
+                        '@keyframes godseyePulse': {
+                          '0%, 100%': { opacity: 0.35, transform: 'scale(0.9)' },
+                          '50%': { opacity: 1, transform: 'scale(1.15)' },
+                        },
+                      }}
+                    />
+                    <Typography
+                      level="body-xs"
+                      sx={{
+                        fontSize: '11.5px',
+                        fontWeight: 500,
+                        color: linearTokens.colors.textSecondary,
+                      }}
+                    >
+                      {THINKING_STEPS[thinkingStepIdx]}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, maxWidth: 520 }}>
+                    <ShimmerBox width="88%" height={11} />
+                    <ShimmerBox width="72%" height={11} />
+                    <ShimmerBox width="48%" height={11} />
+                  </Box>
                 </Box>
               </Box>
             )}

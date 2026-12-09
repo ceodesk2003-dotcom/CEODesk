@@ -49,6 +49,7 @@ interface IssueDetailDrawerProps {
   departments?: any[];
   members?: any[];
   highlightSnippet?: string | null;
+  onHighlightShown?: () => void;
 }
 
 export default function IssueDetailDrawer({
@@ -59,6 +60,7 @@ export default function IssueDetailDrawer({
   departments = [],
   members = [],
   highlightSnippet = null,
+  onHighlightShown,
 }: IssueDetailDrawerProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const canEditStatus = capabilities?.canEditIssue ?? false;
@@ -79,12 +81,15 @@ export default function IssueDetailDrawer({
   const highlightedCommentRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!highlightSnippet || comments.length === 0) return;
+    if (!highlightSnippet || loadingComments || comments.length === 0) return;
     const t = setTimeout(() => {
-      highlightedCommentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 150);
+      if (highlightedCommentRef.current) {
+        highlightedCommentRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onHighlightShown?.();
+      }
+    }, 80);
     return () => clearTimeout(t);
-  }, [highlightSnippet, comments]);
+  }, [highlightSnippet, loadingComments, comments, onHighlightShown]);
   const [mentionDetail, setMentionDetail] = useState<{ type: 'user'; data: any } | { type: 'issue'; data: any } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const commentsEndRef = useRef<HTMLDivElement>(null);

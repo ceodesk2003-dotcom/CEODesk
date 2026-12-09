@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -25,6 +25,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import QuickIssueModal from './QuickIssueModal';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import { getModKeyLabel } from '../../lib/keyboardShortcuts';
+import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 
 const BOARD_STATUSES = [
   linearTokens.colors.status.backlog,
@@ -47,6 +48,7 @@ interface IssuesWorkspaceProps {
   externalCreateTrigger?: { type: 'feature' | 'bug' | 'todo'; nonce: number } | null;
   onIssueDeleted?: (issueId: string) => void;
   highlightSnippet?: string | null;
+  onHighlightShown?: () => void;
 }
 
 export default function IssuesWorkspace({
@@ -62,6 +64,7 @@ export default function IssuesWorkspace({
   externalCreateTrigger = null,
   onIssueDeleted,
   highlightSnippet = null,
+  onHighlightShown,
 }: IssuesWorkspaceProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
 
@@ -82,6 +85,20 @@ export default function IssuesWorkspace({
   const [projectFilter, setProjectFilter] = useState<string>(initialProjectId || 'all');
   const [departmentFilter, setDepartmentFilter] = useState<string>('all');
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
+  const highlightedIssueRowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!highlightSnippet || issues.length === 0) return;
+    const t = setTimeout(() => {
+      if (highlightedIssueRowRef.current) {
+        highlightedIssueRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (!selectedIssueId) {
+          onHighlightShown?.();
+        }
+      }
+    }, 100);
+    return () => clearTimeout(t);
+  }, [highlightSnippet, issues, selectedIssueId, onHighlightShown]);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalType, setModalType] = useState<'feature' | 'bug' | 'todo'>('feature');
 
@@ -448,9 +465,19 @@ export default function IssuesWorkspace({
                 const project = issue.project_id ? projectMap[issue.project_id] : null;
                 const isSelected = issue.id === selectedIssueId;
 
+                const isRowHighlighted = Boolean(
+                  highlightSnippet &&
+                    (issue.id === selectedIssueId ||
+                      matchesHighlightSnippet(
+                        `${issue.issue_key || ''} ${issue.title || ''} ${issue.description || ''}`,
+                        highlightSnippet
+                      ))
+                );
+
                 return (
                   <Box
                     key={issue.id}
+                    ref={isRowHighlighted ? highlightedIssueRowRef : undefined}
                     onClick={() => setSelectedIssueId(issue.id)}
                     sx={{
                       px: { xs: 1.5, md: 3 },
@@ -460,10 +487,23 @@ export default function IssuesWorkspace({
                       alignItems: 'center',
                       flexWrap: { xs: 'wrap', sm: 'nowrap' },
                       gap: 1.5,
-                      bgcolor: isSelected ? linearTokens.colors.active : 'transparent',
+                      bgcolor: isRowHighlighted
+                        ? 'rgba(129, 140, 248, 0.09)'
+                        : isSelected
+                        ? linearTokens.colors.active
+                        : 'transparent',
+                      border: isRowHighlighted
+                        ? '1px solid rgba(129, 140, 248, 0.30)'
+                        : '1px solid transparent',
+                      borderRadius: linearTokens.radii.xs,
+                      transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out',
                       cursor: 'pointer',
                       '&:hover': {
-                        bgcolor: isSelected ? linearTokens.colors.active : linearTokens.colors.hover,
+                        bgcolor: isRowHighlighted
+                          ? 'rgba(129, 140, 248, 0.12)'
+                          : isSelected
+                          ? linearTokens.colors.active
+                          : linearTokens.colors.hover,
                       },
                     }}
                   >
@@ -756,6 +796,7 @@ export default function IssuesWorkspace({
           departments={departments}
           members={members}
           highlightSnippet={highlightSnippet}
+          onHighlightShown={onHighlightShown}
         />
       )}
 

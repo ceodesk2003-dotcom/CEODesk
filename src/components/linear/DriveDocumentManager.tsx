@@ -70,6 +70,8 @@ export interface DriveDocumentManagerProps {
   activeDepartment?: any | null;
   activeProject?: any | null;
   highlightDocName?: string | null;
+  highlightDocId?: string | null;
+  onHighlightShown?: () => void;
 }
 
 interface LinkedDriveItem {
@@ -283,6 +285,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   activeDepartment: activeDepartmentProp,
   activeProject: activeProjectProp,
   highlightDocName = null,
+  highlightDocId = null,
+  onHighlightShown,
 }) => {
   const { user, currentWorkspace } = useAuth();
   const workspaceId = currentWorkspace?.id || 'default';
@@ -290,10 +294,22 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [folderLoading, setFolderLoading] = useState(false);
+  const highlightedDocRef = useRef<HTMLDivElement | null>(null);
   const [connected, setConnected] = useState(false);
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [links, setLinks] = useState<LinkedDriveItem[]>([]);
+
+  useEffect(() => {
+    if ((!highlightDocName && !highlightDocId) || loading) return;
+    const t = setTimeout(() => {
+      if (highlightedDocRef.current) {
+        highlightedDocRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onHighlightShown?.();
+      }
+    }, 80);
+    return () => clearTimeout(t);
+  }, [highlightDocName, highlightDocId, loading, links, onHighlightShown]);
   const [folderItems, setFolderItems] = useState<DriveFileEntry[]>([]);
   const [folderRestricted, setFolderRestricted] = useState(false);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbNode[]>([
@@ -1971,7 +1987,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               display: 'grid',
               gridTemplateColumns: {
                 xs: '1fr auto',
-                sm: 'minmax(200px, 1fr) 210px 110px 80px 140px 130px',
+                sm: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
               },
               alignItems: 'center',
               gap: 1.5,
@@ -2062,7 +2078,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         <Box
           sx={{
             display: { xs: 'none', sm: 'grid' },
-            gridTemplateColumns: 'minmax(200px, 1fr) 210px 110px 80px 140px 130px',
+            gridTemplateColumns: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
             gap: 1.5,
             px: { xs: 1.5, md: 2 },
             py: 0.85,
@@ -2898,7 +2914,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         <Box
           sx={{
             display: { xs: 'none', sm: 'grid' },
-            gridTemplateColumns: 'minmax(200px, 1fr) 210px 110px 80px 140px 130px',
+            gridTemplateColumns: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
             gap: 1.5,
             px: { xs: 1.5, md: 2 },
             py: 0.85,
@@ -3039,14 +3055,16 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             const typeMeta = getFileTypeMeta(entry.mimeType);
             const locMeta = getLocationMeta(entry);
             const isDocHighlighted = Boolean(
-              highlightDocName &&
-                entry.name &&
-                entry.name.toLowerCase() === highlightDocName.toLowerCase()
+              (highlightDocId && aiDocRecord?.id && aiDocRecord.id === highlightDocId) ||
+                (highlightDocName &&
+                  entry.name &&
+                  entry.name.toLowerCase() === highlightDocName.toLowerCase())
             );
 
             return (
               <Box
                 key={entry.id}
+                ref={isDocHighlighted ? highlightedDocRef : undefined}
                 onClick={() => {
                   if (isFolder) {
                     setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
@@ -3059,7 +3077,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   display: 'grid',
                   gridTemplateColumns: {
                     xs: '1fr auto',
-                    sm: 'minmax(200px, 1fr) 210px 110px 80px 140px 130px',
+                    sm: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
                   },
                   alignItems: 'center',
                   gap: 1.5,
@@ -3269,7 +3287,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'flex-end',
-                    gap: 0.5,
+                    gap: 0.25,
+                    minWidth: 0,
                   }}
                 >
                   {/* Index for GodsEye (PDFs only) */}

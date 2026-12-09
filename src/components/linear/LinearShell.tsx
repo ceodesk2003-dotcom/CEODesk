@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -118,11 +118,29 @@ export default function LinearShell() {
     documentId?: string | null;
     nonce: number;
   } | null>(null);
+  const highlightFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleHighlightShown = useCallback(() => {
+    if (highlightFadeTimerRef.current) clearTimeout(highlightFadeTimerRef.current);
+    highlightFadeTimerRef.current = setTimeout(() => {
+      setHighlightedSource(null);
+      highlightFadeTimerRef.current = null;
+    }, 1100);
+  }, []);
 
   useEffect(() => {
     if (!highlightedSource) return;
-    const timer = setTimeout(() => setHighlightedSource(null), 1100);
-    return () => clearTimeout(timer);
+    // Safety fallback if the target item is never found (e.g. deleted or filtered out)
+    const safetyTimer = setTimeout(() => {
+      setHighlightedSource(null);
+    }, 12000);
+    return () => {
+      clearTimeout(safetyTimer);
+      if (highlightFadeTimerRef.current) {
+        clearTimeout(highlightFadeTimerRef.current);
+        highlightFadeTimerRef.current = null;
+      }
+    };
   }, [highlightedSource]);
 
   // Sync initial view when role resolves unless overridden by URL
@@ -1197,6 +1215,7 @@ export default function LinearShell() {
               initialProjectId={selectedProjectFilter}
               initialIssueId={selectedIssueFromNotification}
               highlightSnippet={highlightedSource?.snippet || null}
+              onHighlightShown={handleHighlightShown}
               initialScope={ceoMode || adminMode ? issueScope : undefined}
               projects={visibleProjects}
               departments={visibleDepartments}
@@ -1261,6 +1280,7 @@ export default function LinearShell() {
               departments={visibleDepartments}
               members={visibleMembers}
               highlightSnippet={highlightedSource?.snippet || null}
+              onHighlightShown={handleHighlightShown}
             />
           )}
 
@@ -1310,6 +1330,7 @@ export default function LinearShell() {
               onSelectDepartment={setSelectedDepartment}
               onSelectProject={setSelectedProject}
               highlightSnippet={highlightedSource?.snippet || null}
+              onHighlightShown={handleHighlightShown}
             />
           )}
 
@@ -1344,8 +1365,28 @@ export default function LinearShell() {
                     return;
                   }
                   if (target.kind === 'issue') {
-                    if (target.issueId) {
-                      setSelectedIssueFromNotification(target.issueId);
+                    let resolvedIssueId = target.issueId || null;
+                    if (!resolvedIssueId) {
+                      const keyMatch =
+                        target.issueKey ||
+                        `${source?.title || ''} ${source?.snippet || ''}`.match(/\b(?:ERR|CEO)-\d+\b/i)?.[0] ||
+                        null;
+                      if (keyMatch) {
+                        const foundByKey = visibleIssues.find(
+                          (iss: any) => String(iss.issue_key || '').toLowerCase() === keyMatch.toLowerCase()
+                        );
+                        if (foundByKey) resolvedIssueId = foundByKey.id;
+                      }
+                    }
+                    if (!resolvedIssueId && source?.title) {
+                      const titleLower = source.title.toLowerCase();
+                      const foundByTitle = visibleIssues.find(
+                        (iss: any) => iss.title && titleLower.includes(String(iss.title).toLowerCase())
+                      );
+                      if (foundByTitle) resolvedIssueId = foundByTitle.id;
+                    }
+                    if (resolvedIssueId) {
+                      setSelectedIssueFromNotification(resolvedIssueId);
                     } else if (target.projectId) {
                       setSelectedProjectFilter(target.projectId);
                     }
@@ -1373,6 +1414,8 @@ export default function LinearShell() {
                 activeDepartment={selectedDepartment}
                 activeProject={selectedProject}
                 highlightDocName={highlightedSource?.title || null}
+                highlightDocId={highlightedSource?.documentId || null}
+                onHighlightShown={handleHighlightShown}
               />
             </Box>
           )}

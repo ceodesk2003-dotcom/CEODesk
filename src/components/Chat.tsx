@@ -33,11 +33,13 @@ const Chat = ({
   project,
   workspaceId,
   highlightSnippet = null,
+  onHighlightShown,
 }: {
   department?: any;
   project?: any;
   workspaceId?: any;
   highlightSnippet?: string | null;
+  onHighlightShown?: () => void;
 }) => {
   const channelTarget = project?.id
     ? { projectId: project.id }
@@ -83,10 +85,13 @@ const Chat = ({
   useEffect(() => {
     if (!highlightSnippet || messages.length === 0) return;
     const t = setTimeout(() => {
-      highlightedMsgRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 120);
+      if (highlightedMsgRef.current) {
+        highlightedMsgRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onHighlightShown?.();
+      }
+    }, 80);
     return () => clearTimeout(t);
-  }, [highlightSnippet, messages]);
+  }, [highlightSnippet, messages, onHighlightShown]);
 
   // Real-time chat updates
   useEffect(() => {
