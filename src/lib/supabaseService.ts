@@ -1544,6 +1544,40 @@ export async function respondToInvitation(token: string, status: 'accepted' | 'r
   return !!data;
 }
 
+export type InviteEmailOutcome =
+  | { status: 'sent' }
+  | { status: 'email-off' }
+  | { status: 'failed'; error: string };
+
+/**
+ * Emails an invitation that already exists. The server reads the recipient
+ * and link from the stored invitation; only the wording comes from here.
+ * {name}, {Position} and {workspace} in the subject or body are filled in per person.
+ */
+export async function sendInvitationEmail(
+  invitationId: string,
+  wording: { subject?: string; body?: string } = {}
+): Promise<InviteEmailOutcome> {
+  const { data } = await supabase.auth.getSession();
+  const accessToken = data.session?.access_token;
+  if (!accessToken) return { status: 'failed', error: 'Your session has expired. Sign in again.' };
+
+  const res = await fetch('/api/send-invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ invitationId, subject: wording.subject, body: wording.body }),
+  });
+  let json: any = {};
+  try {
+    json = await res.json();
+  } catch {
+    // Non-JSON error page.
+  }
+  if (res.ok && json.sent) return { status: 'sent' };
+  if (res.ok && json.smtpConfigured === false) return { status: 'email-off' };
+  return { status: 'failed', error: json.error || `Email could not be sent (${res.status}).` };
+}
+
 export function buildInviteLink(token: string) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   return `${origin}/auth/signup?token=${encodeURIComponent(token)}`;

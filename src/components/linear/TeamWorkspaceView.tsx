@@ -11,8 +11,6 @@ import {
   ModalDialog,
   ModalClose,
   Input,
-  Select,
-  Option,
   Tooltip,
 } from '@mui/joy';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -22,19 +20,18 @@ import AddIcon from '@mui/icons-material/Add';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { linearTokens } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
+import { useBulkInvite } from '../invite/useBulkInvite';
+import { InviteLinksList, InviteRowsEditor, InviteSummaryMessage } from '../invite/InviteRows';
 import { useToast } from '../../contexts/ToastContext';
 import {
   setTeammateDepartments,
-  createInvitation,
   createNotification,
-  buildInviteLink,
 } from '../../lib/supabaseService';
 import Chat from '../Chat';
 import ProjectsView from './ProjectsView';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import QuickIssueModal from './QuickIssueModal';
 import { pressable } from '@/lib/a11y';
-import { readJson } from '@/lib/utils';
 
 interface TeamWorkspaceViewProps {
   department: any;
@@ -74,18 +71,16 @@ export default function TeamWorkspaceView({
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
   const [addingUid, setAddingUid] = useState<string | null>(null);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [invitePosition, setInvitePosition] = useState('');
-  const [inviteRole, setInviteRole] = useState<'ceo' | 'admin' | 'member'>('member');
-  const [inviting, setInviting] = useState(false);
-  const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
-  const [inviteLink, setInviteLink] = useState('');
-  const [copied, setCopied] = useState(false);
   const currentUid = currentUser?.uid || currentUser?.id;
   // Only the workspace CEO or creator may invite CEOs and team leads (enforced in the database too).
   const canInviteLeads = Boolean(
     currentUid && (currentWorkspace?.CeoUid === currentUid || currentWorkspace?.createdByUid === currentUid)
   );
+  const teamInvite = useBulkInvite({
+    workspaceId: currentWorkspace?.id,
+    invitedBy: currentUid,
+    fixedDepartmentIds: department?.id ? [department.id] : [],
+  });
 
   const selectedIssue = useMemo(
     () => issues.find((i) => i.id === selectedIssueId) || null,
@@ -173,52 +168,16 @@ export default function TeamWorkspaceView({
 
   const handleSendTeamInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail.trim() || !currentWorkspace?.id || !department?.id || inviting) return;
-    setInviting(true);
-    setInviteFeedback(null);
-    setCopied(false);
-    try {
-      const wsName = currentWorkspace?.companyName || currentWorkspace?.name || 'CEODesk';
-      const pos = invitePosition.trim() || 'Team Member';
-      const invitation = await createInvitation({
-        workspaceId: currentWorkspace.id,
-        email: inviteEmail.trim(),
-        jobTitle: pos,
-        role: inviteRole,
-        departmentIds: [department.id],
-        invitedBy: currentUid || null,
-      });
-      const link = buildInviteLink(invitation.token);
-
-      const recipientName = inviteEmail.includes('@') ? inviteEmail.split('@')[0] : inviteEmail.trim();
-      const response = await fetch('/api/send-invite', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          toEmail: inviteEmail.trim(),
-          teamName: wsName,
-          inviteLink: link,
-          position: pos,
-          subject: wsName.toLowerCase() === 'ceodesk' ? `You’re invited to join ${department.name} on CEODesk!` : `You’re invited to join ${wsName} on CEODesk!`,
-          body: `Hey ${recipientName}, We would love for you to join the ${department.name} team as ${pos} in ${wsName}.`,
-        }),
-      });
-      const data = await readJson(response);
-      setInviteLink(link);
-      if (response.ok && data.sent !== false) {
-        setInviteFeedback({ type: 'success', message: `Invite sent! They will automatically join ${department.name} on signup.` });
-        setInviteEmail('');
-        setInvitePosition('');
-      } else {
-        setInviteFeedback({
-          type: 'info',
-          message: `Invite saved for ${department.name}. Copy the link below to share directly.`,
-        });
-      }
-    } catch (err: any) {
-      setInviteFeedback({ type: 'error', message: err?.message || 'Failed to send invite.' });
-    } finally {
-      setInviting(false);
+    if (!department) return;
+    const count = teamInvite.filledCount;
+    const allEmailed = await teamInvite.send({
+      subject: `You’re invited to join the ${department.name} team on CEODesk!`,
+      body: `Hey {name}, We would love for you to join the ${department.name} team as {Position} in {workspace}.`,
+    });
+    if (allEmailed) {
+      toast.success(
+        `${count === 1 ? 'Invitation' : `${count} invitations`} sent. They'll join ${department.name} when they sign up.`
+      );
     }
   };
 
@@ -333,8 +292,7 @@ export default function TeamWorkspaceView({
                           size="sm"
                           startDecorator={<AddIcon sx={{ fontSize: 14 }} />}
                           onClick={() => {
-                            setInviteFeedback(null);
-                            setInviteLink('');
+                            teamInvite.reset();
                             setMemberSearch('');
                             setInviteModalOpen(true);
                           }}
@@ -796,11 +754,13 @@ export default function TeamWorkspaceView({
       />
 
       {/* Add Existing Member or Invite to Team Modal */}
-      <Modal open={inviteModalOpen} onClose={() => setInviteModalOpen(false)}>
+      <Modal open={inviteModalOpen} onClose={() => !teamInvite.sending && setInviteModalOpen(false)}>
         <ModalDialog
           sx={{
-            width: 480,
+            width: 820,
             maxWidth: '94vw',
+            maxHeight: '90vh',
+            overflowY: 'auto',
             p: 2.5,
             gap: 2,
           }}
@@ -931,9 +891,10 @@ export default function TeamWorkspaceView({
             )}
           </Box>
 
-          {/* Invite by Email (auto-joins Workspace + this Team) */}
+          {/* Invite by email: they join the workspace and this team when they sign up. */}
           <Box
             component="form"
+            noValidate
             onSubmit={handleSendTeamInvite}
             sx={{
               pt: 1.5,
@@ -944,100 +905,54 @@ export default function TeamWorkspaceView({
             }}
           >
             <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, fontWeight: 600 }}>
-              NOT IN LIST? INVITE BY EMAIL
+              Not in the list? Invite by email
             </Typography>
-            {inviteFeedback && (
-              <Typography
-                level="body-xs"
-                sx={{
-                  color:
-                    inviteFeedback.type === 'success'
-                      ? linearTokens.colors.status.done.color
-                      : inviteFeedback.type === 'error'
-                      ? linearTokens.colors.severity.critical.color
-                      : linearTokens.colors.textSecondary,
-                }}
-              >
-                {inviteFeedback.message}
-              </Typography>
-            )}
-            {inviteLink && (
-              <Button
-                type="button"
-                size="sm"
-                variant="plain"
-                onClick={async () => {
-                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                    await navigator.clipboard.writeText(inviteLink);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }
-                }}
-                sx={{
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderMedium}`,
-                  color: linearTokens.colors.textPrimary,
-                  fontSize: linearTokens.typography.fontSize.mini,
-                }}
-              >
-                {copied ? 'Invite Link Copied!' : 'Copy Invite Link'}
-              </Button>
-            )}
-            <Input
-              size="sm"
-              type="email"
-              placeholder="colleague@company.com"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              required
+            <InviteSummaryMessage summary={teamInvite.summary} />
+            <InviteLinksList results={teamInvite.results} />
+            <InviteRowsEditor
+              rows={teamInvite.rows}
+              disabled={teamInvite.sending}
+              canInviteLeads={canInviteLeads}
+              onUpdate={teamInvite.updateRow}
+              onAdd={teamInvite.addRow}
+              onRemove={teamInvite.removeRow}
+              onPasteEmails={teamInvite.pasteEmails}
+              footerExtra={
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    disabled={teamInvite.sending}
+                    onClick={() => setInviteModalOpen(false)}
+                    sx={{ color: linearTokens.colors.textTertiary }}
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    loading={teamInvite.sending}
+                    disabled={teamInvite.filledCount === 0}
+                    sx={{
+                      bgcolor: linearTokens.colors.buttonPrimaryBg,
+                      color: linearTokens.colors.buttonPrimaryText,
+                      fontWeight: 600,
+                      '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
+                      '&.Mui-disabled': {
+                        bgcolor: linearTokens.colors.buttonSecondaryBg,
+                        color: linearTokens.colors.textMuted,
+                      },
+                    }}
+                  >
+                    {teamInvite.filledCount > 1
+                      ? `Invite ${teamInvite.filledCount} people to ${department.name}`
+                      : `Invite to ${department.name}`}
+                  </Button>
+                </Box>
+              }
             />
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-              <Select
-                size="sm"
-                value={inviteRole}
-                onChange={(_, val) => setInviteRole((val as 'ceo' | 'admin' | 'member') || 'member')}
-              >
-                <Option value="member">Member</Option>
-                {canInviteLeads && <Option value="admin">Team Lead / Admin</Option>}
-                {canInviteLeads && <Option value="ceo">CEO</Option>}
-              </Select>
-              <Input
-                size="sm"
-                placeholder="Position (e.g. Designer)"
-                value={invitePosition}
-                onChange={(e) => setInvitePosition(e.target.value)}
-                required
-              />
-            </Box>
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, pt: 0.5 }}>
-              <Button
-                type="button"
-                size="sm"
-                variant="plain"
-                color="neutral"
-                onClick={() => setInviteModalOpen(false)}
-                sx={{ color: linearTokens.colors.textTertiary }}
-              >
-                Close
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={!inviteEmail.trim() || inviting}
-                sx={{
-                  bgcolor: linearTokens.colors.buttonPrimaryBg,
-                  color: linearTokens.colors.buttonPrimaryText,
-                  fontWeight: 600,
-                  '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-                  '&.Mui-disabled': {
-                    bgcolor: linearTokens.colors.buttonSecondaryBg,
-                    color: linearTokens.colors.textMuted,
-                  },
-                }}
-              >
-                {inviting ? 'Sending...' : `Invite to ${department.name}`}
-              </Button>
-            </Box>
           </Box>
         </ModalDialog>
       </Modal>
