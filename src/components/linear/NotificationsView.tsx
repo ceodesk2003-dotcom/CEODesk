@@ -12,11 +12,13 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import { linearTokens } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
   markAllNotificationsRead,
   markNotificationRead,
 } from '../../lib/supabaseService';
 import { ListRowsSkeleton } from './ShimmerSkeleton';
+import { pressable } from '@/lib/a11y';
 
 const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
   issue_assigned: {
@@ -72,6 +74,7 @@ export default function NotificationsView({
   onNavigateTarget: (notification: any) => void;
 }) {
   const { currentWorkspace, currentUser } = useAuth();
+  const toast = useToast();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -112,7 +115,7 @@ export default function NotificationsView({
       if (onMarkAllReadLocal) onMarkAllReadLocal();
       await markAllNotificationsRead(currentWorkspace.id, uid);
     } catch (err) {
-      console.error('Failed marking all notifications read:', err);
+      toast.error(err, "Couldn't mark notifications as read. They'll show as unread when you reload.");
     } finally {
       setMarkingAll(false);
     }
@@ -229,7 +232,7 @@ export default function NotificationsView({
               const actorInitial = (actor?.name || actor?.email || n.title || 'N').trim().charAt(0).toUpperCase();
 
               return (
-                <Box
+                <Box {...pressable()}
                   key={n.id}
                   onClick={() => handleOpenNotification(n)}
                   sx={{

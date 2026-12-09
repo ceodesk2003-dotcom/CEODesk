@@ -74,6 +74,40 @@ export async function resetUserPassword(email) {
   return true;
 }
 
+/**
+ * Wraps a subscription's reload so only the newest response is delivered and
+ * nothing is delivered after unsubscribing. Realtime events can trigger several
+ * reloads in a row, and their responses can arrive out of order; without this a
+ * slow, older response could overwrite newer data (or data for another screen).
+ */
+function latestOnly<T>(
+  load: () => Promise<T>,
+  deliver: (data: T) => void,
+  label: string,
+  onError?: (err: unknown) => void
+) {
+  let active = true;
+  let latest = 0;
+  const run = async () => {
+    const requestId = ++latest;
+    try {
+      const data = await load();
+      if (active && requestId === latest) deliver(data);
+    } catch (err) {
+      if (active && requestId === latest) {
+        console.error(`Error fetching ${label}:`, err);
+        onError?.(err);
+      }
+    }
+  };
+  return {
+    run,
+    stop: () => {
+      active = false;
+    },
+  };
+}
+
 export function subscribeToAuthChanges(callback) {
   const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
     callback(session?.user || null, event);
@@ -330,20 +364,25 @@ export async function joinWorkspace(userId, workspaceId, userTitle = 'Employee',
 }
 
 export function subscribeToWorkspace(workspaceId, callback) {
-  const fetchDepartments = async () => {
-    const { data } = await supabase
-      .from('departments')
-      .select('*')
-      .eq('workspace_id', workspaceId);
-
-    const depts = (data || []).map(d => ({
-      id: d.id,
-      name: d.name,
-      createdByUid: d.created_by,
-      time: d.created_at,
-    }));
-    callback({ Departments: depts });
-  };
+  const loader = latestOnly(
+    async () => {
+      const { data, error } = await supabase
+        .from('departments')
+        .select('*')
+        .eq('workspace_id', workspaceId);
+      if (error) throw error;
+      const depts = (data || []).map(d => ({
+        id: d.id,
+        name: d.name,
+        createdByUid: d.created_by,
+        time: d.created_at,
+      }));
+      return { Departments: depts };
+    },
+    callback,
+    'departments'
+  );
+  const fetchDepartments = loader.run;
 
   fetchDepartments();
 
@@ -360,6 +399,7 @@ export function subscribeToWorkspace(workspaceId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -369,10 +409,8 @@ export function subscribeToWorkspace(workspaceId, callback) {
 
 
 export function subscribeToUserWorkspaces(userId, callback) {
-  const fetchWorkspaces = async () => {
-    const ws = await getUserWorkspaces(userId);
-    callback(ws);
-  };
+  const loader = latestOnly(() => getUserWorkspaces(userId), callback, 'user workspaces');
+  const fetchWorkspaces = loader.run;
 
   fetchWorkspaces();
 
@@ -389,6 +427,7 @@ export function subscribeToUserWorkspaces(userId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -520,14 +559,8 @@ export function subscribeToChannelChat(workspaceId, channelTarget, callback) {
   const targetId = isProject ? channelTarget.projectId : (typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget);
   const filterCol = isProject ? 'project_id' : 'department_id';
 
-  const fetchAll = async () => {
-    try {
-      const chatData = await getChatMessages(workspaceId, channelTarget);
-      callback(chatData);
-    } catch (e) {
-      console.error('Error fetching chat messages:', e);
-    }
-  };
+  const loader = latestOnly(() => getChatMessages(workspaceId, channelTarget), callback, 'chat messages');
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -544,6 +577,7 @@ export function subscribeToChannelChat(workspaceId, channelTarget, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -658,14 +692,8 @@ export function subscribeToDailyTasks(workspaceId, departmentId, callback) {
 
 
 export function subscribeToUserDailyTasks(userId, workspaceId, callback) {
-  const fetchAll = async () => {
-    try {
-      const data = await getUserDailyTasks(userId, workspaceId);
-      callback(data);
-    } catch (e) {
-      console.error('Error fetching user daily tasks:', e);
-    }
-  };
+  const loader = latestOnly(() => getUserDailyTasks(userId, workspaceId), callback, 'user daily tasks');
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -682,6 +710,7 @@ export function subscribeToUserDailyTasks(userId, workspaceId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1096,19 +1125,20 @@ export async function getGodsEyeChatMessages(workspaceId, uid) {
 }
 
 export function subscribeToGodsEyeChat(workspaceId, uid, callback) {
-  const fetchAll = async () => {
-    try {
+  const loader = latestOnly(
+    async () => {
       const chatData = await getGodsEyeChatMessages(workspaceId, uid);
       const sortedDates = Object.keys(chatData).sort();
       const msgs = [];
       sortedDates.forEach(dateKey => {
         chatData[dateKey].forEach(msg => msgs.push(msg));
       });
-      callback(msgs);
-    } catch (e) {
-      console.error('Error fetching GodsEye chat messages:', e);
-    }
-  };
+      return msgs;
+    },
+    callback,
+    'GodsEye chat messages'
+  );
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -1125,6 +1155,7 @@ export function subscribeToGodsEyeChat(workspaceId, uid, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1250,14 +1281,8 @@ export async function deleteProject(projectId) {
 }
 
 export function subscribeToWorkspaceProjects(workspaceId, callback) {
-  const fetchAll = async () => {
-    try {
-      const projects = await getProjects(workspaceId);
-      callback(projects);
-    } catch (e) {
-      console.error('Error fetching projects:', e);
-    }
-  };
+  const loader = latestOnly(() => getProjects(workspaceId), callback, 'projects');
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -1282,6 +1307,7 @@ export function subscribeToWorkspaceProjects(workspaceId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1391,14 +1417,8 @@ export async function deleteIssue(issueId) {
 }
 
 export function subscribeToWorkspaceIssues(workspaceId, callback) {
-  const fetchAll = async () => {
-    try {
-      const issues = await getIssues(workspaceId);
-      callback(issues);
-    } catch (e) {
-      console.error('Error fetching issues:', e);
-    }
-  };
+  const loader = latestOnly(() => getIssues(workspaceId), callback, 'issues');
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -1415,6 +1435,7 @@ export function subscribeToWorkspaceIssues(workspaceId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1455,15 +1476,9 @@ export async function addIssueComment({
   return data;
 }
 
-export function subscribeToIssueComments(issueId, callback) {
-  const fetchAll = async () => {
-    try {
-      const comments = await getIssueComments(issueId);
-      callback(comments);
-    } catch (e) {
-      console.error('Error fetching issue comments:', e);
-    }
-  };
+export function subscribeToIssueComments(issueId, callback, onError?: (err: unknown) => void) {
+  const loader = latestOnly(() => getIssueComments(issueId), callback, 'issue comments', onError);
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -1480,6 +1495,7 @@ export function subscribeToIssueComments(issueId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1494,8 +1510,15 @@ export async function createInvitation({
   role = 'member',
   departmentId = null,
   departmentIds = [],
-  token,
   invitedBy = null,
+}: {
+  workspaceId: string;
+  email: string;
+  jobTitle?: string;
+  role?: string;
+  departmentId?: string | null;
+  departmentIds?: string[];
+  invitedBy?: string | null;
 }) {
   const cleanDeptIds = Array.from(
     new Set([...(departmentIds || []), ...(departmentId ? [departmentId] : [])].filter(Boolean))
@@ -1512,7 +1535,8 @@ export async function createInvitation({
       role: allowedRole,
       department_id: cleanDeptIds[0] || null,
       department_ids: cleanDeptIds,
-      token,
+      // The database replaces this with a random token (see trg_set_invitation_token).
+      token: 'pending',
       status: 'pending',
       invited_by: invitedBy || null,
     })
@@ -1535,14 +1559,8 @@ export async function getWorkspaceInvitations(workspaceId) {
 }
 
 export function subscribeToWorkspaceInvitations(workspaceId, callback) {
-  const fetchAll = async () => {
-    try {
-      const list = await getWorkspaceInvitations(workspaceId);
-      callback(list);
-    } catch (e) {
-      console.error('Error fetching invitations:', e);
-    }
-  };
+  const loader = latestOnly(() => getWorkspaceInvitations(workspaceId), callback, 'invitations');
+  const fetchAll = loader.run;
 
   fetchAll();
 
@@ -1559,6 +1577,7 @@ export function subscribeToWorkspaceInvitations(workspaceId, callback) {
     .subscribe();
 
   return () => {
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1573,25 +1592,49 @@ export async function respondToInvitation(token: string, status: 'accepted' | 'r
   return !!data;
 }
 
-export async function acceptWorkspaceInvitation(params: {
-  token?: string | null;
-  userId: string;
-  workspaceId?: string | null;
-  jobTitle?: string | null;
-  role?: string | null;
-  departmentIds?: string[] | null;
-}) {
+export function buildInviteLink(token: string) {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/auth/signup?token=${encodeURIComponent(token)}`;
+}
+
+export type InvitationPreview = {
+  workspaceId: string;
+  workspaceName: string;
+  email: string;
+  jobTitle: string;
+  role: 'ceo' | 'admin' | 'member';
+  status: string;
+  expired: boolean;
+};
+
+/** Reads the public details of an invitation. Returns null if the token is unknown. */
+export async function getInvitationPreview(token: string): Promise<InvitationPreview | null> {
+  const { data, error } = await supabase.rpc('get_invitation_preview', { invite_token: token });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) return null;
+  return {
+    workspaceId: row.workspace_id,
+    workspaceName: row.workspace_name,
+    email: row.email,
+    jobTitle: row.job_title,
+    role: row.role === 'ceo' || row.role === 'admin' ? row.role : 'member',
+    status: row.status,
+    expired: !!row.expired,
+  };
+}
+
+/**
+ * Accepts an invitation for the signed-in user. The workspace, role and teams
+ * come only from the invitation stored in the database. Returns the workspace id.
+ */
+export async function acceptWorkspaceInvitation(token: string): Promise<string> {
   const { data, error } = await supabase.rpc('accept_workspace_invitation', {
-    invite_token: params.token || '',
-    target_user_id: params.userId,
-    fallback_workspace_id: params.workspaceId || null,
-    fallback_job_title: params.jobTitle || 'Employee',
-    fallback_role: params.role || 'member',
-    fallback_department_ids: params.departmentIds || [],
+    invite_token: token,
   });
 
   if (error) throw error;
-  return !!data;
+  return data as string;
 }
 
 export async function revokeInvitation(invitationId: string) {
@@ -1679,11 +1722,8 @@ export async function getWorkspaceEodReports(workspaceId: string) {
 }
 
 export function subscribeToWorkspaceEodReports(workspaceId: string, callback: (reports: any[]) => void) {
-  let isActive = true;
-  const fetchReports = async () => {
-    const reports = await getWorkspaceEodReports(workspaceId);
-    if (isActive) callback(reports);
-  };
+  const loader = latestOnly(() => getWorkspaceEodReports(workspaceId), callback, 'EOD reports');
+  const fetchReports = loader.run;
   fetchReports();
 
   const channel = supabase
@@ -1703,7 +1743,7 @@ export function subscribeToWorkspaceEodReports(workspaceId: string, callback: (r
     .subscribe();
 
   return () => {
-    isActive = false;
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }
@@ -1818,11 +1858,8 @@ export function subscribeToNotifications(
   userId: string,
   callback: (items: any[]) => void
 ) {
-  let isActive = true;
-  const fetchItems = async () => {
-    const items = await getWorkspaceNotifications(workspaceId, userId);
-    if (isActive) callback(items);
-  };
+  const loader = latestOnly(() => getWorkspaceNotifications(workspaceId, userId), callback, 'notifications');
+  const fetchItems = loader.run;
   fetchItems();
 
   const channel = supabase
@@ -1842,7 +1879,7 @@ export function subscribeToNotifications(
     .subscribe();
 
   return () => {
-    isActive = false;
+    loader.stop();
     supabase.removeChannel(channel);
   };
 }

@@ -267,14 +267,17 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
       if (uid && workspaceDetails) {
         let freshWorkspaces = await getUserWorkspaces(uid).catch(() => workspaces || {});
         const existingMembership = freshWorkspaces?.[workspaceId];
-        if (!existingMembership) {
+        const isOwner = workspaceDetails.CeoUid === uid || workspaceDetails.createdByUid === uid;
+        // Only the CEO or creator can restore their own missing membership row.
+        // Everyone else joins through an invitation (accept_workspace_invitation).
+        if (!existingMembership && isOwner) {
           const savedTitle = userProfile?.job_title || currentUser?.user_metadata?.job_title;
-          let userTitle = savedTitle || 'Employee';
-          let explicitRole: 'ceo' | 'admin' | 'member' = 'member';
+          let userTitle: string;
+          let explicitRole: 'ceo' | 'admin';
           if (workspaceDetails.CeoUid === uid) {
             userTitle = savedTitle || 'CEO';
             explicitRole = 'ceo';
-          } else if (workspaceDetails.createdByUid === uid) {
+          } else {
             userTitle = savedTitle || 'Admin';
             explicitRole = 'admin';
           }

@@ -13,7 +13,7 @@ export default function NotFound() {
         justifyContent: 'center',
         backgroundColor: '#08090a',
         color: '#f7f8f8',
-        fontFamily: '"Inter Variable", "SF Pro Display", -apple-system, sans-serif',
+        fontFamily: 'var(--font-inter), "SF Pro Display", -apple-system, sans-serif',
         textAlign: 'center',
         padding: '24px',
         boxSizing: 'border-box',

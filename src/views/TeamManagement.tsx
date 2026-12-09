@@ -18,6 +18,8 @@ import EditIcon from '@mui/icons-material/EditOutlined';
 import SaveIcon from '@mui/icons-material/Check';
 import CancelIcon from '@mui/icons-material/Close';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import ConfirmDialog, { ConfirmTarget } from '../components/ConfirmDialog';
 import { linearTokens } from '../theme/linearTheme';
 import {
   getTeamMembers,
@@ -78,6 +80,8 @@ const TeamManagement = ({
   const [editId, setEditId] = useState<any>(null);
   const [editTitle, setEditTitle] = useState('');
   const [saving, setSaving] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<{ uid: string; name: string } | null>(null);
+  const toast = useToast();
 
   useEffect(() => {
     if (initialMembers !== undefined) setTeam(initialMembers);
@@ -104,6 +108,7 @@ const TeamManagement = ({
           setTeam(membersList || []);
           setDepartments(deptsList || []);
         })
+        .catch((err) => toast.error(err, "Couldn't load members and teams."))
         .finally(() => setLoading(false));
     }
 
@@ -117,11 +122,20 @@ const TeamManagement = ({
     }
   }, [currentWorkspace?.id, initialMembers, initialDepartments, initialInvitations]);
 
-  const handleRemove = async (uid: any) => {
+  const confirmRemove = async () => {
+    if (!memberToRemove) return;
+    const { uid, name } = memberToRemove;
     setSaving(true);
-    await removeTeammateFromTeam(currentWorkspace.id, uid);
-    setTeam(team.filter((member) => member.uid !== uid));
-    setSaving(false);
+    try {
+      await removeTeammateFromTeam(currentWorkspace.id, uid);
+      setTeam((prev) => prev.filter((member) => member.uid !== uid));
+      setMemberToRemove(null);
+      toast.success(`${name} removed from the workspace.`);
+    } catch (err) {
+      toast.error(err, `Couldn't remove ${name}.`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleEdit = (uid: any, title: any) => {
@@ -131,10 +145,15 @@ const TeamManagement = ({
 
   const handleSave = async (uid: any) => {
     setSaving(true);
-    await updateTeammateJobTitle(currentWorkspace.id, uid, editTitle);
-    setTeam(team.map((member) => (member.uid === uid ? { ...member, jobTitle: editTitle } : member)));
-    setEditId(null);
-    setSaving(false);
+    try {
+      await updateTeammateJobTitle(currentWorkspace.id, uid, editTitle);
+      setTeam((prev) => prev.map((member) => (member.uid === uid ? { ...member, jobTitle: editTitle } : member)));
+      setEditId(null);
+    } catch (err) {
+      toast.error(err, "Couldn't save the job title.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCancel = () => {
@@ -163,7 +182,7 @@ const TeamManagement = ({
         )
       );
     } catch (err) {
-      console.error('Failed updating member teams:', err);
+      toast.error(err, "Couldn't update this member's teams.");
     } finally {
       setSaving(false);
     }
@@ -177,7 +196,7 @@ const TeamManagement = ({
         prev.map((m) => (m.uid === uid ? { ...m, role: nextRole } : m))
       );
     } catch (err) {
-      console.error('Failed updating member role:', err);
+      toast.error(err, "Couldn't change this member's role.");
     } finally {
       setSaving(false);
     }
@@ -186,8 +205,9 @@ const TeamManagement = ({
   const handleRevoke = async (invitationId: string) => {
     try {
       await revokeInvitation(invitationId);
+      toast.success('Invitation revoked. The link no longer works.');
     } catch (err) {
-      console.error('Failed to revoke invitation:', err);
+      toast.error(err, "Couldn't revoke the invitation.");
     }
   };
 
@@ -438,7 +458,7 @@ const TeamManagement = ({
                           <IconButton
                             size="sm"
                             variant="plain"
-                            onClick={() => handleRemove(member.uid)}
+                            onClick={() => setMemberToRemove({ uid: member.uid, name: member.name || member.email || 'this member' })}
                             disabled={saving}
                             sx={{
                               color: linearTokens.colors.textMuted,
@@ -536,6 +556,19 @@ const TeamManagement = ({
           </Stack>
         )}
       </Box>
+
+      <ConfirmDialog
+        open={Boolean(memberToRemove)}
+        title="Remove member?"
+        confirmLabel="Remove member"
+        busyLabel="Removing…"
+        busy={saving}
+        onConfirm={confirmRemove}
+        onCancel={() => setMemberToRemove(null)}
+      >
+        <ConfirmTarget>{memberToRemove?.name}</ConfirmTarget> will lose access to this workspace. Their issues and
+        reports stay. To bring them back, send a new invite.
+      </ConfirmDialog>
     </Box>
   );
 };

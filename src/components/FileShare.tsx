@@ -8,7 +8,7 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import DownloadIcon from '@mui/icons-material/Download';
 import DeleteIcon from '@mui/icons-material/Delete';
 
-import Snackbar from '@mui/joy/Snackbar';
+import { useToast } from '../contexts/ToastContext';
 import Tooltip from '@mui/joy/Tooltip';
 
 const FileShare = (props) => {
@@ -16,7 +16,7 @@ const FileShare = (props) => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [fileToDelete, setFileToDelete] = useState(null);
   const [deletingFileId, setDeletingFileId] = useState(null);
-  const [deleteSnackbar, setDeleteSnackbar] = useState({ open: false, message: '', color: 'success' });
+  const toast = useToast();
 
   // ...existing code
 
@@ -28,9 +28,9 @@ const FileShare = (props) => {
         window.open(url, '_blank');
         return;
       }
-      alert('File download link not available');
+      toast.warn("This file has no link to open. Ask the uploader to share it again.");
     } catch (err: any) {
-      alert('Failed to open file: ' + (err && err.message ? err.message : err));
+      toast.error(err, "Couldn't open the file.");
     }
   };
 
@@ -40,10 +40,10 @@ const FileShare = (props) => {
     setDeletingFileId(file.file_id);
     try {
       await deleteDepartmentFile(file.file_id, file.file_path);
-      setDeleteSnackbar({ open: true, message: 'File deleted successfully!', color: 'success' });
+      toast.success(`${file.file_name || 'File'} deleted.`);
       fetchFiles(); // Refresh file list
     } catch (err) {
-      setDeleteSnackbar({ open: true, message: 'Failed to delete file: ' + (err && err.message ? err.message : err), color: 'danger' });
+      toast.error(err, "Couldn't delete the file.");
     } finally {
       setDeletingFileId(null);
       setDeleteDialogOpen(false);
@@ -62,8 +62,6 @@ const FileShare = (props) => {
   // departmentId can come from props or from department.id
   const departmentId = propDepartmentId || (department && department.id);
 
-  // Reminder: Professional logging practices should be used in production code.
-  // console.log statements should be removed or replaced with logging mechanisms.
 
   const [files, setFiles] = useState<any[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -73,8 +71,6 @@ const FileShare = (props) => {
   const [selectedFile, setSelectedFile] = useState<any>(null);
   const [descriptionModalOpen, setDescriptionModalOpen] = useState(false);
   const [fileDescription, setFileDescription] = useState('');
-  // Snackbar for upload success
-  const [showUploadSnackbar, setShowUploadSnackbar] = useState(false);
 
   // For editing file descriptions (existing files)
   const [editingFile, setEditingFile] = useState(null);
@@ -102,15 +98,6 @@ const FileShare = (props) => {
       const documentId = `${yyyy}-${mm}-${dd}`;
       // Use a unique file_id (timestamp)
       const fileId = Date.now().toString();
-      // Debug logging
-      console.log('Uploading file:', {
-        workspaceId,
-        departmentId,
-        file,
-        documentId,
-        fileId,
-        storagePath: `Workspaces/${workspaceId}/department/${departmentId}/files/${documentId}/${file.name}`
-      });
       await uploadDepartmentFile({
         workspaceId,
         departmentId,
@@ -119,15 +106,14 @@ const FileShare = (props) => {
         uploaderName: currentUser ? (currentUser.name || currentUser.displayName || 'Unknown') : 'Unknown',
         uploaderId: currentUser ? currentUser.uid : null,
       });
-      setShowUploadSnackbar(true);
+      toast.success(`${file.name} uploaded.`);
       setDescriptionModalOpen(false);
       setSelectedFile(null);
       setFileDescription('');
       // Refresh file list immediately after upload
       fetchFiles();
     } catch (err) {
-      console.error('File upload error:', err);
-      alert('Upload failed: ' + (err && err.message ? err.message : err));
+      toast.error(err, "Couldn't upload the file.");
     }
     setUploading(false);
   };
@@ -144,7 +130,7 @@ const FileShare = (props) => {
         );
       setFiles(filesArr);
     } catch (err) {
-      console.error('Failed to fetch files:', err);
+      toast.error(err, "Couldn't load shared files.");
     }
   };
 
@@ -163,28 +149,27 @@ const FileShare = (props) => {
 
   const handleFileUpload = async (event) => {
     const file = event.target.files?.[0] || event.dataTransfer?.files?.[0];
-    console.log('handleFileUpload triggered, file:', file);
     if (!file) {
-      alert('No file selected or dropped.');
+      toast.warn('No file was selected. Choose a PDF to share.');
       return;
     }
     if (file.type !== 'application/pdf') {
-      alert('Only PDF files are allowed.');
+      toast.warn('Only PDF files can be shared.');
       setDragActive(false);
       return;
     }
     if (file.size > 3 * 1024 * 1024) {
-      alert('File size must be 3MB or less.');
+      toast.warn('This file is over 3 MB. Choose a smaller PDF.');
       setDragActive(false);
       return;
     }
     if (!workspaceId || !departmentId) {
-      alert('Workspace or Department not selected.');
+      toast.warn('Open a team before sharing a file.');
       setDragActive(false);
       return;
     }
     if (!currentUser) {
-      alert('User not authenticated. Please sign in again.');
+      toast.warn('Your session has ended. Sign in again to share files.');
       setDragActive(false);
       return;
     }
@@ -200,9 +185,9 @@ const FileShare = (props) => {
         window.open(fileUrl, '_blank');
         return;
       }
-      alert('Download link not available.');
+      toast.warn("This file has no download link. Ask the uploader to share it again.");
     } catch (err) {
-      alert('Failed to get download URL.');
+      toast.error(err, "Couldn't download the file.");
     }
   };
 
@@ -304,7 +289,7 @@ const FileShare = (props) => {
               <tr key={file.file_id || idx} style={{ height: 64 }}>
                 <td style={{ minHeight: 64 }}>
   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <IconButton size="sm" color="primary" onClick={() => handleViewFile(file)} title="View PDF">
+    <IconButton aria-label={`View ${file.file_name}`} size="sm" color="primary" onClick={() => handleViewFile(file)} title="View PDF">
       <VisibilityIcon />
     </IconButton>
     <Tooltip title={file.file_name} variant="soft" arrow placement="top">
@@ -343,10 +328,10 @@ const FileShare = (props) => {
                 <td>{formatDate(file.time)}</td>
                 <td style={{ height: '100%' }}>
   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', justifyContent: 'center' }}>
-    <IconButton size="sm" variant="outlined" onClick={() => handleDownloadFile(file.file_id, file.file_name, file.documentId)} title="Download">
+    <IconButton aria-label={`Download ${file.file_name}`} size="sm" variant="outlined" onClick={() => handleDownloadFile(file.file_id, file.file_name, file.documentId)} title="Download">
       <DownloadIcon sx={{ color: 'text.primary' }} />
     </IconButton>
-    <IconButton size="sm" variant="outlined" color="danger" onClick={() => confirmDeleteFile(file)} title="Delete" disabled={deletingFileId === file.file_id}>
+    <IconButton aria-label={`Delete ${file.file_name}`} size="sm" variant="outlined" color="danger" onClick={() => confirmDeleteFile(file)} title="Delete" disabled={deletingFileId === file.file_id}>
       {deletingFileId === file.file_id ? <CircularProgress size="sm" /> : <DeleteIcon />}
     </IconButton>
   </Box>
@@ -413,16 +398,6 @@ const FileShare = (props) => {
         </Box>
       </ModalDialog>
     </Modal>
-    <Snackbar
-      open={showUploadSnackbar}
-      autoHideDuration={3000}
-      onClose={() => setShowUploadSnackbar(false)}
-      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      color="success"
-      variant="soft"
-    >
-      File uploaded successfully!
-    </Snackbar>
     <Modal open={!!editingFile} onClose={() => setEditingFile(null)}>
       <ModalDialog
         sx={{
@@ -457,16 +432,6 @@ const FileShare = (props) => {
         </Box>
       </ModalDialog>
     </Modal>
-    <Snackbar
-      open={showUploadSnackbar}
-        autoHideDuration={3000}
-        onClose={() => setShowUploadSnackbar(false)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        color="success"
-        variant="soft"
-      >
-        File uploaded successfully!
-      </Snackbar>
       <Modal open={!!editingFile} onClose={() => setEditingFile(null)}>
         <ModalDialog
           sx={{

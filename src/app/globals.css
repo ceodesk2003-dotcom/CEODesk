@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 @import '../theme/linear.css';
 
 * {
@@ -7,23 +6,35 @@
   box-sizing: border-box;
 }
 
-*:focus,
-*:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
+/* Keyboard focus must always be visible. Mouse clicks don't show a ring
+   (:focus-visible), and Joy components draw their own focus styles. */
+:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Joy fields draw the ring on their wrapper (see JoyInput/JoyTextarea/JoySelect
+   in src/theme.ts), so the native element inside must not draw a second one. */
+.MuiInput-input:focus-visible,
+.MuiTextarea-textarea:focus-visible,
+.MuiSelect-button:focus-visible {
+  outline: none;
 }
 
 html, body {
   margin: 0;
   padding: 0;
   height: 100%;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
+  /* --font-inter is set on <html> by next/font in app/layout.tsx */
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #121212;
-  color: #ffffff;
+  background-color: var(--ln-canvas);
+  color: var(--ln-text-primary);
 }
 
 /* Custom Scrollbar */
@@ -33,7 +44,7 @@ html, body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #121212;
+  background: var(--ln-canvas);
   border-radius: 4px;
 }
 

@@ -71,8 +71,8 @@ const theme = extendTheme({
     },
   },
   fontFamily: {
-    body: '"Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    display: '"Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    body: linearTokens.typography.fontFamily,
+    display: linearTokens.typography.fontFamily,
     code: '"Berkeley Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
   },
   components: {
@@ -104,13 +104,13 @@ const theme = extendTheme({
           backgroundColor: linearTokens.colors.subtle,
           borderColor: linearTokens.colors.borderSubtle,
           color: linearTokens.colors.textPrimary,
-          '--Input-focusedThickness': '0px',
-          '--Input-focusedHighlight': 'transparent',
+          '--Input-focusedThickness': '1px',
+          '--Input-focusedHighlight': linearTokens.colors.borderFocus,
           '&:hover': {
             borderColor: linearTokens.colors.borderMedium,
           },
           '&.Mui-focused': {
-            borderColor: linearTokens.colors.borderSubtle,
+            borderColor: linearTokens.colors.borderFocus,
             boxShadow: 'none',
             outline: 'none',
           },
@@ -127,13 +127,13 @@ const theme = extendTheme({
           backgroundColor: linearTokens.colors.subtle,
           borderColor: linearTokens.colors.borderSubtle,
           color: linearTokens.colors.textPrimary,
-          '--Textarea-focusedThickness': '0px',
-          '--Textarea-focusedHighlight': 'transparent',
+          '--Textarea-focusedThickness': '1px',
+          '--Textarea-focusedHighlight': linearTokens.colors.borderFocus,
           '&:hover': {
             borderColor: linearTokens.colors.borderMedium,
           },
           '&.Mui-focused': {
-            borderColor: linearTokens.colors.borderSubtle,
+            borderColor: linearTokens.colors.borderFocus,
             boxShadow: 'none',
             outline: 'none',
           },
@@ -193,12 +193,13 @@ const theme = extendTheme({
           backgroundColor: linearTokens.colors.subtle,
           borderColor: linearTokens.colors.borderSubtle,
           color: linearTokens.colors.textSecondary,
-          outline: 'none',
+          '--Select-focusedThickness': '1px',
+          '--Select-focusedHighlight': linearTokens.colors.borderFocus,
           '&:hover': {
             borderColor: linearTokens.colors.borderMedium,
           },
           '&:focus-within, &.Mui-focused': {
-            borderColor: linearTokens.colors.borderSubtle,
+            borderColor: linearTokens.colors.borderFocus,
             boxShadow: 'none',
             outline: 'none',
           },

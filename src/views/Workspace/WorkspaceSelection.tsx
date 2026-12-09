@@ -21,13 +21,16 @@ import {
 } from '@mui/joy';
 import { useNavigate } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 
 import { linearTokens } from '../../theme/linearTheme';
 import { WorkspaceSelectionSkeleton } from '../../components/linear/ShimmerSkeleton';
+import { pressable } from '@/lib/a11y';
 
 const WorkspaceSelection = () => {
   const navigate = useNavigate();
   const { currentUser, isCEO, signOut, setActiveWorkspace, workspaces: workspacesContext } = useAuth();
+  const toast = useToast();
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [memberCounts, setMemberCounts] = useState<Record<string, any>>({}); // { [workspaceId]: count }
 
@@ -66,14 +69,11 @@ const WorkspaceSelection = () => {
         }
         const { getUserWorkspaces, getWorkspaceDetails } = await import('../../lib/supabaseService');
         const joinedWorkspacesObj = await getUserWorkspaces(currentUser.uid);
-        console.log('joinedWorkspacesObj:', joinedWorkspacesObj);
         const wsList = [];
         let skippedWorkspaces = [];
         for (const wsId of Object.keys(joinedWorkspacesObj)) {
           try {
-            console.log('Fetching workspace details for:', wsId);
             const wsDetails = await getWorkspaceDetails(wsId);
-            console.log('wsDetails:', wsDetails);
             if (wsDetails) {
               wsList.push({ id: wsId, ...wsDetails, UsersTitle: joinedWorkspacesObj[wsId]?.UsersTitle });
             } else {
@@ -86,11 +86,15 @@ const WorkspaceSelection = () => {
           }
         }
         if (skippedWorkspaces.length > 0) {
-          setError(`Some workspaces could not be loaded: ${skippedWorkspaces.join(', ')}`);
+          const n = skippedWorkspaces.length;
+          setError(
+            `${n} ${n === 1 ? "workspace couldn't" : "workspaces couldn't"} be loaded. Reload the page to try again.`
+          );
         }
         setWorkspaces(wsList);
       } catch (err) {
-        setError('Failed to load workspaces.');
+        console.error('Failed to load workspaces:', err);
+        setError("Couldn't load your workspaces. Check your connection and reload the page.");
         setWorkspaces([]);
       } finally {
         setLoading(false);
@@ -141,7 +145,7 @@ const WorkspaceSelection = () => {
       await signOut();
       navigate('/auth/signin');
     } catch (error) {
-      console.error('Failed to sign out', error);
+      toast.error(error, "Couldn't sign you out.");
     }
   };
 
@@ -283,7 +287,7 @@ const WorkspaceSelection = () => {
           <Grid container spacing={2}>
             {workspaces.map((workspace) => (
               <Grid key={workspace.id} xs={12} sm={6} md={4}>
-                <Box
+                <Box {...pressable()}
                   sx={{
                     height: '100%',
                     display: 'flex',
@@ -338,7 +342,7 @@ const WorkspaceSelection = () => {
             ))}
 
             <Grid xs={12} sm={6} md={4}>
-              <Box
+              <Box {...pressable()}
                 sx={{
                   height: '100%',
                   minHeight: 180,

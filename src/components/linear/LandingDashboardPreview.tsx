@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Avatar,
   Box,
@@ -29,6 +29,7 @@ import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import { linearTokens } from '../../theme/linearTheme';
+import { pressable } from '@/lib/a11y';
 
 type PreviewTab = 'issues' | 'projects' | 'eod' | 'notifications' | 'team' | 'documents';
 type IssueFilterScope = 'all' | 'mine';
@@ -262,6 +263,16 @@ export const LandingDashboardPreview: React.FC = () => {
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Escape closes the mobile menu.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileMenuOpen]);
+
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? null;
   const unreadCount = notifications.filter((n) => n.unread).length;
 
@@ -418,7 +429,7 @@ export const LandingDashboardPreview: React.FC = () => {
         ].map((item) => {
           const active = activeTab === item.id;
           return (
-            <Box
+            <Box {...pressable({ current: active })}
               key={item.id}
               onClick={() => {
                 setActiveTab(item.id);
@@ -532,7 +543,7 @@ export const LandingDashboardPreview: React.FC = () => {
         >
           TEAMS
         </Typography>
-        <Box
+        <Box {...pressable()}
           onClick={() => {
             setActiveTab('team');
             setMobileMenuOpen(false);
@@ -608,7 +619,7 @@ export const LandingDashboardPreview: React.FC = () => {
             icon: <PeopleOutlineRoundedIcon sx={{ fontSize: 16 }} />,
           },
         ].map((item) => (
-          <Box
+          <Box {...pressable()}
             key={item.label}
             onClick={() => {
               setActiveTab(item.id);
@@ -832,7 +843,7 @@ export const LandingDashboardPreview: React.FC = () => {
             }}
           >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <IconButton
+              <IconButton aria-label="Open menu"
                 size="sm"
                 variant="plain"
                 onClick={() => setMobileMenuOpen(true)}
@@ -915,7 +926,7 @@ export const LandingDashboardPreview: React.FC = () => {
                         }}
                       >
                         {(['all', 'mine'] as IssueFilterScope[]).map((val) => (
-                          <Box
+                          <Box {...pressable({ pressed: scope === val })}
                             key={val}
                             onClick={() => setScope(val)}
                             sx={{
@@ -940,7 +951,7 @@ export const LandingDashboardPreview: React.FC = () => {
                       {/* Type Filter Pills */}
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                         {(['all', 'feature', 'error', 'todo'] as IssueFilterType[]).map((t) => (
-                          <Box
+                          <Box {...pressable({ pressed: typeFilter === t })}
                             key={t}
                             onClick={() => setTypeFilter(t)}
                             sx={{
@@ -1071,7 +1082,7 @@ export const LandingDashboardPreview: React.FC = () => {
                     const isDone = issue.status === 'finished';
 
                     return (
-                      <Box
+                      <Box {...pressable()}
                         key={issue.id}
                         onClick={() => setSelectedIssueId(issue.id)}
                         sx={{
@@ -1115,7 +1126,7 @@ export const LandingDashboardPreview: React.FC = () => {
                         </Typography>
 
                         {/* Status */}
-                        <Box
+                        <Box {...pressable()}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleToggleIssueStatus(issue.id);
@@ -1519,7 +1530,7 @@ export const LandingDashboardPreview: React.FC = () => {
                     </Button>
                   </Box>
                   {notifications.map((n) => (
-                    <Box
+                    <Box {...pressable()}
                       key={n.id}
                       onClick={() => {
                         setNotifications((prev) =>
@@ -1745,7 +1756,7 @@ export const LandingDashboardPreview: React.FC = () => {
                       {getTypeMeta(selectedIssue.type).label}
                     </Chip>
                   </Box>
-                  <IconButton
+                  <IconButton aria-label="Close issue"
                     size="sm"
                     variant="plain"
                     onClick={() => setSelectedIssueId(null)}
@@ -1779,7 +1790,7 @@ export const LandingDashboardPreview: React.FC = () => {
                   <Typography sx={{ fontSize: '0.72rem', color: linearTokens.colors.textTertiary }}>
                     Status
                   </Typography>
-                  <Box
+                  <Box {...pressable()}
                     onClick={() => handleToggleIssueStatus(selectedIssue.id)}
                     sx={{
                       display: 'inline-flex',

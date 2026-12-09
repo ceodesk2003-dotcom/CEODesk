@@ -22,10 +22,12 @@ import {
   updateIssue,
 } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import QuickIssueModal from './QuickIssueModal';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import { getModKeyLabel } from '../../lib/keyboardShortcuts';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
+import { pressable } from '@/lib/a11y';
 
 const BOARD_STATUSES = [
   linearTokens.colors.status.backlog,
@@ -67,6 +69,7 @@ export default function IssuesWorkspace({
   onHighlightShown,
 }: IssuesWorkspaceProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const toast = useToast();
 
   const [issues, setIssues] = useState<any[]>(externalIssues || []);
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
@@ -179,7 +182,7 @@ export default function IssuesWorkspace({
     try {
       await updateIssue(issueId, { status: nextStatus });
     } catch (err) {
-      console.error('Failed to update status:', err);
+      toast.error(err, "Couldn't change the issue status.");
     }
   };
 
@@ -214,7 +217,7 @@ export default function IssuesWorkspace({
                 mr: 0.5,
               }}
             >
-              <Box
+              <Box {...pressable({ pressed: scopeFilter === 'mine' })}
                 onClick={() => setScopeFilter('mine')}
                 sx={{
                   px: 1,
@@ -229,7 +232,7 @@ export default function IssuesWorkspace({
               >
                 My Tasks
               </Box>
-              <Box
+              <Box {...pressable({ pressed: scopeFilter === 'all' })}
                 onClick={() => setScopeFilter('all')}
                 sx={{
                   px: 1,
@@ -254,7 +257,7 @@ export default function IssuesWorkspace({
             ].map((tab) => {
               const active = typeFilter === tab.id;
               return (
-                <Box
+                <Box {...pressable({ pressed: active })}
                   key={tab.id}
                   onClick={() => setTypeFilter(tab.id)}
                   sx={{
@@ -325,7 +328,7 @@ export default function IssuesWorkspace({
                 p: 0.25,
               }}
             >
-              <IconButton
+              <IconButton aria-label="List view" aria-pressed={viewMode === 'list'}
                 size="sm"
                 variant="plain"
                 onClick={() => setViewMode('list')}
@@ -338,7 +341,7 @@ export default function IssuesWorkspace({
               >
                 <ViewListIcon sx={{ fontSize: 15 }} />
               </IconButton>
-              <IconButton
+              <IconButton aria-label="Board view" aria-pressed={viewMode === 'board'}
                 size="sm"
                 variant="plain"
                 onClick={() => setViewMode('board')}
@@ -475,7 +478,7 @@ export default function IssuesWorkspace({
                 );
 
                 return (
-                  <Box
+                  <Box {...pressable()}
                     key={issue.id}
                     ref={isRowHighlighted ? highlightedIssueRowRef : undefined}
                     onClick={() => setSelectedIssueId(issue.id)}
@@ -696,7 +699,7 @@ export default function IssuesWorkspace({
                         const typeToken = linearTokens.colors.issueType[issue.issue_type] || linearTokens.colors.issueType.feature;
                         const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
                         return (
-                          <Box
+                          <Box {...pressable()}
                             key={issue.id}
                             onClick={() => setSelectedIssueId(issue.id)}
                             sx={{

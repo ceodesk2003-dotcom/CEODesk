@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   Box,
   Typography,
@@ -15,6 +15,8 @@ import {
   signInWithGoogle,
   acceptWorkspaceInvitation,
   respondToInvitation,
+  getInvitationPreview,
+  type InvitationPreview,
 } from '../../lib/supabaseService';
 import { clearSessionCache } from '../../lib/sessionCache';
 import { linearTokens } from '../../theme/linearTheme';
@@ -28,73 +30,68 @@ const SignUp = () => {
   const searchParams = new URLSearchParams(location.search);
   const tokenParam = searchParams.get('token');
 
-  const [inviteInfo, setInviteInfo] = useState({
-    email: '',
-    workspaceId: '',
-    position: '',
-    role: 'member',
-    departmentIds: [] as string[],
-  });
+  const [invite, setInvite] = useState<InvitationPreview | null>(null);
   const [inviteDeclined, setInviteDeclined] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const joinAttemptedRef = useRef(false);
 
-  // Parse invite token if present and persist to sessionStorage for post-OAuth join
+  // Look up the invitation in the database. The link only carries a random token,
+  // so nothing about the workspace or role can be read from (or forged in) the URL.
   useEffect(() => {
-    if (tokenParam) {
-      try {
-        const decoded = atob(tokenParam);
-        const [email, workspaceId, position, , inviteRole, deptIdsStr] = decoded.split(':');
-        const parsedDeptIds = (deptIdsStr || '').split(',').filter(Boolean);
-        const parsedRole = inviteRole === 'ceo' ? 'ceo' : inviteRole === 'admin' ? 'admin' : 'member';
-        setInviteInfo({
-          email: email || '',
-          workspaceId: workspaceId || '',
-          position: position || '',
-          role: parsedRole,
-          departmentIds: parsedDeptIds,
-        });
-        if (typeof window !== 'undefined') {
-          window.sessionStorage.setItem('invitedToken', tokenParam);
-          window.sessionStorage.setItem('invitedRole', parsedRole);
-          window.sessionStorage.setItem('invitedDepartmentIds', JSON.stringify(parsedDeptIds));
-          if (position) {
-            window.sessionStorage.setItem('invitedPosition', position);
-          }
-          if (workspaceId) {
-            window.sessionStorage.setItem('invitedWorkspaceId', workspaceId);
-          }
+    if (!tokenParam) return;
+    let cancelled = false;
+    getInvitationPreview(tokenParam)
+      .then((preview) => {
+        if (cancelled) return;
+        if (!preview) {
+          setError('This invitation link is not valid. Ask for a new invite.');
+          return;
         }
-      } catch {
-        setInviteInfo({ email: '', workspaceId: '', position: '', role: 'member', departmentIds: [] });
-      }
-    }
+        if (preview.status !== 'pending') {
+          setError(`This invitation has already been ${preview.status}. Ask for a new invite.`);
+          return;
+        }
+        if (preview.expired) {
+          setError('This invitation has expired. Ask for a new invite.');
+          return;
+        }
+        setInvite(preview);
+        // Kept for the post-Google-sign-in onboarding step, which finishes the join.
+        window.sessionStorage.setItem('invitedToken', tokenParam);
+        window.sessionStorage.setItem('invitedWorkspaceId', preview.workspaceId);
+        if (preview.jobTitle) {
+          window.sessionStorage.setItem('invitedPosition', preview.jobTitle);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Failed to load invitation:', err);
+        setError('Could not load this invitation. Check your connection and reload the page.');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [tokenParam]);
 
-  // Auto-join for already authenticated users with invite link
+  // Already signed in with an invite link: join once, then open the workspace.
   useEffect(() => {
-    if (inviteInfo.workspaceId && currentUser && !inviteDeclined) {
-      (async () => {
-        try {
-          const finalJobTitle = inviteInfo.position || 'Employee';
-          await acceptWorkspaceInvitation({
-            token: tokenParam,
-            userId: currentUser.uid,
-            workspaceId: inviteInfo.workspaceId,
-            jobTitle: finalJobTitle,
-            role: inviteInfo.role || 'member',
-            departmentIds: inviteInfo.departmentIds || [],
-          });
-          clearSessionCache();
-          const joinedWorkspaces = await getUserWorkspaces(currentUser.uid);
-          await setWorkspaces(joinedWorkspaces);
-          navigate(`/workspace/${inviteInfo.workspaceId}`);
-        } catch (err) {
-          console.error('Auto-join error:', err);
-        }
-      })();
-    }
-  }, [inviteInfo.workspaceId, inviteInfo.role, inviteInfo.position, inviteInfo.departmentIds, currentUser, setWorkspaces, navigate, tokenParam, inviteDeclined]);
+    if (!tokenParam || !invite || !currentUser || inviteDeclined || joinAttemptedRef.current) return;
+    joinAttemptedRef.current = true;
+    const uid = currentUser.uid || currentUser.id;
+    (async () => {
+      try {
+        const workspaceId = await acceptWorkspaceInvitation(tokenParam);
+        clearSessionCache();
+        const joinedWorkspaces = await getUserWorkspaces(uid);
+        await setWorkspaces(joinedWorkspaces);
+        navigate(`/workspace/${workspaceId}`);
+      } catch (err: any) {
+        console.error('Auto-join error:', err);
+        setError(err?.message || 'Could not join the workspace. Ask for a new invite.');
+      }
+    })();
+  }, [tokenParam, invite, currentUser, inviteDeclined, setWorkspaces, navigate]);
 
   const handleGoogleSignUp = async () => {
     try {
@@ -186,8 +183,8 @@ const SignUp = () => {
                 {tokenParam ? 'Accept Workspace Invite' : 'Create your account'}
               </Typography>
               <Typography sx={{ color: '#8a8f98', fontSize: '13px' }}>
-                {tokenParam && inviteInfo.email
-                  ? `Sign up with Google (${inviteInfo.email}) to join as ${inviteInfo.position || 'Team Member'}`
+                {tokenParam && invite
+                  ? `Sign in with Google as ${invite.email} to join ${invite.workspaceName} as ${invite.jobTitle || 'Team Member'}`
                   : 'Continue with your Google account to get started with CEODesk'}
               </Typography>
             </Box>
@@ -201,7 +198,7 @@ const SignUp = () => {
             <Button
               type="button"
               loading={loading}
-              disabled={loading || inviteDeclined}
+              disabled={loading || inviteDeclined || (Boolean(tokenParam) && !invite)}
               fullWidth
               onClick={handleGoogleSignUp}
               startDecorator={
@@ -226,7 +223,7 @@ const SignUp = () => {
               {tokenParam ? 'Accept & Continue with Google' : 'Continue with Google'}
             </Button>
 
-            {tokenParam && !inviteDeclined && (
+            {tokenParam && invite && !inviteDeclined && (
               <Button
                 type="button"
                 variant="plain"

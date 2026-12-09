@@ -53,6 +53,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabaseClient';
 import { getDepartments, getProjects } from '../../lib/supabaseService';
 import { linearTokens } from '../../theme/linearTheme';
+import { pressable } from '@/lib/a11y';
+import { readJson, isAbortError } from '@/lib/utils';
+import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 
 declare global {
   interface Window {
@@ -344,6 +347,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [iframeLoading, setIframeLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<DriveFileEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   // Move / Categorize / Permissions Modal
   const [moveModalOpen, setMoveModalOpen] = useState(false);
@@ -516,19 +521,38 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     return headers;
   }, []);
 
+  // Only the most recent status/folder request may update the screen.
+  // A newer call (or leaving the page) cancels the older one.
+  const statusRequestRef = useRef<AbortController | null>(null);
+  const folderRequestRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      statusRequestRef.current?.abort();
+      folderRequestRef.current?.abort();
+    },
+    []
+  );
+
   const loadStatus = useCallback(async (options?: { silent?: boolean }) => {
+    statusRequestRef.current?.abort();
+    const request = new AbortController();
+    statusRequestRef.current = request;
+    const { signal } = request;
+
     if (!options?.silent) {
       setLoading(true);
     }
     setErrorMsg(null);
     try {
       const headers = await getAuthHeaders();
+      if (signal.aborted) return;
       const res = await fetch(
         `/api/google-drive/status?workspaceId=${encodeURIComponent(workspaceId)}`,
-        { headers, credentials: 'include', cache: 'no-store' }
+        { headers, credentials: 'include', cache: 'no-store', signal }
       );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to check Google Drive status.');
+      const data = await readJson(res);
+      if (signal.aborted) return;
+      if (!res.ok) throw new Error(data.error || "Couldn't check your Google Drive connection. Reload to try again.");
       setConnected(Boolean(data.connected));
       setGoogleEmail(data.googleEmail || null);
       setAccessToken(data.accessToken || null);
@@ -549,10 +573,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         try {
           const aiRes = await fetch(
             `/api/ai/ingest?workspaceId=${encodeURIComponent(workspaceId)}`,
-            { headers, credentials: 'include', cache: 'no-store' }
+            { headers, credentials: 'include', cache: 'no-store', signal }
           );
           if (aiRes.ok) {
-            const aiData = await aiRes.json();
+            const aiData = await readJson(aiRes);
+            if (signal.aborted) return;
             const map: Record<string, any> = {};
             (aiData.documents || []).forEach((d: any) => {
               if (d.source_ref) map[d.source_ref] = d;
@@ -565,31 +590,40 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         }
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to load Google Drive.');
+      if (signal.aborted || isAbortError(err)) return;
+      setErrorMsg(err?.message || "Couldn't load Google Drive. Reload to try again.");
     } finally {
-      setLoading(false);
+      if (statusRequestRef.current === request) setLoading(false);
     }
   }, [workspaceId, getAuthHeaders]);
 
   const loadFolderContents = useCallback(
     async (folderId: string) => {
+      folderRequestRef.current?.abort();
+      const request = new AbortController();
+      folderRequestRef.current = request;
+      const { signal } = request;
+
       setFolderLoading(true);
       setFolderRestricted(false);
       setErrorMsg(null);
       try {
         const headers = await getAuthHeaders();
+        if (signal.aborted) return;
         const res = await fetch(
           `/api/google-drive/files?folderId=${encodeURIComponent(folderId)}`,
-          { headers, credentials: 'include', cache: 'no-store' }
+          { headers, credentials: 'include', cache: 'no-store', signal }
         );
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to list folder contents.');
+        const data = await readJson(res);
+        if (signal.aborted) return;
+        if (!res.ok) throw new Error(data.error || "Couldn't open this folder. Try again.");
         setFolderItems(Array.isArray(data.files) ? data.files : []);
         setFolderRestricted(Boolean(data.isRestricted));
       } catch (err: any) {
-        setErrorMsg(err?.message || 'Could not load folder contents.');
+        if (signal.aborted || isAbortError(err)) return;
+        setErrorMsg(err?.message || "Couldn't open this folder. Try again.");
       } finally {
-        setFolderLoading(false);
+        if (folderRequestRef.current === request) setFolderLoading(false);
       }
     },
     [getAuthHeaders]
@@ -629,6 +663,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 
   const handleDisconnectDrive = async () => {
     setErrorMsg(null);
+    setDisconnecting(true);
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/google-drive/status', {
@@ -641,9 +676,12 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       setAccessToken(null);
       setGoogleEmail(null);
       setBreadcrumbs([{ id: null, name: 'Linked Google Drive' }]);
-      setSuccessMsg('Google Drive has been disconnected.');
+      setSuccessMsg('Google Drive disconnected.');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not disconnect.');
+      setErrorMsg("Couldn't disconnect Google Drive. Try again.");
+    } finally {
+      setDisconnecting(false);
+      setConfirmDisconnectOpen(false);
     }
   };
 
@@ -771,7 +809,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         credentials: 'include',
         body: formData,
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Upload failed.');
 
       if (activeFolderId) {
@@ -825,7 +863,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           parentFolderId: activeFolderId || undefined,
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Failed to create folder.');
 
       setNewFolderOpen(false);
@@ -947,7 +985,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           projectId: entry.projectId || null,
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         throw new Error(data.error || 'Failed to index PDF for GodsEye.');
       }
@@ -1015,7 +1053,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         credentials: 'include',
         body: formData,
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         throw new Error(data.error || 'Failed to ingest PDF for GodsEye.');
       }
@@ -1069,7 +1107,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           projectId: moveVisibility === 'project' ? moveProjectId : null,
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) throw new Error(data.error || 'Failed to update document structure.');
 
       await loadStatus({ silent: true });
@@ -1107,7 +1145,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         credentials: 'include',
         body: JSON.stringify({ url: trimmed }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         throw new Error(data.error || 'Could not inspect this link.');
       }
@@ -1158,7 +1196,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           ],
         }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (!res.ok) {
         throw new Error(data.error || 'Failed to save Drive link.');
       }
@@ -1413,7 +1451,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             const isSelected = currentVis === tier;
 
             return (
-              <Box
+              <Box {...pressable({ pressed: isSelected })}
                 key={tier}
                 onClick={() => onChangeVis(tier)}
                 sx={{
@@ -1472,7 +1510,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   color: '#ffffff',
                   fontSize: '0.8rem',
                   borderRadius: linearTokens.radii.sm,
-                  '--Select-focusedHighlight': 'transparent',
                 }}
                 slotProps={{
                   listbox: {
@@ -1516,7 +1553,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   color: '#ffffff',
                   fontSize: '0.8rem',
                   borderRadius: linearTokens.radii.sm,
-                  '--Select-focusedHighlight': 'transparent',
                 }}
                 slotProps={{
                   listbox: {
@@ -1564,7 +1600,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               Add Google Drive Link
             </Typography>
           </Box>
-          <IconButton
+          <IconButton aria-label="Close"
             size="sm"
             variant="plain"
             onClick={resetAddLinkModal}
@@ -1600,15 +1636,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               border: `1px solid ${linearTokens.colors.borderSubtle}`,
               borderRadius: linearTokens.radii.sm,
               fontSize: '0.8125rem',
-              '--Input-focusedThickness': '0px',
-              '--Input-focusedHighlight': 'transparent',
               outline: 'none',
               boxShadow: 'none',
               '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
               '& input::placeholder': { color: linearTokens.colors.textMuted },
               '& input:focus': { outline: 'none', boxShadow: 'none' },
               '&:focus-within': {
-                borderColor: linearTokens.colors.borderSubtle,
+                borderColor: linearTokens.colors.borderFocus,
                 outline: 'none',
                 boxShadow: 'none',
               },
@@ -1819,15 +1853,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 borderRadius: linearTokens.radii.sm,
                 fontSize: '0.8125rem',
                 mb: 2,
-                '--Input-focusedThickness': '0px',
-                '--Input-focusedHighlight': 'transparent',
                 outline: 'none',
                 boxShadow: 'none',
                 '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
                 '& input::placeholder': { color: linearTokens.colors.textMuted },
                 '& input:focus': { outline: 'none', boxShadow: 'none' },
                 '&:focus-within': {
-                  borderColor: linearTokens.colors.borderSubtle,
+                  borderColor: linearTokens.colors.borderFocus,
                   outline: 'none',
                   boxShadow: 'none',
                 },
@@ -1906,7 +1938,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               Access &amp; Location
             </Typography>
           </Box>
-          <IconButton
+          <IconButton aria-label="Close"
             size="sm"
             variant="plain"
             onClick={() => setMoveModalOpen(false)}
@@ -2438,7 +2470,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               <IconButton
                 size="sm"
                 variant="plain"
-                onClick={handleDisconnectDrive}
+                aria-label="Disconnect Google Drive"
+                onClick={() => setConfirmDisconnectOpen(true)}
                 sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)', color: '#ffffff' } }}
               >
                 <LinkOffRoundedIcon sx={{ fontSize: 17, color: '#ffffff' }} />
@@ -2464,7 +2497,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         >
           {/* Structure Segmented Tabs */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-            <Box
+            <Box {...pressable({ pressed: structureTab === 'company' })}
               onClick={() => setStructureTab('company')}
               sx={{
                 display: 'flex',
@@ -2523,7 +2556,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               )}
             </Box>
 
-            <Box
+            <Box {...pressable({ pressed: structureTab === 'teams' })}
               onClick={() => setStructureTab('teams')}
               sx={{
                 display: 'flex',
@@ -2563,7 +2596,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               </Chip>
             </Box>
 
-            <Box
+            <Box {...pressable({ pressed: structureTab === 'projects' })}
               onClick={() => setStructureTab('projects')}
               sx={{
                 display: 'flex',
@@ -2621,7 +2654,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   color: '#ffffff',
                   fontSize: '0.78rem',
                   borderRadius: linearTokens.radii.sm,
-                  '--Select-focusedHighlight': 'transparent',
                   '&:hover': { bgcolor: linearTokens.colors.hover },
                 }}
                 slotProps={{
@@ -2666,7 +2698,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   color: '#ffffff',
                   fontSize: '0.78rem',
                   borderRadius: linearTokens.radii.sm,
-                  '--Select-focusedHighlight': 'transparent',
                   '&:hover': { bgcolor: linearTokens.colors.hover },
                 }}
                 slotProps={{
@@ -2719,7 +2750,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     sx={{ fontSize: 15, color: linearTokens.colors.textMuted }}
                   />
                 )}
-                <Box
+                <Box {...pressable({ current: isLast })}
                   onClick={() => {
                     if (!isLast) {
                       setBreadcrumbs(breadcrumbs.slice(0, idx + 1));
@@ -2770,7 +2801,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           startDecorator={<SearchRoundedIcon sx={{ fontSize: 15, color: linearTokens.colors.textTertiary }} />}
           endDecorator={
             searchQuery ? (
-              <IconButton size="sm" variant="plain" onClick={() => setSearchQuery('')} sx={{ color: linearTokens.colors.textTertiary, '&:hover': { color: '#ffffff' } }}>
+              <IconButton aria-label="Clear search" size="sm" variant="plain" onClick={() => setSearchQuery('')} sx={{ color: linearTokens.colors.textTertiary, '&:hover': { color: '#ffffff' } }}>
                 <CloseRoundedIcon sx={{ fontSize: 13 }} />
               </IconButton>
             ) : null
@@ -2782,15 +2813,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             borderRadius: linearTokens.radii.sm,
             color: '#ffffff',
             fontSize: '0.78rem',
-            '--Input-focusedThickness': '0px',
-            '--Input-focusedHighlight': 'transparent',
             outline: 'none',
             boxShadow: 'none',
             '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
             '& input::placeholder': { color: linearTokens.colors.textMuted },
             '& input:focus': { outline: 'none', boxShadow: 'none' },
             '&:focus-within': {
-              borderColor: linearTokens.colors.borderSubtle,
+              borderColor: linearTokens.colors.borderFocus,
               outline: 'none',
               boxShadow: 'none',
             },
@@ -2843,7 +2872,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             <CheckRoundedIcon sx={{ fontSize: 16, color: '#ffffff' }} />
             <span>{successMsg}</span>
           </Box>
-          <IconButton
+          <IconButton aria-label="Dismiss message"
             size="sm"
             variant="plain"
             onClick={() => setSuccessMsg(null)}
@@ -2872,7 +2901,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           }}
         >
           <span>{errorMsg}</span>
-          <IconButton size="sm" variant="plain" onClick={() => setErrorMsg(null)} sx={{ color: '#ffffff' }}>
+          <IconButton aria-label="Dismiss error" size="sm" variant="plain" onClick={() => setErrorMsg(null)} sx={{ color: '#ffffff' }}>
             <CloseRoundedIcon sx={{ fontSize: 14, color: '#ffffff' }} />
           </IconButton>
         </Box>
@@ -3062,7 +3091,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             );
 
             return (
-              <Box
+              <Box {...pressable()}
                 key={entry.id}
                 ref={isDocHighlighted ? highlightedDocRef : undefined}
                 onClick={() => {
@@ -3458,15 +3487,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               border: `1px solid ${linearTokens.colors.borderSubtle}`,
               borderRadius: linearTokens.radii.sm,
               mb: 2.5,
-              '--Input-focusedThickness': '0px',
-              '--Input-focusedHighlight': 'transparent',
               outline: 'none',
               boxShadow: 'none',
               '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
               '& input::placeholder': { color: linearTokens.colors.textMuted },
               '& input:focus': { outline: 'none', boxShadow: 'none' },
               '&:focus-within': {
-                borderColor: linearTokens.colors.borderSubtle,
+                borderColor: linearTokens.colors.borderFocus,
                 outline: 'none',
                 boxShadow: 'none',
               },
@@ -3600,7 +3627,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   </Button>
                 </>
               )}
-              <IconButton
+              <IconButton aria-label="Close preview"
                 size="sm"
                 variant="plain"
                 onClick={() => setPreviewItem(null)}
@@ -3653,61 +3680,40 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       </Modal>
 
       {/* Delete / Unlink Confirmation Modal */}
-      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)}>
-        <ModalDialog
-          sx={{
-            outline: 'none',
-            bgcolor: linearTokens.colors.elevated,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            borderRadius: linearTokens.radii.lg,
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.95)',
-            maxWidth: 440,
-            p: 2.5,
-            color: '#ffffff',
-          }}
-        >
-          <Typography level="title-md" sx={{ color: '#ffffff', mb: 1, fontWeight: 600 }}>
-            {deleteTarget?.linkId ? 'Unlink from CEODesk?' : 'Delete from Google Drive?'}
-          </Typography>
-          <Typography level="body-sm" sx={{ color: linearTokens.colors.textSecondary, mb: 2.5, lineHeight: 1.6 }}>
-            {deleteTarget?.linkId
-              ? `"${deleteTarget?.name}" will be unlinked from this workspace. The original file or folder in your Google Drive will remain completely untouched.`
-              : `"${deleteTarget?.name}" will be deleted from your Google Drive. This cannot be undone.`}
-          </Typography>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-            <Button
-              variant="outlined"
-              size="sm"
-              onClick={() => setDeleteTarget(null)}
-              sx={{
-                color: '#ffffff',
-                borderColor: linearTokens.colors.borderSubtle,
-                bgcolor: 'transparent',
-                fontWeight: 500,
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' },
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              loading={deleting}
-              onClick={handleConfirmDelete}
-              sx={{
-                bgcolor: '#ffffff',
-                color: '#000000',
-                fontWeight: 600,
-                border: 'none',
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: '#e6e6e6' },
-              }}
-            >
-              {deleteTarget?.linkId ? 'Unlink Item' : 'Delete File'}
-            </Button>
-          </Box>
-        </ModalDialog>
-      </Modal>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.linkId ? 'Unlink from CEODesk?' : 'Delete from Google Drive?'}
+        confirmLabel={deleteTarget?.linkId ? 'Unlink' : 'Delete file'}
+        busyLabel={deleteTarget?.linkId ? 'Unlinking…' : 'Deleting…'}
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      >
+        {deleteTarget?.linkId ? (
+          <>
+            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will be removed from this workspace. The original
+            stays in Google Drive, untouched.
+          </>
+        ) : (
+          <>
+            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will be deleted from Google Drive for everyone. This
+            can't be undone.
+          </>
+        )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmDisconnectOpen}
+        title="Disconnect Google Drive?"
+        confirmLabel="Disconnect"
+        busyLabel="Disconnecting…"
+        busy={disconnecting}
+        onConfirm={handleDisconnectDrive}
+        onCancel={() => setConfirmDisconnectOpen(false)}
+      >
+        CEODesk will stop using your Google account{googleEmail ? <> (<ConfirmTarget>{googleEmail}</ConfirmTarget>)</> : null}.
+        Documents already linked stay listed. To add or open Drive files again, connect again.
+      </ConfirmDialog>
 
       {/* Access & Location (Move) Modal */}
       {renderMoveModal()}

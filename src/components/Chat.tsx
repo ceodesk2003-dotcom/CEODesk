@@ -14,6 +14,7 @@ import {
   subscribeToChannelChat,
 } from '../lib/supabaseService';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { linearTokens } from '../theme/linearTheme';
 import { getWorkspaceCache } from '../lib/sessionCache';
 import { matchesHighlightSnippet } from '../lib/highlightMatch';
@@ -64,6 +65,8 @@ const Chat = ({
   const messagesEndRef = useRef(null);
   const highlightedMsgRef = useRef<HTMLDivElement | null>(null);
   const { currentUser, currentWorkspace } = useAuth();
+  const toast = useToast();
+  const [sending, setSending] = useState(false);
   const wsId = workspaceId || currentWorkspace?.id;
   const wsCache = wsId ? getWorkspaceCache(wsId) : null;
   const mentionMembers = wsCache?.members || [];
@@ -141,7 +144,7 @@ const Chat = ({
 
   const handleSendMessage = async (e) => {
     e.preventDefault();
-    if (!newMessage.trim() || !currentUser || !channelTarget) return;
+    if (!newMessage.trim() || !currentUser || !channelTarget || sending) return;
     const now = new Date();
     // Use local timezone for dateKey
     const dateKey = now.toLocaleDateString('en-CA'); // YYYY-MM-DD
@@ -153,8 +156,16 @@ const Chat = ({
       timestamp: now.toISOString()
     };
     const textToSend = newMessage;
-    await addChatMessage(workspaceId, channelTarget, dateKey, messageObj);
-    setNewMessage('');
+    setSending(true);
+    try {
+      await addChatMessage(workspaceId, channelTarget, dateKey, messageObj);
+      setNewMessage('');
+    } catch (err) {
+      toast.error(err, "Couldn't send your message. It's still in the box.");
+      return;
+    } finally {
+      setSending(false);
+    }
     if (wsId) {
       const channelName = project?.name
         ? `#${project.name}`
@@ -465,7 +476,8 @@ wordBreak: 'break-word',       // break at arbitrary points if needed
         <Button
           type="submit"
           size="sm"
-          disabled={!newMessage.trim()}
+          disabled={!newMessage.trim() || sending}
+          loading={sending}
           sx={{
             px: 2.5,
             bgcolor: linearTokens.colors.buttonPrimaryBg,

@@ -20,6 +20,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { linearTokens } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
   createNotification,
   deleteEodReport,
@@ -62,6 +63,7 @@ export default function EodReportsView({
   onHighlightShown?: () => void;
 }) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const toast = useToast();
   const [reports, setReports] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -196,7 +198,7 @@ export default function EodReportsView({
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2500);
     } catch (err) {
-      console.error('Failed submitting EOD report:', err);
+      toast.error(err, "Couldn't submit your report. Your text is still here.");
     } finally {
       setSubmitting(false);
     }
@@ -240,8 +242,9 @@ export default function EodReportsView({
         setMood('on_track');
       }
       setReportToDelete(null);
+      toast.success('Report deleted.');
     } catch (err) {
-      console.error('Failed deleting EOD report:', err);
+      toast.error(err, "Couldn't delete the report.");
     } finally {
       setDeleting(false);
     }

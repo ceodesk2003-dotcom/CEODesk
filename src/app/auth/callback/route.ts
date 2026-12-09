@@ -5,7 +5,12 @@ import { cookies } from 'next/headers';
 export async function GET(request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get('code');
-  const next = searchParams.get('next') || '/workspace/selection';
+  // Only follow same-site paths. "//evil.com" or "/\evil.com" would leave the site.
+  const requestedNext = searchParams.get('next') || '';
+  const next =
+    requestedNext.startsWith('/') && !requestedNext.startsWith('//') && !requestedNext.startsWith('/\\')
+      ? requestedNext
+      : '/workspace/selection';
 
   if (code) {
     const cookieStore = await cookies();

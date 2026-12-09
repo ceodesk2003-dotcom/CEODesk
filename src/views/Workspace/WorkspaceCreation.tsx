@@ -162,30 +162,23 @@ const WorkspaceCreation = () => {
       setSavingProfile(false);
       const existingWsIds = Object.keys(workspaces || {});
       const invitedWsId = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedWorkspaceId') : null;
-      const targetWsId = invitedWsId || (existingWsIds.length > 0 ? existingWsIds[0] : null);
+      const invitedToken = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedToken') : null;
+      let targetWsId = invitedWsId || (existingWsIds.length > 0 ? existingWsIds[0] : null);
       if (targetWsId) {
         const uid = currentUser?.uid || currentUser?.id;
-        if (invitedWsId && uid) {
+        if (invitedToken && uid) {
           try {
-            const invitedToken = window.sessionStorage.getItem('invitedToken');
-            const invitedRole = window.sessionStorage.getItem('invitedRole') || 'member';
-            const invitedDeptIdsRaw = window.sessionStorage.getItem('invitedDepartmentIds');
-            const invitedDepartmentIds = invitedDeptIdsRaw ? JSON.parse(invitedDeptIdsRaw) : [];
-            await acceptWorkspaceInvitation({
-              token: invitedToken,
-              userId: uid,
-              workspaceId: invitedWsId,
-              jobTitle: finalTitle || 'Employee',
-              role: invitedRole,
-              departmentIds: invitedDepartmentIds,
-            });
+            // Workspace, role and teams come only from the stored invitation.
+            targetWsId = await acceptWorkspaceInvitation(invitedToken);
             clearSessionCache();
             const joinedWorkspaces = await getUserWorkspaces(uid);
             if (typeof setWorkspaces === 'function') {
               await setWorkspaces(joinedWorkspaces);
             }
-          } catch (inviteErr) {
+          } catch (inviteErr: any) {
             console.error('Failed to accept workspace invitation:', inviteErr);
+            targetWsId = existingWsIds.length > 0 ? existingWsIds[0] : null;
+            setError(inviteErr?.message || 'Could not join the workspace. Ask for a new invite.');
           }
         }
         if (typeof window !== 'undefined') {
@@ -194,6 +187,10 @@ const WorkspaceCreation = () => {
           window.sessionStorage.removeItem('invitedToken');
           window.sessionStorage.removeItem('invitedRole');
           window.sessionStorage.removeItem('invitedDepartmentIds');
+        }
+        if (!targetWsId) {
+          setStep(2);
+          return;
         }
         await setActiveWorkspace(targetWsId).catch(() => {});
         navigate(`/workspace/${targetWsId}`);

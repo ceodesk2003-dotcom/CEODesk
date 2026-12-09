@@ -23,6 +23,8 @@ import { supabase } from '../lib/supabaseClient';
 import { addGodsEyeChatMessage, subscribeToGodsEyeChat } from '../lib/supabaseService';
 import { linearTokens } from '../theme/linearTheme';
 import { MessageThreadSkeleton, ShimmerBox } from '../components/linear/ShimmerSkeleton';
+import { pressable } from '@/lib/a11y';
+import { readJson } from '@/lib/utils';
 
 export interface GodsEyeSourceTarget {
   kind: 'channel' | 'project_channel' | 'issue' | 'eod' | 'document' | 'godseye';
@@ -70,6 +72,24 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
   const [expandedSourcesMap, setExpandedSourcesMap] = useState<Record<string, boolean>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const { currentWorkspace, currentUser } = useAuth();
+  const workspaceId: string | undefined = currentWorkspace?.id;
+  const uid: string | undefined = currentUser?.uid || currentUser?.id;
+
+  // Answers can arrive after the user switched workspace; only show them where they were asked.
+  const activeWorkspaceRef = useRef<string | undefined>(workspaceId);
+  useEffect(() => {
+    activeWorkspaceRef.current = workspaceId;
+    setLoading(false);
+  }, [workspaceId]);
+
+  // Follow new messages only while the reader is at (or near) the bottom.
+  const scrollBoxRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const handleChatScroll = () => {
+    const el = scrollBoxRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
 
   // Cycle subtle thinking status labels while waiting for AI response
   useEffect(() => {
@@ -83,18 +103,21 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     return () => clearInterval(interval);
   }, [loading]);
 
-  // Scroll to bottom of chat when messages change
+  // Scroll to the newest message, unless the reader has scrolled up to read history.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!stickToBottomRef.current) return;
+    const reduceMotion =
+      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    chatEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'end' });
   }, [messages, loading]);
 
   // Real-time subscribe to GodsEye chat
   useEffect(() => {
-    if (!currentWorkspace?.id || !(currentUser?.uid || currentUser?.id)) return;
-    const uid = currentUser.uid || currentUser.id;
+    if (!workspaceId || !uid) return;
     setHistoryLoading(true);
+    stickToBottomRef.current = true;
     const unsubscribe = subscribeToGodsEyeChat(
-      currentWorkspace.id,
+      workspaceId,
       uid,
       (msgs) => {
         setMessages(msgs);
@@ -105,7 +128,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [currentWorkspace, currentUser]);
+  }, [workspaceId, uid]);
 
   if (!currentWorkspace?.id || !currentUser?.uid) {
     return (
@@ -130,7 +153,12 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     const trimmed = textToSend.trim();
     if (!trimmed || loading) return;
 
-    const dateKey = new Date().toISOString().split('T')[0];
+    // Capture where the question was asked; the answer is saved there even if the user moves on.
+    const askedInWorkspace = currentWorkspace.id;
+    const askedBy = currentUser.uid;
+    const isStillHere = () => activeWorkspaceRef.current === askedInWorkspace;
+    // Local calendar day (not UTC), matching how chat history is grouped elsewhere.
+    const dateKey = new Date().toLocaleDateString('en-CA');
     const userMessage = {
       id: Date.now(),
       text: trimmed,
@@ -141,12 +169,11 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     setQuery('');
     setLoading(true);
     setChatStarted(true);
+    stickToBottomRef.current = true;
     setMessages((prev) => [...prev, userMessage]);
 
     try {
-      if (currentWorkspace?.id && currentUser?.uid) {
-        await addGodsEyeChatMessage(currentWorkspace.id, currentUser.uid, dateKey, userMessage);
-      }
+      await addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, userMessage);
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -158,38 +185,42 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({
-          query: userMessage.text,
-          workspaceId: currentWorkspace?.id || null,
-        }),
+        body: JSON.stringify({ query: userMessage.text, workspaceId: askedInWorkspace }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
+      if (!res.ok) {
+        throw Object.assign(new Error(data.error || `GodsEye request failed (${res.status})`), {
+          status: res.status,
+        });
+      }
       const aiMessage = {
         id: Date.now() + 1,
-        text: data.response || "I'm sorry, I couldn't process that request.",
+        text: data.response || "GodsEye didn't return an answer. Try rephrasing your question.",
         sender: 'ai',
         timestamp: new Date().toISOString(),
         sources: Array.isArray(data.sources) ? data.sources : [],
       };
-      setMessages((prev) => [...prev, aiMessage]);
-      if (currentWorkspace?.id && currentUser?.uid) {
-        await addGodsEyeChatMessage(currentWorkspace.id, currentUser.uid, dateKey, aiMessage);
-      }
-    } catch (error) {
+      if (isStillHere()) setMessages((prev) => [...prev, aiMessage]);
+      await addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, aiMessage);
+    } catch (error: any) {
       console.error('Error in GodsEye chat:', error);
-      const errorMessage = {
-        id: Date.now() + 1,
-        text: 'Error connecting to GodsEye. Please try again later.',
-        sender: 'ai',
-        timestamp: new Date().toISOString(),
-        isError: true,
-      };
-      setMessages((prev) => [...prev, errorMessage]);
-      if (currentWorkspace?.id && currentUser?.uid) {
-        await addGodsEyeChatMessage(currentWorkspace.id, currentUser.uid, dateKey, errorMessage);
-      }
+      if (!isStillHere()) return;
+      const status = error?.status;
+      const text =
+        status === 401
+          ? 'Your session has ended. Sign in again to ask GodsEye.'
+          : status === 403
+          ? 'GodsEye is only available to CEOs and team leads in this workspace.'
+          : status
+          ? "GodsEye couldn't answer that. Try again in a moment."
+          : "Couldn't reach GodsEye. Check your connection and try again.";
+      // Shown in the conversation, but not saved: it's about this attempt, not part of the history.
+      setMessages((prev) => [
+        ...prev,
+        { id: Date.now() + 1, text, sender: 'ai', timestamp: new Date().toISOString(), isError: true },
+      ]);
     } finally {
-      setLoading(false);
+      if (isStillHere()) setLoading(false);
     }
   };
 
@@ -225,6 +256,8 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     >
       {/* Scrollable Chat / Empty State Area */}
       <Box
+        ref={scrollBoxRef}
+        onScroll={handleChatScroll}
         sx={{
           flex: 1,
           overflowY: 'auto',
@@ -489,7 +522,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                               Sources · {message.sources.length}
                             </Typography>
                             {message.sources.length > defaultVisible && (
-                              <Typography
+                              <Typography {...pressable({ expanded: !!expandedSourcesMap[msgKey] })}
                                 level="body-xs"
                                 onClick={() =>
                                   setExpandedSourcesMap((prev) => ({
@@ -520,7 +553,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                               const { label, Icon, accent } = getKindMeta(src.kind);
                               const canNavigate = Boolean(src.target && onNavigateSource);
                               return (
-                                <Box
+                                <Box {...(canNavigate ? pressable({ role: 'link' }) : {})}
                                   key={`${src.id}-${sIdx}`}
                                   onClick={() => {
                                     if (canNavigate && src.target) {
@@ -760,7 +793,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
             }}
           />
 
-          <IconButton
+          <IconButton aria-label="Send question"
             type="submit"
             size="sm"
             disabled={loading || !query.trim()}

@@ -17,6 +17,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import { linearTokens } from '../../theme/linearTheme';
 import { createIssue, createNotification } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
+import { pressable } from '@/lib/a11y';
 
 interface QuickIssueModalProps {
   open: boolean;
@@ -42,6 +44,7 @@ export default function QuickIssueModal({
   onCreated,
 }: QuickIssueModalProps) {
   const { currentWorkspace, currentUser } = useAuth();
+  const toast = useToast();
   const [issueType, setIssueType] = useState<'feature' | 'bug' | 'todo'>(defaultType);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -104,7 +107,7 @@ export default function QuickIssueModal({
       if (onCreated) onCreated(created);
       onClose();
     } catch (err) {
-      console.error('Failed to create issue:', err);
+      toast.error(err, "Couldn't create the issue. Your text is still here.");
     } finally {
       setSubmitting(false);
     }
@@ -151,7 +154,7 @@ export default function QuickIssueModal({
   const ownerOptions = availableOwners.length > 0 ? availableOwners : members;
 
   return (
-                <Box
+                <Box {...pressable({ pressed: issueType === t })}
                   key={t}
                   onClick={() => setIssueType(t)}
                   sx={{
@@ -177,7 +180,7 @@ export default function QuickIssueModal({
             })}
           </Box>
 
-          <IconButton
+          <IconButton aria-label="Close"
             size="sm"
             variant="plain"
             onClick={onClose}

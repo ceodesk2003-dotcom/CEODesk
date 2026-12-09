@@ -42,6 +42,8 @@ import NotificationsView from './NotificationsView';
 import GodsEye, { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import TeamManagement from '../../views/TeamManagement';
 import AddTeammateModal from '../AddTeammateModal';
+import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
+import { useToast } from '../../contexts/ToastContext';
 import { DriveDocumentManager } from './DriveDocumentManager';
 
 // Icons
@@ -64,6 +66,7 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
 import MenuIcon from '@mui/icons-material/Menu';
+import { pressable } from '@/lib/a11y';
 
 type ActiveView = 'notifications' | 'issues' | 'bugs' | 'projects' | 'teamview' | 'channels' | 'eod' | 'godseye' | 'documents' | 'team';
 
@@ -82,6 +85,7 @@ const VIEW_TITLES: Record<ActiveView, string> = {
 
 export default function LinearShell() {
   const { currentWorkspace, currentUser, capabilities, signOut } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
   const ceoMode = capabilities?.role === 'ceo';
   const adminMode = capabilities?.role === 'admin';
@@ -183,6 +187,16 @@ export default function LinearShell() {
   const [issueScope, setIssueScope] = useState<'all' | 'mine'>('all');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
+  // Escape closes the mobile menu.
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileSidebarOpen]);
+
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [activeView, selectedDepartment?.id]);
@@ -240,7 +254,7 @@ export default function LinearShell() {
         }
         setDepartments(list);
       })
-      .catch((err) => console.error('Failed to load departments:', err))
+      .catch((err) => toast.error(err, "Couldn't load your teams."))
       .finally(() => setLoadingDepartments(false));
 
     if (cached.members && cached.members.length > 0) {
@@ -255,7 +269,7 @@ export default function LinearShell() {
         }
         setMembers(list);
       })
-      .catch((err) => console.error('Failed to load members:', err))
+      .catch((err) => toast.error(err, "Couldn't load workspace members."))
       .finally(() => setLoadingMembers(false));
 
     if (cached.projects) setProjects(cached.projects);
@@ -417,7 +431,7 @@ export default function LinearShell() {
       setNewTeamName('');
       setShowCreateTeamModal(false);
     } catch (err) {
-      console.error('Failed to create team:', err);
+      toast.error(err, "Couldn't create the team.");
     } finally {
       setCreatingTeam(false);
     }
@@ -494,7 +508,7 @@ export default function LinearShell() {
       }
       setTeamToRename(null);
     } catch (err) {
-      console.error('Failed to rename team:', err);
+      toast.error(err, "Couldn't rename the team.");
     } finally {
       setRenamingTeam(false);
     }
@@ -526,8 +540,9 @@ export default function LinearShell() {
         setSelectedDepartment(deptList[0] || null);
       }
       setTeamToDelete(null);
+      toast.success('Team deleted.');
     } catch (err) {
-      console.error('Failed to delete team:', err);
+      toast.error(err, "Couldn't delete the team.");
     } finally {
       setDeletingTeam(false);
     }
@@ -609,7 +624,7 @@ export default function LinearShell() {
             flexShrink: 0,
           }}
         >
-          <Box
+          <Box {...pressable()}
             onClick={() => {
               setSelectedProjectFilter(null);
               setActiveView('projects');
@@ -788,7 +803,7 @@ export default function LinearShell() {
                   ))}
                 </Box>
               ) : visibleDepartments.length === 0 ? (
-                <Typography
+                <Typography {...(ceoMode && capabilities?.canManageWorkspace ? pressable() : {})}
                   level="body-xs"
                   onClick={() => ceoMode && capabilities?.canManageWorkspace && setShowCreateTeamModal(true)}
                   sx={{
@@ -814,10 +829,10 @@ export default function LinearShell() {
                           display: 'flex',
                           alignItems: 'center',
                           gap: 0.25,
-                          '&:hover .team-delete-btn, &:hover .team-rename-btn': { opacity: 1 },
+                          '&:hover .team-delete-btn, &:hover .team-rename-btn, &:focus-within .team-delete-btn, &:focus-within .team-rename-btn': { opacity: 1 },
                         }}
                       >
-                        <IconButton
+                        <IconButton aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${dept.name}`} aria-expanded={isExpanded}
                           size="sm"
                           variant="plain"
                           onClick={() =>
@@ -1108,7 +1123,7 @@ export default function LinearShell() {
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton
+            <IconButton aria-label="Open sidebar"
               size="sm"
               variant="plain"
               onClick={() => setMobileSidebarOpen(true)}
@@ -1443,7 +1458,7 @@ export default function LinearShell() {
 
       {/* Top-Right Live Notification Banner */}
       {bannerNotification && (
-        <Box
+        <Box {...pressable()}
           onClick={() => {
             const n = bannerNotification;
             setBannerNotification(null);
@@ -1558,7 +1573,7 @@ export default function LinearShell() {
               </Typography>
             )}
           </Box>
-          <IconButton
+          <IconButton aria-label="Dismiss notification"
             size="sm"
             variant="plain"
             onClick={(e) => {
@@ -1660,57 +1675,17 @@ export default function LinearShell() {
       </Modal>
 
       {/* Delete Team Confirmation Modal */}
-      <Modal open={Boolean(teamToDelete)} onClose={() => !deletingTeam && setTeamToDelete(null)}>
-        <ModalDialog
-          sx={{
-            width: 400,
-            maxWidth: '92vw',
-            p: 2.5,
-          }}
-        >
-          <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.75 }}>
-            Delete Team
-          </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, mb: 2.5, lineHeight: 1.5 }}>
-            Are you sure you want to delete <Box component="span" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>{teamToDelete?.name}</Box>? This action cannot be undone.
-          </Typography>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-            <Button
-              size="sm"
-              variant="plain"
-              disabled={deletingTeam}
-              onClick={() => setTeamToDelete(null)}
-              sx={{
-                bgcolor: 'transparent',
-                color: linearTokens.colors.textPrimary,
-                '&:hover': {
-                  bgcolor: linearTokens.colors.hover,
-                  color: linearTokens.colors.textPrimary,
-                },
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={deletingTeam}
-              onClick={confirmDeleteTeam}
-              sx={{
-                bgcolor: linearTokens.colors.severity.critical.bg,
-                color: linearTokens.colors.severity.critical.color,
-                border: `1px solid ${linearTokens.colors.severity.critical.color}`,
-                fontWeight: 600,
-                '&:hover': {
-                  bgcolor: linearTokens.colors.severity.critical.color,
-                  color: linearTokens.colors.buttonPrimaryText,
-                },
-              }}
-            >
-              {deletingTeam ? 'Deleting...' : 'Delete Team'}
-            </Button>
-          </Box>
-        </ModalDialog>
-      </Modal>
+      <ConfirmDialog
+        open={Boolean(teamToDelete)}
+        title="Delete team?"
+        confirmLabel="Delete team"
+        busyLabel="Deleting…"
+        busy={deletingTeam}
+        onConfirm={confirmDeleteTeam}
+        onCancel={() => setTeamToDelete(null)}
+      >
+        <ConfirmTarget>{teamToDelete?.name}</ConfirmTarget> will be deleted, along with its channel messages and shared files. Its projects and issues stay but won't belong to a team. This can't be undone.
+      </ConfirmDialog>
 
       {/* Rename Team Modal */}
       <Modal open={Boolean(teamToRename)} onClose={() => !renamingTeam && setTeamToRename(null)}>
@@ -1791,7 +1766,7 @@ function SidebarItem({
   onClick: () => void;
 }) {
   const item = (
-    <Box
+    <Box {...pressable({ current: active })} tabIndex={disabled ? -1 : 0}
       onClick={disabled ? undefined : onClick}
       aria-disabled={disabled || undefined}
       sx={{

@@ -36,6 +36,9 @@ import {
   createNotification,
 } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
+import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
+import { pressable } from '@/lib/a11y';
 
 interface ProjectsViewProps {
   projects?: any[];
@@ -59,6 +62,9 @@ export default function ProjectsView({
   onOpenCreateTeam,
 }: ProjectsViewProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const toast = useToast();
+  const [projectToDelete, setProjectToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [issues, setIssues] = useState<any[]>(externalIssues || []);
   const [projectToRename, setProjectToRename] = useState<any | null>(null);
   const [renameProjectValue, setRenameProjectValue] = useState('');
@@ -72,7 +78,7 @@ export default function ProjectsView({
       await updateProject(projectToRename.id, { name: renameProjectValue.trim() });
       setProjectToRename(null);
     } catch (err) {
-      console.error('Failed renaming project:', err);
+      toast.error(err, "Couldn't rename the project.");
     } finally {
       setRenamingProject(false);
     }
@@ -156,7 +162,7 @@ export default function ProjectsView({
         }).catch(console.error);
       }
     } catch (err) {
-      console.error('Failed updating project members:', err);
+      toast.error(err, "Couldn't update the project members.");
     }
   };
 
@@ -164,15 +170,21 @@ export default function ProjectsView({
     try {
       await updateProject(projectId, { status });
     } catch (err) {
-      console.error('Failed updating project status:', err);
+      toast.error(err, "Couldn't change the project status.");
     }
   };
 
-  const handleDeleteProject = async (projectId: string) => {
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete || deletingProject) return;
+    setDeletingProject(true);
     try {
-      await deleteProject(projectId);
+      await deleteProject(projectToDelete.id);
+      setProjectToDelete(null);
+      toast.success('Project deleted.');
     } catch (err) {
-      console.error('Failed deleting project:', err);
+      toast.error(err, "Couldn't delete the project.");
+    } finally {
+      setDeletingProject(false);
     }
   };
 
@@ -201,7 +213,7 @@ export default function ProjectsView({
       setNewMemberIds([]);
       setShowNewModal(false);
     } catch (err) {
-      console.error('Failed creating project:', err);
+      toast.error(err, "Couldn't create the project.");
     } finally {
       setCreating(false);
     }
@@ -743,7 +755,7 @@ export default function ProjectsView({
                       <IconButton
                         size="sm"
                         variant="plain"
-                        onClick={() => handleDeleteProject(project.id)}
+                        onClick={() => setProjectToDelete({ id: project.id, name: project.name || 'this project' })}
                         sx={{
                           color: linearTokens.colors.textMuted,
                           '&:hover': {
@@ -928,7 +940,7 @@ export default function ProjectsView({
                 </Box>
               )}
               {!initialDepartmentId && departments.length === 0 && onOpenCreateTeam && (
-                <Typography
+                <Typography {...pressable()}
                   level="body-xs"
                   onClick={() => {
                     setShowNewModal(false);
@@ -1040,6 +1052,18 @@ export default function ProjectsView({
           </Box>
         </ModalDialog>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(projectToDelete)}
+        title="Delete project?"
+        confirmLabel="Delete project"
+        busyLabel="Deleting…"
+        busy={deletingProject}
+        onConfirm={confirmDeleteProject}
+        onCancel={() => setProjectToDelete(null)}
+      >
+        <ConfirmTarget>{projectToDelete?.name}</ConfirmTarget> will be deleted, along with its channel messages. Its issues stay but won't belong to a project. This can't be undone.
+      </ConfirmDialog>
     </Box>
   );
 }

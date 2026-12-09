@@ -22,15 +22,19 @@ import AddIcon from '@mui/icons-material/Add';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { linearTokens } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
   setTeammateDepartments,
   createInvitation,
   createNotification,
+  buildInviteLink,
 } from '../../lib/supabaseService';
 import Chat from '../Chat';
 import ProjectsView from './ProjectsView';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import QuickIssueModal from './QuickIssueModal';
+import { pressable } from '@/lib/a11y';
+import { readJson } from '@/lib/utils';
 
 interface TeamWorkspaceViewProps {
   department: any;
@@ -62,6 +66,7 @@ export default function TeamWorkspaceView({
   onIssueDeleted,
 }: TeamWorkspaceViewProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<'overview' | 'projects' | 'channel' | 'tasks'>(initialTab);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [quickModalOpen, setQuickModalOpen] = useState(false);
@@ -77,6 +82,10 @@ export default function TeamWorkspaceView({
   const [inviteLink, setInviteLink] = useState('');
   const [copied, setCopied] = useState(false);
   const currentUid = currentUser?.uid || currentUser?.id;
+  // Only the workspace CEO or creator may invite CEOs and team leads (enforced in the database too).
+  const canInviteLeads = Boolean(
+    currentUid && (currentWorkspace?.CeoUid === currentUid || currentWorkspace?.createdByUid === currentUid)
+  );
 
   const selectedIssue = useMemo(
     () => issues.find((i) => i.id === selectedIssueId) || null,
@@ -156,7 +165,7 @@ export default function TeamWorkspaceView({
       }).catch(console.error);
       if (onRefreshMembers) await onRefreshMembers();
     } catch (err) {
-      console.error('Failed adding existing member to team:', err);
+      toast.error(err, `Couldn't add ${member.name || 'this member'} to ${department.name}.`);
     } finally {
       setAddingUid(null);
     }
@@ -171,19 +180,15 @@ export default function TeamWorkspaceView({
     try {
       const wsName = currentWorkspace?.companyName || currentWorkspace?.name || 'CEODesk';
       const pos = invitePosition.trim() || 'Team Member';
-      const token = btoa(`${inviteEmail.trim()}:${currentWorkspace.id}:${pos}:${Date.now()}:${inviteRole}:${department.id}`);
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const link = `${origin}/auth/signup?token=${token}`;
-
-      await createInvitation({
+      const invitation = await createInvitation({
         workspaceId: currentWorkspace.id,
         email: inviteEmail.trim(),
         jobTitle: pos,
         role: inviteRole,
         departmentIds: [department.id],
-        token,
         invitedBy: currentUid || null,
       });
+      const link = buildInviteLink(invitation.token);
 
       const recipientName = inviteEmail.includes('@') ? inviteEmail.split('@')[0] : inviteEmail.trim();
       const response = await fetch('/api/send-invite', {
@@ -198,7 +203,7 @@ export default function TeamWorkspaceView({
           body: `Hey ${recipientName}, We would love for you to join the ${department.name} team as ${pos} in ${wsName}.`,
         }),
       });
-      const data = await response.json();
+      const data = await readJson(response);
       setInviteLink(link);
       if (response.ok && data.sent !== false) {
         setInviteFeedback({ type: 'success', message: `Invite sent! They will automatically join ${department.name} on signup.` });
@@ -615,7 +620,7 @@ export default function TeamWorkspaceView({
                     const isFinished = issue.status === 'done';
 
                     return (
-                      <Box
+                      <Box {...pressable()}
                         key={issue.id}
                         onClick={() => setSelectedIssueId(issue.id)}
                         sx={{
@@ -993,8 +998,8 @@ export default function TeamWorkspaceView({
                 onChange={(_, val) => setInviteRole((val as 'ceo' | 'admin' | 'member') || 'member')}
               >
                 <Option value="member">Member</Option>
-                <Option value="admin">Team Lead / Admin</Option>
-                <Option value="ceo">CEO</Option>
+                {canInviteLeads && <Option value="admin">Team Lead / Admin</Option>}
+                {canInviteLeads && <Option value="ceo">CEO</Option>}
               </Select>
               <Input
                 size="sm"

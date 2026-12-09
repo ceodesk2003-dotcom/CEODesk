@@ -23,6 +23,7 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import AssignmentTurnedInOutlinedIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import { pressable } from '@/lib/a11y';
 
 const VALUE_PROPS = [
   {
@@ -89,7 +90,7 @@ function ExpandableFeatureList({
       {items.map((item, idx) => {
         const isOpen = openIdx === idx;
         return (
-          <Box
+          <Box {...pressable({ expanded: isOpen })}
             key={item.title}
             onClick={() => setOpenIdx(isOpen ? null : idx)}
             sx={{
@@ -170,7 +171,7 @@ export default function Welcome() {
               }}
             >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <Box
+                <Box {...pressable()}
                   onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                   sx={{ display: 'flex', alignItems: 'center', gap: 1.2, cursor: 'pointer' }}
                 >
@@ -203,7 +204,7 @@ export default function Welcome() {
                     { label: 'Channels', id: 'channels' },
                     { label: 'Updates', id: 'changelog' },
                   ].map((nav) => (
-                    <Typography
+                    <Typography {...pressable()}
                       key={nav.id}
                       level="body-xs"
                       onClick={() => scrollTo(nav.id)}
@@ -303,7 +304,7 @@ export default function Welcome() {
                     Purpose-built for founders, team leads, and builders. Less chasing, less guessing—so work speaks for itself.
                   </Typography>
 
-                  <Box
+                  <Box {...pressable()}
                     onClick={() => scrollTo('eod')}
                     sx={{
                       display: 'inline-flex',
@@ -427,7 +428,7 @@ export default function Welcome() {
                   <Typography level="body-md" sx={{ color: linearTokens.colors.textTertiary, lineHeight: 1.6, mb: 2 }}>
                     When something breaks, everyone shouldn’t have to guess who owns it. Log features, todos, and error snippets with clear Assigned To and Assigned By roles—so assignees update status in one click while leaders stay informed.
                   </Typography>
-                  <Typography
+                  <Typography {...pressable({ role: 'link' })}
                     level="body-xs"
                     onClick={() => navigate('/auth/signup')}
                     sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
@@ -509,7 +510,7 @@ export default function Welcome() {
                   <Typography level="body-md" sx={{ color: linearTokens.colors.textTertiary, lineHeight: 1.6, mb: 2 }}>
                     Founders shouldn’t have to micromanage out of anxiety, and builders shouldn’t have to sit in hour-long check-ins to prove they’re working. A two-minute EOD update keeps the entire company in sync.
                   </Typography>
-                  <Typography
+                  <Typography {...pressable({ role: 'link' })}
                     level="body-xs"
                     onClick={() => navigate('/auth/signup')}
                     sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
@@ -797,10 +798,10 @@ export default function Welcome() {
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                  <Typography level="body-xs" onClick={() => navigate('/auth/signin')} sx={{ color: linearTokens.colors.textTertiary, cursor: 'pointer', '&:hover': { color: linearTokens.colors.textPrimary } }}>
+                  <Typography {...pressable({ role: 'link' })} level="body-xs" onClick={() => navigate('/auth/signin')} sx={{ color: linearTokens.colors.textTertiary, cursor: 'pointer', '&:hover': { color: linearTokens.colors.textPrimary } }}>
                     Log in
                   </Typography>
-                  <Typography level="body-xs" onClick={() => navigate('/auth/signup')} sx={{ color: linearTokens.colors.textTertiary, cursor: 'pointer', '&:hover': { color: linearTokens.colors.textPrimary } }}>
+                  <Typography {...pressable({ role: 'link' })} level="body-xs" onClick={() => navigate('/auth/signup')} sx={{ color: linearTokens.colors.textTertiary, cursor: 'pointer', '&:hover': { color: linearTokens.colors.textPrimary } }}>
                     Sign up
                   </Typography>
                 </Box>

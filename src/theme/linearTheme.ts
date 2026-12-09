@@ -86,7 +86,8 @@ export const linearTokens = {
   },
 
   typography: {
-    fontFamily: '"Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    // --font-inter is set on <html> by next/font in app/layout.tsx.
+    fontFamily: 'var(--font-inter), "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
     monoFont: '"Berkeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace',
     weights: {
       light: 300,

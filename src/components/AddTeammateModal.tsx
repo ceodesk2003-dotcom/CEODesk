@@ -18,12 +18,19 @@ import {
 } from '@mui/joy';
 import { useAuth } from '../contexts/AuthContext';
 import { linearTokens } from '../theme/linearTheme';
-import { createInvitation, getDepartments } from '../lib/supabaseService';
+import { createInvitation, getDepartments, buildInviteLink } from '../lib/supabaseService';
+import { pressable } from '@/lib/a11y';
+import { readJson } from '@/lib/utils';
 
 export default function AddTeammateModal({ open, onClose }) {
   const { currentWorkspace, currentUser } = useAuth();
   const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || '';
   const workspaceId = currentWorkspace?.id || '';
+  const currentUid = currentUser?.uid || currentUser?.id;
+  // Only the workspace CEO or creator may invite CEOs and team leads (enforced in the database too).
+  const canInviteLeads = Boolean(
+    currentUid && (currentWorkspace?.CeoUid === currentUid || currentWorkspace?.createdByUid === currentUid)
+  );
   const defaultSubject = `You’re invited to join ${workspaceName} on CEODesk!`;
   const defaultBody = `Hey {name}, We would love for you to join our workspace as {Position} in CEODesk to collaborate with your teammates effortlessly.`;
   const [email, setEmail] = useState('');
@@ -69,40 +76,30 @@ export default function AddTeammateModal({ open, onClose }) {
     }
   }, [open, workspaceId]);
 
-  const generateInviteToken = (email, workspaceId, position, inviteRole, deptIds: string[]) => {
-    return btoa(`${email}:${workspaceId}:${position}:${Date.now()}:${inviteRole}:${(deptIds || []).join(',')}`);
-  };
-
-  const generateInviteLink = (token) => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    return `${origin}/auth/signup?token=${token}`;
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setFeedback(null);
     setCopied(false);
     try {
-      const token = generateInviteToken(email, workspaceId, position, role, departmentIds);
-      const inviteLink = generateInviteLink(token);
+      if (!workspaceId) {
+        throw new Error('Open a workspace before inviting teammates.');
+      }
       const derivedName = email.includes('@') ? email.split('@')[0] : email.trim();
       const resolvedBody = emailBody
         .replace(/\{name\}/gi, derivedName || 'there')
         .replace(/\{position\}/gi, position.trim() || 'Team Member');
 
-      // Store pending invitation in Supabase
-      if (workspaceId) {
-        await createInvitation({
-          workspaceId,
-          email,
-          jobTitle: position,
-          role,
-          departmentIds,
-          token,
-          invitedBy: currentUser?.uid || null,
-        });
-      }
+      // Store the pending invitation; the database generates the secret token.
+      const invitation = await createInvitation({
+        workspaceId,
+        email,
+        jobTitle: position,
+        role,
+        departmentIds,
+        invitedBy: currentUid || null,
+      });
+      const inviteLink = buildInviteLink(invitation.token);
 
       const response = await fetch('/api/send-invite', {
         method: 'POST',
@@ -116,7 +113,7 @@ export default function AddTeammateModal({ open, onClose }) {
           body: resolvedBody,
         }),
       });
-      const data = await response.json();
+      const data = await readJson(response);
       if (response.ok && data.sent !== false) {
         setFeedback({ type: 'success', message: 'Invitation sent & tracked as Pending!' });
         setGeneratedLink(inviteLink);
@@ -147,9 +144,9 @@ export default function AddTeammateModal({ open, onClose }) {
   };
 
   const handleCopyLink = async () => {
-    const link = generatedLink || (email ? generateInviteLink(generateInviteToken(email, workspaceId, position, role, departmentIds)) : '');
+    // A link only works once its invitation is saved, so copy only a saved invite's link.
+    const link = generatedLink;
     if (!link) return;
-    setGeneratedLink(link);
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       await navigator.clipboard.writeText(link);
       setCopied(true);
@@ -242,8 +239,8 @@ export default function AddTeammateModal({ open, onClose }) {
                   }}
                 >
                   <Option value="member">Member (Execute & Report)</Option>
-                  <Option value="admin">Team Lead / Admin (Manage Teams & Projects)</Option>
-                  <Option value="ceo">CEO / Executive (Full Access + Overview)</Option>
+                  {canInviteLeads && <Option value="admin">Team Lead / Admin (Manage Teams & Projects)</Option>}
+                  {canInviteLeads && <Option value="ceo">CEO / Executive (Full Access + Overview)</Option>}
                 </Select>
               </FormControl>
 
@@ -278,7 +275,7 @@ export default function AddTeammateModal({ open, onClose }) {
             )}
 
             <Box>
-              <Typography
+              <Typography {...pressable({ expanded: showCustomMessage })}
                 level="body-xs"
                 onClick={() => setShowCustomMessage(!showCustomMessage)}
                 sx={{

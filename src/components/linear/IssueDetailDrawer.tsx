@@ -28,6 +28,7 @@ import {
   createNotificationsForMentions,
 } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { MessageThreadSkeleton } from './ShimmerSkeleton';
 import { getWorkspaceCache } from '../../lib/sessionCache';
 import {
@@ -63,6 +64,7 @@ export default function IssueDetailDrawer({
   onHighlightShown,
 }: IssueDetailDrawerProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const toast = useToast();
   const canEditStatus = capabilities?.canEditIssue ?? false;
   const creatorId = issue?.reporter_id || issue?.created_by;
   const canEditAllFields = Boolean(
@@ -112,27 +114,90 @@ export default function IssueDetailDrawer({
     }
   }, [issue?.id]);
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const handleClose = () => {
     if (isClosing) return;
     setIsClosing(true);
-    setTimeout(() => {
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
       setIsClosing(false);
       onClose();
     }, 200);
   };
 
+  // Behave like a dialog: move focus in when an issue opens, give it back on close.
+  const issueOpen = Boolean(issue?.id);
+  useEffect(() => {
+    if (!issueOpen) return;
+    const returnTo = document.activeElement as HTMLElement | null;
+    panelRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (returnTo && document.contains(returnTo)) returnTo.focus({ preventScroll: true });
+    };
+  }, [issueOpen]);
+
+  const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || confirmDeleteOpen) return;
+    if (e.key === 'Escape') {
+      // Let Escape dismiss the mention list first.
+      if (mentionTrigger && mentionSuggestions.length > 0) return;
+      e.stopPropagation();
+      handleClose();
+      return;
+    }
+    if (e.key === 'Tab' && panelRef.current) {
+      // Keep Tab inside the drawer while it is open.
+      const focusable = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === panelRef.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+
+  // Comments follow the open issue only. Other issue updates (status, title…)
+  // must not re-subscribe or touch the description being typed.
   useEffect(() => {
     if (!issue?.id) return;
     setDescription(issue.description || '');
+    setComments([]);
     setLoadingComments(true);
-    const unsub = subscribeToIssueComments(issue.id, (data) => {
-      setComments(data || []);
-      setLoadingComments(false);
-    });
+    const unsub = subscribeToIssueComments(
+      issue.id,
+      (data) => {
+        setComments(data || []);
+        setLoadingComments(false);
+      },
+      (err) => {
+        setLoadingComments(false);
+        toast.error(err, "Couldn't load comments.");
+      }
+    );
     return () => {
       if (unsub) unsub();
     };
-  }, [issue?.id, issue?.description]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run only when a different issue opens
+  }, [issue?.id]);
+
+  // Pick up description changes made elsewhere, unless the user is editing it right now.
+  const editingDescriptionRef = useRef(false);
+  useEffect(() => {
+    if (!editingDescriptionRef.current) setDescription(issue?.description || '');
+  }, [issue?.description]);
 
   useEffect(() => {
     commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -179,7 +244,14 @@ export default function IssueDetailDrawer({
         }
       }
     } catch (err) {
-      console.error(`Failed updating ${field}:`, err);
+      const FIELD_LABELS: Record<string, string> = {
+        status: 'status',
+        assignee_id: 'assignee',
+        department_id: 'team',
+        project_id: 'project',
+        description: 'description',
+      };
+      toast.error(err, `Couldn't change the ${FIELD_LABELS[field] || field}.`);
     }
   };
 
@@ -192,10 +264,10 @@ export default function IssueDetailDrawer({
     if (e) e.preventDefault();
     if (!commentBody.trim() || !currentWorkspace?.id || sending) return;
     setSending(true);
+    const bodyText = commentBody.trim();
+    const actorId = currentUser?.uid || currentUser?.id || null;
+    const actorName = currentUser?.name || currentUser?.email || 'Member';
     try {
-      const bodyText = commentBody.trim();
-      const actorId = currentUser?.uid || currentUser?.id || null;
-      const actorName = currentUser?.name || currentUser?.email || 'Member';
       await addIssueComment({
         workspaceId: currentWorkspace.id,
         issueId: issue.id,
@@ -205,7 +277,14 @@ export default function IssueDetailDrawer({
         body: bodyText,
       });
       setCommentBody('');
+    } catch (err) {
+      toast.error(err, "Couldn't post your comment. Your text is still in the box.");
+      setSending(false);
+      return;
+    }
 
+    // The comment is saved; notifying people is best-effort and shouldn't block or alarm the author.
+    try {
       const mentionedIds = await createNotificationsForMentions({
         workspaceId: currentWorkspace.id,
         text: bodyText,
@@ -234,7 +313,7 @@ export default function IssueDetailDrawer({
         }).catch(console.error);
       }
     } catch (err) {
-      console.error('Failed posting comment:', err);
+      console.error('Comment saved, but sending notifications failed:', err);
     } finally {
       setSending(false);
     }
@@ -249,8 +328,9 @@ export default function IssueDetailDrawer({
       setConfirmDeleteOpen(false);
       if (onDeleted) onDeleted(deletedId);
       handleClose();
+      toast.success(`${issue.issue_key || 'Issue'} deleted.`);
     } catch (err) {
-      console.error('Failed deleting issue:', err);
+      toast.error(err, "Couldn't delete the issue.");
     } finally {
       setDeleting(false);
     }
@@ -260,6 +340,7 @@ export default function IssueDetailDrawer({
     <>
       <Box
         onClick={handleClose}
+        aria-hidden="true"
         sx={{
           position: 'fixed',
           inset: 0,
@@ -270,7 +351,14 @@ export default function IssueDetailDrawer({
         }}
       />
       <Box
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={issue.title ? `Issue: ${issue.title}` : 'Issue details'}
+        tabIndex={-1}
+        onKeyDown={handlePanelKeyDown}
         sx={{
+          outline: 'none',
           position: 'fixed',
           top: 0,
           right: 0,
@@ -338,7 +426,7 @@ export default function IssueDetailDrawer({
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           {canDelete && (
-            <IconButton
+            <IconButton aria-label="Delete issue"
               size="sm"
               variant="plain"
               onClick={() => setConfirmDeleteOpen(true)}
@@ -351,7 +439,7 @@ export default function IssueDetailDrawer({
               <DeleteOutlineIcon sx={{ fontSize: 16 }} />
             </IconButton>
           )}
-          <IconButton
+          <IconButton aria-label="Close issue"
             size="sm"
             variant="plain"
             onClick={handleClose}
@@ -584,7 +672,13 @@ export default function IssueDetailDrawer({
               placeholder="Add details..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              onBlur={handleSaveDescription}
+              onFocus={() => {
+                editingDescriptionRef.current = true;
+              }}
+              onBlur={() => {
+                editingDescriptionRef.current = false;
+                handleSaveDescription();
+              }}
               variant="plain"
               sx={{
                 fontSize: linearTokens.typography.fontSize.small,

@@ -18,6 +18,7 @@ import SendIcon from '@mui/icons-material/Send';
 import Chat from '../Chat';
 import FileShare from '../FileShare';
 import { useAuth } from '../../contexts/AuthContext';
+import { pressable } from '@/lib/a11y';
 
 export default function CompanyChannels({
   departments = [],
@@ -69,7 +70,7 @@ export default function CompanyChannels({
           {channelList.map((dept) => {
             const isSelected = activeMode === 'department' && currentChannel?.id === dept.id;
             return (
-              <Box
+              <Box {...pressable({ current: isSelected })}
                 key={dept.id}
                 onClick={() => {
                   if (onSelectProject) onSelectProject(null);
@@ -112,7 +113,7 @@ export default function CompanyChannels({
               {projects.map((proj) => {
                 const isSelected = activeMode === 'project' && selectedProject?.id === proj.id;
                 return (
-                  <Box
+                  <Box {...pressable({ current: isSelected })}
                     key={proj.id}
                     onClick={() => {
                       if (onSelectProject) onSelectProject(proj);
