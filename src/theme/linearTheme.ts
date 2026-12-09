@@ -147,4 +147,17 @@ export const linearTokens = {
   }
 };
 
+/**
+ * Style for the white, high-contrast primary button (the main action on a screen).
+ * Spread it into a Joy Button's sx and add any size tweaks after it.
+ */
+export const primaryButtonSx = {
+  bgcolor: linearTokens.colors.buttonPrimaryBg,
+  color: linearTokens.colors.buttonPrimaryText,
+  fontWeight: 600,
+  border: 'none',
+  borderRadius: linearTokens.radii.sm,
+  '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
+} as const;
+
 export default linearTokens;

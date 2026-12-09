@@ -26,8 +26,7 @@ import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 
 const WorkspaceCreation = () => {
   const navigate = useNavigate();
-  const { currentUser, userProfile, updateUserProfile, setActiveWorkspace, setWorkspaces, workspaces, signOut, signUp } = useAuth();
-  const [pendingSignup, setPendingSignup] = useState<any>(null);
+  const { currentUser, userProfile, updateUserProfile, setActiveWorkspace, setWorkspaces, workspaces, signOut } = useAuth();
 
   // Wizard step: 1 = "Set up your profile", 2 = "Create a workspace"
   const [step, setStep] = useState(1);
@@ -45,21 +44,8 @@ const WorkspaceCreation = () => {
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [error, setError] = useState('');
 
-  // Initialize profile data from pendingSignup, currentUser, or userProfile
+  // Initialize profile data from currentUser or userProfile
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const rawPending = window.sessionStorage.getItem('pendingSignup');
-      if (rawPending) {
-        try {
-          const parsed = JSON.parse(rawPending);
-          setPendingSignup(parsed);
-          if (!name && parsed.fullName) setName(parsed.fullName);
-          if (!jobTitle && parsed.jobTitle) setJobTitle(parsed.jobTitle);
-        } catch {
-          // ignore malformed storage
-        }
-      }
-    }
   }, []);
 
   useEffect(() => {
@@ -122,24 +108,6 @@ const WorkspaceCreation = () => {
     setError('');
     const finalName = name.trim();
     const finalTitle = jobTitle.trim();
-
-    // If user hasn't created their account yet (deferred Email/Password signup), just advance to Step 2
-    if (!currentUser && pendingSignup) {
-      const updatedPending = {
-        ...pendingSignup,
-        fullName: finalName,
-        firstName: finalName.split(/\s+/)[0] || finalName,
-        lastName: finalName.split(/\s+/).slice(1).join(' '),
-        jobTitle: finalTitle,
-      };
-      setPendingSignup(updatedPending);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.setItem('pendingSignup', JSON.stringify(updatedPending));
-      }
-      setSavingProfile(false);
-      setStep(2);
-      return;
-    }
 
     try {
       if (typeof updateUserProfile === 'function') {
@@ -208,9 +176,9 @@ const WorkspaceCreation = () => {
       return;
     }
 
-    let uid = currentUser?.uid || currentUser?.id;
-    if (!uid && !pendingSignup) {
-      setError('You must be signed in to create a workspace');
+    const uid = currentUser?.uid || currentUser?.id;
+    if (!uid) {
+      setError('Your session has ended. Sign in again to create a workspace.');
       return;
     }
 
@@ -218,37 +186,12 @@ const WorkspaceCreation = () => {
     setError('');
 
     try {
-      // Create the Supabase Auth account ONLY at the final step if deferred
-      if (!uid && pendingSignup) {
-        const createdAuthUser = await signUp({
-          email: pendingSignup.email,
-          password: pendingSignup.password,
-          firstname: pendingSignup.firstName || name.trim().split(/\s+/)[0],
-          lastname: pendingSignup.lastName || name.trim().split(/\s+/).slice(1).join(' '),
-        });
-        uid = createdAuthUser?.id || createdAuthUser?.uid;
-        if (!uid) {
-          throw new Error('Could not create user account. Please try again.');
-        }
-        await updateProfile(uid, {
-          name: name.trim() || pendingSignup.fullName,
-          firstName: name.trim().split(/\s+/)[0],
-          lastName: name.trim().split(/\s+/).slice(1).join(' '),
-          jobTitle: jobTitle.trim() || pendingSignup.jobTitle,
-          email: pendingSignup.email,
-        }).catch(() => {});
-      }
-
       const workspaceId = await createWorkspace({
         companyName: workspaceName.trim(),
         name: workspaceName.trim(),
         slug: slug.trim() || slugify(workspaceName),
         userJobTitle: jobTitle.trim() || 'Admin',
       }, uid);
-
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem('pendingSignup');
-      }
 
       if (workspaceId) {
         await setActiveWorkspace(workspaceId);
@@ -271,7 +214,7 @@ const WorkspaceCreation = () => {
     }
   };
 
-  const userEmail = currentUser?.email || pendingSignup?.email || 'user@company.com';
+  const userEmail = currentUser?.email || '';
 
   return (
     <Box
@@ -418,31 +361,15 @@ const WorkspaceCreation = () => {
               />
             </FormControl>
 
-            {/* Actions: Back (if deferred signup) & Continue */}
+            {/* Actions: Continue */}
             <Box
               sx={{
                 display: 'flex',
-                justifyContent: !currentUser && pendingSignup ? 'space-between' : 'flex-end',
+                justifyContent: 'flex-end',
                 alignItems: 'center',
                 gap: 2,
               }}
             >
-              {!currentUser && pendingSignup && (
-                <Button
-                  type="button"
-                  variant="plain"
-                  color="neutral"
-                  onClick={() => navigate('/auth/signup')}
-                  sx={{
-                    color: '#8a8f98',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    '&:hover': { color: '#ffffff', bgcolor: 'rgba(255,255,255,0.05)' },
-                  }}
-                >
-                  Back
-                </Button>
-              )}
               <Button
                 onClick={handleProfileContinue}
                 loading={savingProfile}
@@ -633,11 +560,7 @@ const WorkspaceCreation = () => {
                     },
                   }}
                 >
-                  {creatingWorkspace
-                    ? 'Creating account & workspace...'
-                    : !currentUser && pendingSignup
-                    ? 'Create Account & Workspace'
-                    : 'Create workspace'}
+                  {creatingWorkspace ? 'Creating workspace…' : 'Create workspace'}
                 </Button>
               </Box>
             </form>

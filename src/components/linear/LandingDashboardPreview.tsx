@@ -429,8 +429,8 @@ export const LandingDashboardPreview: React.FC = () => {
         ].map((item) => {
           const active = activeTab === item.id;
           return (
-            <Box {...pressable({ current: active })}
-              key={item.id}
+            <Box key={item.id}
+              {...pressable({ current: active })}
               onClick={() => {
                 setActiveTab(item.id);
                 setMobileMenuOpen(false);
@@ -619,8 +619,8 @@ export const LandingDashboardPreview: React.FC = () => {
             icon: <PeopleOutlineRoundedIcon sx={{ fontSize: 16 }} />,
           },
         ].map((item) => (
-          <Box {...pressable()}
-            key={item.label}
+          <Box key={item.label}
+            {...pressable()}
             onClick={() => {
               setActiveTab(item.id);
               setMobileMenuOpen(false);
@@ -926,8 +926,8 @@ export const LandingDashboardPreview: React.FC = () => {
                         }}
                       >
                         {(['all', 'mine'] as IssueFilterScope[]).map((val) => (
-                          <Box {...pressable({ pressed: scope === val })}
-                            key={val}
+                          <Box key={val}
+                            {...pressable({ pressed: scope === val })}
                             onClick={() => setScope(val)}
                             sx={{
                               px: 1,
@@ -951,8 +951,8 @@ export const LandingDashboardPreview: React.FC = () => {
                       {/* Type Filter Pills */}
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                         {(['all', 'feature', 'error', 'todo'] as IssueFilterType[]).map((t) => (
-                          <Box {...pressable({ pressed: typeFilter === t })}
-                            key={t}
+                          <Box key={t}
+                            {...pressable({ pressed: typeFilter === t })}
                             onClick={() => setTypeFilter(t)}
                             sx={{
                               px: 0.9,
@@ -1082,8 +1082,8 @@ export const LandingDashboardPreview: React.FC = () => {
                     const isDone = issue.status === 'finished';
 
                     return (
-                      <Box {...pressable()}
-                        key={issue.id}
+                      <Box key={issue.id}
+                        {...pressable()}
                         onClick={() => setSelectedIssueId(issue.id)}
                         sx={{
                           display: 'grid',
@@ -1530,8 +1530,8 @@ export const LandingDashboardPreview: React.FC = () => {
                     </Button>
                   </Box>
                   {notifications.map((n) => (
-                    <Box {...pressable()}
-                      key={n.id}
+                    <Box key={n.id}
+                      {...pressable()}
                       onClick={() => {
                         setNotifications((prev) =>
                           prev.map((item) =>

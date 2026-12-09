@@ -232,8 +232,8 @@ export default function NotificationsView({
               const actorInitial = (actor?.name || actor?.email || n.title || 'N').trim().charAt(0).toUpperCase();
 
               return (
-                <Box {...pressable()}
-                  key={n.id}
+                <Box key={n.id}
+                  {...pressable()}
                   onClick={() => handleOpenNotification(n)}
                   sx={{
                     px: 1.25,

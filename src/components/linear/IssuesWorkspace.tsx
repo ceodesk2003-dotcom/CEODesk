@@ -257,8 +257,8 @@ export default function IssuesWorkspace({
             ].map((tab) => {
               const active = typeFilter === tab.id;
               return (
-                <Box {...pressable({ pressed: active })}
-                  key={tab.id}
+                <Box key={tab.id}
+                  {...pressable({ pressed: active })}
                   onClick={() => setTypeFilter(tab.id)}
                   sx={{
                     px: 1.25,
@@ -478,8 +478,8 @@ export default function IssuesWorkspace({
                 );
 
                 return (
-                  <Box {...pressable()}
-                    key={issue.id}
+                  <Box key={issue.id}
+                    {...pressable()}
                     ref={isRowHighlighted ? highlightedIssueRowRef : undefined}
                     onClick={() => setSelectedIssueId(issue.id)}
                     sx={{
@@ -699,8 +699,8 @@ export default function IssuesWorkspace({
                         const typeToken = linearTokens.colors.issueType[issue.issue_type] || linearTokens.colors.issueType.feature;
                         const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
                         return (
-                          <Box {...pressable()}
-                            key={issue.id}
+                          <Box key={issue.id}
+                            {...pressable()}
                             onClick={() => setSelectedIssueId(issue.id)}
                             sx={{
                               p: 1.5,

@@ -154,8 +154,8 @@ export default function QuickIssueModal({
   const ownerOptions = availableOwners.length > 0 ? availableOwners : members;
 
   return (
-                <Box {...pressable({ pressed: issueType === t })}
-                  key={t}
+                <Box key={t}
+                  {...pressable({ pressed: issueType === t })}
                   onClick={() => setIssueType(t)}
                   sx={{
                     px: 1.25,

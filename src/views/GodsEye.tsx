@@ -553,8 +553,8 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                               const { label, Icon, accent } = getKindMeta(src.kind);
                               const canNavigate = Boolean(src.target && onNavigateSource);
                               return (
-                                <Box {...(canNavigate ? pressable({ role: 'link' }) : {})}
-                                  key={`${src.id}-${sIdx}`}
+                                <Box key={`${src.id}-${sIdx}`}
+                                  {...(canNavigate ? pressable({ role: 'link' }) : {})}
                                   onClick={() => {
                                     if (canNavigate && src.target) {
                                       onNavigateSource?.(src.target, src);

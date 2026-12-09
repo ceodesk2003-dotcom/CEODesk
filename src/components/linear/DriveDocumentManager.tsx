@@ -52,234 +52,27 @@ import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabaseClient';
 import { getDepartments, getProjects } from '../../lib/supabaseService';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import { pressable } from '@/lib/a11y';
 import { readJson, isAbortError } from '@/lib/utils';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
+import AddDriveLinkModal from './drive/AddDriveLinkModal';
+import MoveDocumentModal from './drive/MoveDocumentModal';
 
-declare global {
-  interface Window {
-    gapi?: any;
-    google?: any;
-  }
-}
+import {
+  VISIBILITY_CONFIG,
+  extractDriveResourceId,
+  formatBytes,
+  formatDate,
+  getFileTypeMeta,
+  type DocumentVisibility,
+  type DriveDocumentManagerProps,
+  type LinkedDriveItem,
+  type DriveFileEntry,
+  type BreadcrumbNode,
+} from './drive/driveShared';
 
-export type DocumentVisibility = 'company' | 'team' | 'project' | 'private';
-
-export interface DriveDocumentManagerProps {
-  departments?: any[];
-  projects?: any[];
-  members?: any[];
-  activeDepartment?: any | null;
-  activeProject?: any | null;
-  highlightDocName?: string | null;
-  highlightDocId?: string | null;
-  onHighlightShown?: () => void;
-}
-
-interface LinkedDriveItem {
-  id: string;
-  drive_file_id: string | null;
-  drive_folder_id: string | null;
-  name: string;
-  mime_type: string | null;
-  is_folder: boolean;
-  web_view_link: string | null;
-  icon_link: string | null;
-  created_at: string;
-  scope?: 'company' | 'team' | 'project' | null;
-  visibility?: DocumentVisibility | null;
-  department_id?: string | null;
-  project_id?: string | null;
-  uploader_name?: string | null;
-  user_id?: string | null;
-}
-
-interface DriveFileEntry {
-  id: string;
-  name: string;
-  mimeType: string;
-  size?: string;
-  modifiedTime?: string;
-  webViewLink?: string;
-  iconLink?: string;
-  linkId?: string;
-  scope?: 'company' | 'team' | 'project';
-  visibility?: DocumentVisibility;
-  departmentId?: string | null;
-  projectId?: string | null;
-  uploaderName?: string | null;
-  userId?: string | null;
-  uniqueKey?: string;
-  duplicateCount?: number;
-  duplicateLocations?: string[];
-}
-
-interface BreadcrumbNode {
-  id: string | null;
-  name: string;
-}
-
-// Visual themes for the 4 document visibility tiers
-const VISIBILITY_CONFIG: Record<
-  DocumentVisibility,
-  {
-    label: string;
-    description: string;
-    badgeText: string;
-    color: string;
-    bg: string;
-    borderColor: string;
-  }
-> = {
-  company: {
-    label: 'Company Wide',
-    description: 'Open to everyone in the company workspace',
-    badgeText: 'Company Wide',
-    color: '#10b981',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    borderColor: 'rgba(16, 185, 129, 0.35)',
-  },
-  team: {
-    label: 'Team Only',
-    description: 'Restricted to members of your team / department',
-    badgeText: 'Team Only',
-    color: '#a855f7',
-    bg: 'rgba(168, 85, 247, 0.12)',
-    borderColor: 'rgba(168, 85, 247, 0.35)',
-  },
-  project: {
-    label: 'Project Team',
-    description: 'Restricted to teams & members involved in this project',
-    badgeText: 'Project Team',
-    color: '#38bdf8',
-    bg: 'rgba(56, 189, 248, 0.12)',
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-  },
-  private: {
-    label: 'Private (Just Me)',
-    description: 'Restricted to you only — hidden from all other teammates',
-    badgeText: 'Private',
-    color: '#f59e0b',
-    bg: 'rgba(245, 158, 11, 0.12)',
-    borderColor: 'rgba(245, 158, 11, 0.35)',
-  },
-};
-
-/**
- * Extracts a unique canonical Google Drive resource ID (drive_file_id, drive_folder_id,
- * or canonical URL resource ID).
- * NOTE: Intentionally does NOT use item name for duplicity checks.
- */
-function extractDriveResourceId(
-  driveFileId?: string | null,
-  driveFolderId?: string | null,
-  webViewLink?: string | null,
-  fallbackId?: string
-): string {
-  if (driveFileId && driveFileId.trim()) return `file:${driveFileId.trim()}`;
-  if (driveFolderId && driveFolderId.trim()) return `folder:${driveFolderId.trim()}`;
-  if (webViewLink) {
-    const trimmed = webViewLink.trim();
-    const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
-    if (folderMatch) return `folder:${folderMatch[1]}`;
-    const fileMatch =
-      trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/) ||
-      trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-    if (fileMatch) return `file:${fileMatch[1]}`;
-    try {
-      const u = new URL(trimmed);
-      return `url:${u.origin}${u.pathname.replace(/\/+$/, '')}`;
-    } catch {
-      return `url:${trimmed}`;
-    }
-  }
-  return `id:${fallbackId || 'unknown'}`;
-}
-
-function formatBytes(bytesStr?: string) {
-  if (!bytesStr) return '—';
-  const bytes = Number(bytesStr);
-  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx += 1;
-  }
-  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
-}
-
-function formatDate(iso?: string) {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  } catch {
-    return '—';
-  }
-}
-
-function getFileTypeMeta(mimeType: string) {
-  if (mimeType === 'application/vnd.google-apps.folder') {
-    return {
-      label: 'Folder',
-      icon: <FolderOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.in_progress.color }} />,
-      color: linearTokens.colors.status.in_progress.color,
-      bg: linearTokens.colors.status.in_progress.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.document') || mimeType.includes('word')) {
-    return {
-      label: 'Google Doc',
-      icon: <DescriptionOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textSecondary }} />,
-      color: linearTokens.colors.textSecondary,
-      bg: linearTokens.colors.issueType.feature.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.spreadsheet') || mimeType.includes('sheet') || mimeType.includes('excel')) {
-    return {
-      label: 'Google Sheet',
-      icon: <TableChartOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.done.color }} />,
-      color: linearTokens.colors.status.done.color,
-      bg: linearTokens.colors.status.done.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.presentation') || mimeType.includes('presentation') || mimeType.includes('powerpoint')) {
-    return {
-      label: 'Google Slides',
-      icon: <SlideshowOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.todo.color }} />,
-      color: linearTokens.colors.status.todo.color,
-      bg: linearTokens.colors.status.todo.bg,
-    };
-  }
-  if (mimeType.includes('pdf')) {
-    return {
-      label: 'PDF Document',
-      icon: <PictureAsPdfOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.blocked.color }} />,
-      color: linearTokens.colors.status.blocked.color,
-      bg: linearTokens.colors.status.blocked.bg,
-    };
-  }
-  if (mimeType.startsWith('image/')) {
-    return {
-      label: 'Image',
-      icon: <ImageOutlinedIcon sx={{ fontSize: 18, color: '#8b5cf6' }} />,
-      color: '#8b5cf6',
-      bg: 'rgba(139, 92, 246, 0.12)',
-    };
-  }
-  return {
-    label: 'File',
-    icon: <InsertDriveFileOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textTertiary }} />,
-    color: linearTokens.colors.textTertiary,
-    bg: 'rgba(255, 255, 255, 0.06)',
-  };
-}
+export type { DocumentVisibility } from './drive/driveShared';
 
 export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   departments: departmentsProp,
@@ -353,30 +146,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   // Move / Categorize / Permissions Modal
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [moveTarget, setMoveTarget] = useState<DriveFileEntry | null>(null);
-  const [moveVisibility, setMoveVisibility] = useState<DocumentVisibility>('company');
-  const [moveDepartmentId, setMoveDepartmentId] = useState<string>('');
-  const [moveProjectId, setMoveProjectId] = useState<string>('');
-  const [moving, setMoving] = useState(false);
 
   // Add Link Modal
   const [addLinkOpen, setAddLinkOpen] = useState(false);
-  const [linkUrl, setLinkUrl] = useState('');
-  const [checkingLink, setCheckingLink] = useState(false);
-  const [savingLink, setSavingLink] = useState(false);
-  const [linkCheckError, setLinkCheckError] = useState<string | null>(null);
-  const [inspectedLink, setInspectedLink] = useState<{
-    driveId: string;
-    isFolder: boolean;
-    mimeType: string;
-    webViewLink: string;
-    isPublic: boolean;
-    title: string;
-    reason: string | null;
-  } | null>(null);
-  const [customLinkTitle, setCustomLinkTitle] = useState('');
-  const [addLinkVisibility, setAddLinkVisibility] = useState<DocumentVisibility>('company');
-  const [addLinkDepartmentId, setAddLinkDepartmentId] = useState<string>('');
-  const [addLinkProjectId, setAddLinkProjectId] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const aiPdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -475,28 +247,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     }
   }, [activeProjectProp]);
 
-  // Set default selection when opening Add Link Modal based on current structure tab
-  useEffect(() => {
-    if (addLinkOpen) {
-      if (structureTab === 'teams') {
-        setAddLinkVisibility('team');
-        const defaultTeam =
-          selectedTeamFilter !== 'all'
-            ? selectedTeamFilter
-            : myDepartments[0]?.id || departmentsList[0]?.id || '';
-        setAddLinkDepartmentId(defaultTeam);
-      } else if (structureTab === 'projects') {
-        setAddLinkVisibility('project');
-        const defaultProj =
-          selectedProjectFilter !== 'all'
-            ? selectedProjectFilter
-            : myProjects[0]?.id || projectsList[0]?.id || '';
-        setAddLinkProjectId(defaultProj);
-      } else {
-        setAddLinkVisibility('company');
-      }
-    }
-  }, [addLinkOpen, structureTab, selectedTeamFilter, selectedProjectFilter, myDepartments, myProjects, departmentsList, projectsList]);
 
   // Auto-dismiss success message after 4.5 seconds
   useEffect(() => {
@@ -903,6 +653,22 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     }
   };
 
+  const handleOpenMoveModal = (entry: DriveFileEntry) => {
+    setMoveTarget(entry);
+    setMoveModalOpen(true);
+  };
+
+  // Access preselected in the Add Link dialog, based on the tab it is opened from.
+  const addLinkDefaults = useMemo(() => {
+    const departmentId =
+      selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || departmentsList[0]?.id || '';
+    const projectId =
+      selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || projectsList[0]?.id || '';
+    const visibility: DocumentVisibility =
+      structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
+    return { visibility, departmentId, projectId };
+  }, [structureTab, selectedTeamFilter, selectedProjectFilter, myDepartments, myProjects, departmentsList, projectsList]);
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -1071,144 +837,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   };
 
   // Move / Permissions modal handler
-  const handleOpenMoveModal = (entry: DriveFileEntry) => {
-    setMoveTarget(entry);
-    const vis = entry.visibility || (entry.scope as DocumentVisibility) || 'company';
-    setMoveVisibility(vis);
-    setMoveDepartmentId(entry.departmentId || myDepartments[0]?.id || departmentsList[0]?.id || '');
-    setMoveProjectId(entry.projectId || myProjects[0]?.id || projectsList[0]?.id || '');
-    setMoveModalOpen(true);
-  };
 
-  const handleSaveMove = async () => {
-    if (!moveTarget?.linkId) return;
-    setMoving(true);
-    setErrorMsg(null);
-    try {
-      const scope =
-        moveVisibility === 'company'
-          ? 'company'
-          : moveVisibility === 'team'
-          ? 'team'
-          : moveVisibility === 'project'
-          ? 'project'
-          : 'company';
 
-      const headers = await getAuthHeaders('application/json');
-      const res = await fetch('/api/google-drive/status', {
-        method: 'PATCH',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          id: moveTarget.linkId,
-          scope,
-          visibility: moveVisibility,
-          departmentId: moveVisibility === 'team' ? moveDepartmentId : null,
-          projectId: moveVisibility === 'project' ? moveProjectId : null,
-        }),
-      });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(data.error || 'Failed to update document structure.');
 
-      await loadStatus({ silent: true });
-      setMoveModalOpen(false);
-      const destName = VISIBILITY_CONFIG[moveVisibility]?.label || 'Workspace';
-      setSuccessMsg(`✓ Updated access to "${destName}".`);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not update document location.');
-    } finally {
-      setMoving(false);
-    }
-  };
 
-  const resetAddLinkModal = () => {
-    setAddLinkOpen(false);
-    setLinkUrl('');
-    setLinkCheckError(null);
-    setInspectedLink(null);
-    setCustomLinkTitle('');
-  };
-
-  const handleInspectLink = async () => {
-    const trimmed = linkUrl.trim();
-    if (!trimmed) {
-      setLinkCheckError('Please paste a Google Drive, Docs, Sheets, Slides, or Folder URL.');
-      return;
-    }
-    setCheckingLink(true);
-    setLinkCheckError(null);
-    try {
-      const headers = await getAuthHeaders('application/json');
-      const res = await fetch('/api/google-drive/inspect-link', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({ url: trimmed }),
-      });
-      const data = await readJson(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not inspect this link.');
-      }
-      setInspectedLink(data);
-      setCustomLinkTitle(data.title || '');
-    } catch (err: any) {
-      setInspectedLink(null);
-      setLinkCheckError(err?.message || 'Failed to check Google Drive link.');
-    } finally {
-      setCheckingLink(false);
-    }
-  };
-
-  const handleSaveInspectedLink = async () => {
-    if (!inspectedLink) return;
-    setSavingLink(true);
-    setLinkCheckError(null);
-    try {
-      const finalTitle = customLinkTitle.trim() || inspectedLink.title;
-      const targetScope =
-        addLinkVisibility === 'company'
-          ? 'company'
-          : addLinkVisibility === 'team'
-          ? 'team'
-          : addLinkVisibility === 'project'
-          ? 'project'
-          : 'company';
-
-      const headers = await getAuthHeaders('application/json');
-      const res = await fetch('/api/google-drive/status', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          workspaceId,
-          items: [
-            {
-              id: inspectedLink.driveId,
-              name: finalTitle,
-              mimeType: inspectedLink.mimeType,
-              isFolder: inspectedLink.isFolder,
-              webViewLink: inspectedLink.webViewLink,
-              scope: targetScope,
-              visibility: addLinkVisibility,
-              departmentId: addLinkVisibility === 'team' ? addLinkDepartmentId : null,
-              projectId: addLinkVisibility === 'project' ? addLinkProjectId : null,
-            },
-          ],
-        }),
-      });
-      const data = await readJson(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to save Drive link.');
-      }
-      resetAddLinkModal();
-      await loadStatus({ silent: true });
-      setSuccessMsg(`✓ Added "${finalTitle}" to Workspace Documents.`);
-    } catch (err: any) {
-      setLinkCheckError(err?.message || 'Could not save Drive link.');
-    } finally {
-      setSavingLink(false);
-    }
-  };
 
   // Convert raw DB links to DriveFileEntry with hierarchy & deduplication for Company Storage
   const {
@@ -1429,574 +1061,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   };
 
   // Reusable Access & Scope Selector component for Add Link and Move modals
-  const renderAccessSelector = (
-    currentVis: DocumentVisibility,
-    onChangeVis: (vis: DocumentVisibility) => void,
-    selectedDeptId: string,
-    onChangeDeptId: (id: string) => void,
-    selectedProjId: string,
-    onChangeProjId: (id: string) => void
-  ) => {
-    const tiers: DocumentVisibility[] = ['company', 'team', 'project', 'private'];
 
-    return (
-      <Box sx={{ mb: 2 }}>
-        <Typography level="body-xs" sx={{ color: '#ffffff', mb: 0.75, fontWeight: 600 }}>
-          Who can access this document?
-        </Typography>
-
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1, mb: 1.5 }}>
-          {tiers.map((tier) => {
-            const cfg = VISIBILITY_CONFIG[tier];
-            const isSelected = currentVis === tier;
-
-            return (
-              <Box {...pressable({ pressed: isSelected })}
-                key={tier}
-                onClick={() => onChangeVis(tier)}
-                sx={{
-                  p: 1.25,
-                  borderRadius: linearTokens.radii.sm,
-                  cursor: 'pointer',
-                  bgcolor: isSelected ? cfg.bg : linearTokens.colors.subtle,
-                  border: `1px solid ${isSelected ? cfg.color : linearTokens.colors.borderSubtle}`,
-                  transition: 'all 120ms ease',
-                  '&:hover': {
-                    bgcolor: isSelected ? cfg.bg : 'rgba(255, 255, 255, 0.07)',
-                  },
-                }}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.35 }}>
-                  {tier === 'company' ? (
-                    <CorporateFareRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : tier === 'team' ? (
-                    <GroupsRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : tier === 'project' ? (
-                    <TopicRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : (
-                    <LockOutlinedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  )}
-                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: '#ffffff' }}>
-                    {cfg.label}
-                  </Typography>
-                </Box>
-                <Typography sx={{ fontSize: '0.67rem', color: linearTokens.colors.textSecondary, lineHeight: 1.35 }}>
-                  {cfg.description}
-                </Typography>
-              </Box>
-            );
-          })}
-        </Box>
-
-        {/* If Team Only selected, pick from user's teams */}
-        {currentVis === 'team' && (
-          <Box sx={{ mt: 1 }}>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
-              Select Team:
-            </Typography>
-            {myDepartments.length === 0 ? (
-              <Typography level="body-xs" sx={{ color: '#f0bf00' }}>
-                You are not currently assigned to any team.
-              </Typography>
-            ) : (
-              <Select
-                size="sm"
-                value={selectedDeptId || myDepartments[0]?.id}
-                onChange={(_, val) => onChangeDeptId(val || '')}
-                sx={{
-                  width: '100%',
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.8rem',
-                  borderRadius: linearTokens.radii.sm,
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                    },
-                  },
-                }}
-              >
-                {myDepartments.map((dept) => (
-                  <Option key={dept.id} value={dept.id} sx={{ color: '#ffffff', fontSize: '0.8rem' }}>
-                    {dept.name}
-                  </Option>
-                ))}
-              </Select>
-            )}
-          </Box>
-        )}
-
-        {/* If Project Team selected, pick from user's projects */}
-        {currentVis === 'project' && (
-          <Box sx={{ mt: 1 }}>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
-              Select Project:
-            </Typography>
-            {myProjects.length === 0 ? (
-              <Typography level="body-xs" sx={{ color: '#f0bf00' }}>
-                You are not currently involved in any project.
-              </Typography>
-            ) : (
-              <Select
-                size="sm"
-                value={selectedProjId || myProjects[0]?.id}
-                onChange={(_, val) => onChangeProjId(val || '')}
-                sx={{
-                  width: '100%',
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.8rem',
-                  borderRadius: linearTokens.radii.sm,
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                    },
-                  },
-                }}
-              >
-                {myProjects.map((proj) => (
-                  <Option key={proj.id} value={proj.id} sx={{ color: '#ffffff', fontSize: '0.8rem' }}>
-                    {proj.name}
-                  </Option>
-                ))}
-              </Select>
-            )}
-          </Box>
-        )}
-      </Box>
-    );
-  };
-
-  const renderAddLinkModal = () => (
-    <Modal open={addLinkOpen} onClose={resetAddLinkModal}>
-      <ModalDialog
-        sx={{
-          outline: 'none',
-          bgcolor: linearTokens.colors.elevated,
-          border: `1px solid ${linearTokens.colors.borderMedium}`,
-          borderRadius: linearTokens.radii.lg,
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.95)',
-          maxWidth: 540,
-          width: '94vw',
-          p: 2.5,
-          gap: 1.5,
-          color: '#ffffff',
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <ShieldOutlinedIcon sx={{ fontSize: 20, color: '#10b981' }} />
-            <Typography level="title-md" sx={{ color: '#ffffff', fontWeight: 600 }}>
-              Add Google Drive Link
-            </Typography>
-          </Box>
-          <IconButton aria-label="Close"
-            size="sm"
-            variant="plain"
-            onClick={resetAddLinkModal}
-            sx={{ color: linearTokens.colors.textTertiary, '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' } }}
-          >
-            <CloseRoundedIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Box>
-        <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, lineHeight: 1.55 }}>
-          Paste any Google Drive, Docs, Sheets, Slides, or Folder URL. You can configure whether it is open company-wide or restricted.
-        </Typography>
-
-        <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-          <Input
-            autoFocus
-            placeholder="https://drive.google.com/file/d/... or /drive/folders/..."
-            value={linkUrl}
-            onChange={(e) => {
-              setLinkUrl(e.target.value);
-              if (linkCheckError) setLinkCheckError(null);
-              if (inspectedLink) setInspectedLink(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleInspectLink();
-              }
-            }}
-            sx={{
-              flex: 1,
-              bgcolor: linearTokens.colors.subtle,
-              color: '#ffffff',
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              borderRadius: linearTokens.radii.sm,
-              fontSize: '0.8125rem',
-              outline: 'none',
-              boxShadow: 'none',
-              '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
-              '& input::placeholder': { color: linearTokens.colors.textMuted },
-              '& input:focus': { outline: 'none', boxShadow: 'none' },
-              '&:focus-within': {
-                borderColor: linearTokens.colors.borderFocus,
-                outline: 'none',
-                boxShadow: 'none',
-              },
-            }}
-          />
-          <Button
-            size="sm"
-            loading={checkingLink}
-            onClick={handleInspectLink}
-            sx={{
-              bgcolor: '#ffffff',
-              color: '#000000',
-              fontWeight: 600,
-              px: 2.2,
-              borderRadius: linearTokens.radii.sm,
-              border: 'none',
-              '&:hover': {
-                bgcolor: '#e6e6e6',
-              },
-            }}
-          >
-            Check Link
-          </Button>
-        </Box>
-
-        {linkCheckError && (
-          <Box
-            sx={{
-              mt: 0.5,
-              p: 1.25,
-              borderRadius: linearTokens.radii.sm,
-              bgcolor: 'rgba(235, 87, 87, 0.12)',
-              border: `1px solid rgba(235, 87, 87, 0.35)`,
-              color: '#ffffff',
-              fontSize: '0.78rem',
-            }}
-          >
-            {linkCheckError}
-          </Box>
-        )}
-
-        {inspectedLink && (
-          <Box
-            sx={{
-              mt: 0.5,
-              p: 2,
-              borderRadius: linearTokens.radii.md,
-              bgcolor: linearTokens.colors.subtle,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              color: '#ffffff',
-            }}
-          >
-            {/* Status Badge */}
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                {getFileTypeMeta(inspectedLink.mimeType).icon}
-                <Chip
-                  size="sm"
-                  sx={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    bgcolor: 'rgba(255, 255, 255, 0.08)',
-                    color: '#ffffff',
-                    borderRadius: linearTokens.radii.sm,
-                  }}
-                >
-                  {getFileTypeMeta(inspectedLink.mimeType).label}
-                </Chip>
-              </Box>
-
-              {inspectedLink.isPublic ? (
-                <Chip
-                  size="sm"
-                  startDecorator={<PublicRoundedIcon sx={{ fontSize: 13, color: '#ffffff' }} />}
-                  sx={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    bgcolor: 'rgba(39, 166, 68, 0.25)',
-                    color: '#ffffff',
-                    borderRadius: linearTokens.radii.sm,
-                  }}
-                >
-                  Available to everyone
-                </Chip>
-              ) : (
-                <Chip
-                  size="sm"
-                  startDecorator={<LockOutlinedIcon sx={{ fontSize: 13, color: '#ffffff' }} />}
-                  sx={{
-                    fontSize: '0.6875rem',
-                    fontWeight: 600,
-                    bgcolor: 'rgba(240, 191, 0, 0.25)',
-                    color: '#ffffff',
-                    borderRadius: linearTokens.radii.sm,
-                  }}
-                >
-                  Private / Restricted
-                </Chip>
-              )}
-            </Box>
-
-            {/* Private Warning & Step-by-Step Instructions */}
-            {!inspectedLink.isPublic && (
-              <Box
-                sx={{
-                  mb: 2,
-                  p: 1.5,
-                  borderRadius: linearTokens.radii.sm,
-                  bgcolor: 'rgba(240, 191, 0, 0.06)',
-                  border: `1px solid rgba(240, 191, 0, 0.2)`,
-                  borderLeft: '3px solid #f0bf00',
-                  color: '#ffffff',
-                }}
-              >
-                <Typography
-                  level="title-sm"
-                  sx={{
-                    color: '#ffffff',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    mb: 0.5,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.75,
-                  }}
-                >
-                  <InfoOutlinedIcon sx={{ fontSize: 15, color: '#f0bf00' }} />
-                  Make this link available to everyone
-                </Typography>
-                <Typography
-                  level="body-xs"
-                  sx={{ color: '#ffffff', opacity: 0.9, lineHeight: 1.55, mb: 1.25 }}
-                >
-                  Right now this link requires sign-in, so teammates without direct Drive access won’t be able to open or preview it:
-                </Typography>
-                <Box
-                  component="ol"
-                  sx={{
-                    m: 0,
-                    pl: 2.2,
-                    color: '#ffffff',
-                    fontSize: '0.75rem',
-                    lineHeight: 1.65,
-                  }}
-                >
-                  <li>Open the file in Google Drive and click <strong>Share</strong> (top right).</li>
-                  <li>Under <strong>General access</strong>, change <em>Restricted</em> to <strong>Anyone with the link</strong>.</li>
-                  <li>Click <strong>Done</strong>, then click <strong>Re-check Access</strong> below.</li>
-                </Box>
-                <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
-                  <Button
-                    size="sm"
-                    component="a"
-                    href={inspectedLink.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    startDecorator={<OpenInNewRoundedIcon sx={{ fontSize: 13, color: '#000000' }} />}
-                    sx={{
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      color: '#000000',
-                      bgcolor: '#ffffff',
-                      borderRadius: linearTokens.radii.sm,
-                      border: 'none',
-                      '&:hover': {
-                        bgcolor: '#e6e6e6',
-                      },
-                    }}
-                  >
-                    Open in Drive to Share
-                  </Button>
-                  <Button
-                    size="sm"
-                    loading={checkingLink}
-                    onClick={handleInspectLink}
-                    startDecorator={<RefreshRoundedIcon sx={{ fontSize: 13, color: '#000000' }} />}
-                    sx={{
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      color: '#000000',
-                      bgcolor: '#ffffff',
-                      borderRadius: linearTokens.radii.sm,
-                      border: 'none',
-                      '&:hover': {
-                        bgcolor: '#e6e6e6',
-                      },
-                    }}
-                  >
-                    Re-check Access
-                  </Button>
-                </Box>
-              </Box>
-            )}
-
-            {/* Editable Title */}
-            <Typography level="body-xs" sx={{ color: '#ffffff', mb: 0.5, fontWeight: 500 }}>
-              Document Title
-            </Typography>
-            <Input
-              size="sm"
-              value={customLinkTitle}
-              onChange={(e) => setCustomLinkTitle(e.target.value)}
-              placeholder="Enter a title for this document"
-              sx={{
-                bgcolor: linearTokens.colors.subtle,
-                color: '#ffffff',
-                border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                borderRadius: linearTokens.radii.sm,
-                fontSize: '0.8125rem',
-                mb: 2,
-                outline: 'none',
-                boxShadow: 'none',
-                '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
-                '& input::placeholder': { color: linearTokens.colors.textMuted },
-                '& input:focus': { outline: 'none', boxShadow: 'none' },
-                '&:focus-within': {
-                  borderColor: linearTokens.colors.borderFocus,
-                  outline: 'none',
-                  boxShadow: 'none',
-                },
-              }}
-            />
-
-            {/* Granular Visibility & Access Control */}
-            {renderAccessSelector(
-              addLinkVisibility,
-              setAddLinkVisibility,
-              addLinkDepartmentId,
-              setAddLinkDepartmentId,
-              addLinkProjectId,
-              setAddLinkProjectId
-            )}
-
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 1 }}>
-              <Button
-                variant="outlined"
-                size="sm"
-                onClick={resetAddLinkModal}
-                sx={{
-                  color: '#ffffff',
-                  borderColor: linearTokens.colors.borderSubtle,
-                  bgcolor: 'transparent',
-                  fontWeight: 500,
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' },
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                loading={savingLink}
-                onClick={handleSaveInspectedLink}
-                sx={{
-                  bgcolor: '#ffffff',
-                  color: '#000000',
-                  fontWeight: 600,
-                  px: 2.5,
-                  borderRadius: linearTokens.radii.sm,
-                  border: 'none',
-                  '&:hover': { bgcolor: '#e6e6e6' },
-                }}
-              >
-                {inspectedLink.isPublic ? 'Add to Documents' : 'Save Anyway'}
-              </Button>
-            </Box>
-          </Box>
-        )}
-      </ModalDialog>
-    </Modal>
-  );
 
   // Move / Permissions Modal
-  const renderMoveModal = () => (
-    <Modal open={moveModalOpen} onClose={() => setMoveModalOpen(false)}>
-      <ModalDialog
-        sx={{
-          outline: 'none',
-          bgcolor: linearTokens.colors.elevated,
-          border: `1px solid ${linearTokens.colors.borderMedium}`,
-          borderRadius: linearTokens.radii.lg,
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.95)',
-          maxWidth: 480,
-          width: '92vw',
-          p: 2.5,
-          color: '#ffffff',
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <ShieldOutlinedIcon sx={{ fontSize: 20, color: '#10b981' }} />
-            <Typography level="title-md" sx={{ color: '#ffffff', fontWeight: 600 }}>
-              Access &amp; Location
-            </Typography>
-          </Box>
-          <IconButton aria-label="Close"
-            size="sm"
-            variant="plain"
-            onClick={() => setMoveModalOpen(false)}
-            sx={{ color: linearTokens.colors.textTertiary, '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' } }}
-          >
-            <CloseRoundedIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Box>
-
-        <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 2 }}>
-          Configure who can access &quot;{moveTarget?.name}&quot; across the workspace.
-        </Typography>
-
-        {renderAccessSelector(
-          moveVisibility,
-          setMoveVisibility,
-          moveDepartmentId,
-          setMoveDepartmentId,
-          moveProjectId,
-          setMoveProjectId
-        )}
-
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 1 }}>
-          <Button
-            variant="outlined"
-            size="sm"
-            onClick={() => setMoveModalOpen(false)}
-            sx={{
-              color: '#ffffff',
-              borderColor: linearTokens.colors.borderSubtle,
-              bgcolor: 'transparent',
-              fontWeight: 500,
-              borderRadius: linearTokens.radii.sm,
-              '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' },
-            }}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            loading={moving}
-            onClick={handleSaveMove}
-            sx={{
-              bgcolor: '#ffffff',
-              color: '#000000',
-              fontWeight: 600,
-              px: 2.5,
-              borderRadius: linearTokens.radii.sm,
-              border: 'none',
-              '&:hover': { bgcolor: '#e6e6e6' },
-            }}
-          >
-            Save Access
-          </Button>
-        </Box>
-      </ModalDialog>
-    </Modal>
-  );
 
   const docShimmerSx = {
     background: 'linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%)',
@@ -2221,13 +1288,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               onClick={() => setAddLinkOpen(true)}
               startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 18, color: '#000000' }} />}
               sx={{
-                bgcolor: '#ffffff',
-                color: '#000000',
-                fontWeight: 600,
+                ...primaryButtonSx,
                 px: 2.5,
-                border: 'none',
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: '#e6e6e6' },
               }}
             >
               Add Drive Link
@@ -2238,13 +1300,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               onClick={handleConnectDrive}
               startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 18, color: '#000000' }} />}
               sx={{
-                bgcolor: '#ffffff',
-                color: '#000000',
-                fontWeight: 600,
+                ...primaryButtonSx,
                 px: 3,
-                border: 'none',
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: '#e6e6e6' },
               }}
             >
               Connect Google Drive
@@ -2253,7 +1310,19 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         </Box>
 
         {/* Add Drive Link Modal */}
-        {renderAddLinkModal()}
+        <AddDriveLinkModal
+        open={addLinkOpen}
+        onClose={() => setAddLinkOpen(false)}
+        workspaceId={workspaceId}
+        getAuthHeaders={getAuthHeaders}
+        reload={loadStatus}
+        onSuccess={setSuccessMsg}
+        defaultVisibility={addLinkDefaults.visibility}
+        defaultDepartmentId={addLinkDefaults.departmentId}
+        defaultProjectId={addLinkDefaults.projectId}
+        myDepartments={myDepartments}
+        myProjects={myProjects}
+      />
       </Box>
     );
   }
@@ -2350,13 +1419,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             onClick={() => aiPdfInputRef.current?.click()}
             startDecorator={<AutoAwesomeOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
             sx={{
-              bgcolor: '#ffffff',
-              color: '#000000',
-              fontWeight: 600,
+              ...primaryButtonSx,
               fontSize: '0.78rem',
-              border: 'none',
-              borderRadius: linearTokens.radii.sm,
-              '&:hover': { bgcolor: '#e6e6e6' },
             }}
           >
             Index File for GodsEye
@@ -2367,13 +1431,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             onClick={() => setAddLinkOpen(true)}
             startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 16, color: '#000000' }} />}
             sx={{
-              bgcolor: '#ffffff',
-              color: '#000000',
-              fontWeight: 600,
+              ...primaryButtonSx,
               fontSize: '0.78rem',
-              border: 'none',
-              borderRadius: linearTokens.radii.sm,
-              '&:hover': { bgcolor: '#e6e6e6' },
             }}
           >
             Add Drive Link
@@ -2386,13 +1445,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 onClick={handleOpenPicker}
                 startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 16, color: '#000000' }} />}
                 sx={{
-                  bgcolor: '#ffffff',
-                  color: '#000000',
-                  fontWeight: 600,
+                  ...primaryButtonSx,
                   fontSize: '0.78rem',
-                  border: 'none',
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: '#e6e6e6' },
                 }}
               >
                 Select from Drive
@@ -2404,13 +1458,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 startDecorator={<UploadFileOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
                 sx={{
-                  bgcolor: '#ffffff',
-                  color: '#000000',
-                  fontWeight: 600,
+                  ...primaryButtonSx,
                   fontSize: '0.78rem',
-                  border: 'none',
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: '#e6e6e6' },
                 }}
               >
                 Upload File
@@ -2421,13 +1470,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 onClick={() => setNewFolderOpen(true)}
                 startDecorator={<CreateNewFolderOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
                 sx={{
-                  bgcolor: '#ffffff',
-                  color: '#000000',
-                  fontWeight: 600,
+                  ...primaryButtonSx,
                   fontSize: '0.78rem',
-                  border: 'none',
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: '#e6e6e6' },
                 }}
               >
                 New Folder
@@ -2439,13 +1483,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               onClick={handleConnectDrive}
               startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
               sx={{
-                bgcolor: '#ffffff',
-                color: '#000000',
-                fontWeight: 600,
+                ...primaryButtonSx,
                 fontSize: '0.78rem',
-                border: 'none',
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: '#e6e6e6' },
               }}
             >
               Connect Google Drive
@@ -3034,12 +2073,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   onClick={() => setAddLinkOpen(true)}
                   startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
                   sx={{
-                    bgcolor: '#ffffff',
-                    color: '#000000',
-                    fontWeight: 600,
-                    border: 'none',
-                    borderRadius: linearTokens.radii.sm,
-                    '&:hover': { bgcolor: '#e6e6e6' },
+                    ...primaryButtonSx,
                   }}
                 >
                   Add Drive Link
@@ -3050,12 +2084,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     onClick={handleOpenPicker}
                     startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
                     sx={{
-                      bgcolor: '#ffffff',
-                      color: '#000000',
-                      fontWeight: 600,
-                      border: 'none',
-                      borderRadius: linearTokens.radii.sm,
-                      '&:hover': { bgcolor: '#e6e6e6' },
+                      ...primaryButtonSx,
                     }}
                   >
                     Select from Drive
@@ -3091,8 +2120,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             );
 
             return (
-              <Box {...pressable()}
-                key={entry.id}
+              <Box key={entry.id}
+                {...pressable()}
                 ref={isDocHighlighted ? highlightedDocRef : undefined}
                 onClick={() => {
                   if (isFolder) {
@@ -3520,12 +2549,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               loading={creatingFolder}
               onClick={handleCreateFolder}
               sx={{
-                bgcolor: '#ffffff',
-                color: '#000000',
-                fontWeight: 600,
-                border: 'none',
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: '#e6e6e6' },
+                ...primaryButtonSx,
               }}
             >
               Create Folder
@@ -3716,10 +2740,34 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       </ConfirmDialog>
 
       {/* Access & Location (Move) Modal */}
-      {renderMoveModal()}
+      <MoveDocumentModal
+        open={moveModalOpen}
+        target={moveTarget}
+        onClose={() => setMoveModalOpen(false)}
+        getAuthHeaders={getAuthHeaders}
+        reload={loadStatus}
+        onSuccess={setSuccessMsg}
+        onError={setErrorMsg}
+        myDepartments={myDepartments}
+        myProjects={myProjects}
+        departmentsList={departmentsList}
+        projectsList={projectsList}
+      />
 
       {/* Add Drive Link Modal */}
-      {renderAddLinkModal()}
+      <AddDriveLinkModal
+        open={addLinkOpen}
+        onClose={() => setAddLinkOpen(false)}
+        workspaceId={workspaceId}
+        getAuthHeaders={getAuthHeaders}
+        reload={loadStatus}
+        onSuccess={setSuccessMsg}
+        defaultVisibility={addLinkDefaults.visibility}
+        defaultDepartmentId={addLinkDefaults.departmentId}
+        defaultProjectId={addLinkDefaults.projectId}
+        myDepartments={myDepartments}
+        myProjects={myProjects}
+      />
     </Box>
   );
 };

@@ -70,8 +70,8 @@ export default function CompanyChannels({
           {channelList.map((dept) => {
             const isSelected = activeMode === 'department' && currentChannel?.id === dept.id;
             return (
-              <Box {...pressable({ current: isSelected })}
-                key={dept.id}
+              <Box key={dept.id}
+                {...pressable({ current: isSelected })}
                 onClick={() => {
                   if (onSelectProject) onSelectProject(null);
                   if (onSelectDepartment) onSelectDepartment(dept);
@@ -113,8 +113,8 @@ export default function CompanyChannels({
               {projects.map((proj) => {
                 const isSelected = activeMode === 'project' && selectedProject?.id === proj.id;
                 return (
-                  <Box {...pressable({ current: isSelected })}
-                    key={proj.id}
+                  <Box key={proj.id}
+                    {...pressable({ current: isSelected })}
                     onClick={() => {
                       if (onSelectProject) onSelectProject(proj);
                       setActiveTab('chat');

@@ -90,8 +90,8 @@ function ExpandableFeatureList({
       {items.map((item, idx) => {
         const isOpen = openIdx === idx;
         return (
-          <Box {...pressable({ expanded: isOpen })}
-            key={item.title}
+          <Box key={item.title}
+            {...pressable({ expanded: isOpen })}
             onClick={() => setOpenIdx(isOpen ? null : idx)}
             sx={{
               py: 1.25,
@@ -204,8 +204,8 @@ export default function Welcome() {
                     { label: 'Channels', id: 'channels' },
                     { label: 'Updates', id: 'changelog' },
                   ].map((nav) => (
-                    <Typography {...pressable()}
-                      key={nav.id}
+                    <Typography key={nav.id}
+                      {...pressable()}
                       level="body-xs"
                       onClick={() => scrollTo(nav.id)}
                       sx={{

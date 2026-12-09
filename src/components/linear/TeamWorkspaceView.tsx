@@ -620,8 +620,8 @@ export default function TeamWorkspaceView({
                     const isFinished = issue.status === 'done';
 
                     return (
-                      <Box {...pressable()}
-                        key={issue.id}
+                      <Box key={issue.id}
+                        {...pressable()}
                         onClick={() => setSelectedIssueId(issue.id)}
                         sx={{
                           px: 1,

@@ -8,46 +8,6 @@ export const getTodayDateKey = () => new Date().toISOString().split('T')[0];
 // ==============================================================================
 // AUTH & USERS
 // ==============================================================================
-export async function createUser(userData) {
-  const { data, error } = await supabase.auth.signUp({
-    email: userData.email,
-    password: userData.password,
-    options: {
-      emailRedirectTo:
-        typeof window !== 'undefined'
-          ? `${window.location.origin}/auth/callback`
-          : 'https://ceodesk.space/auth/callback',
-      data: {
-        first_name: userData.firstname,
-        last_name: userData.lastname,
-      },
-    },
-  });
-
-  if (error) throw error;
-
-  // Also ensure profile row exists
-  if (data.user) {
-    await supabase.from('profiles').upsert({
-      id: data.user.id,
-      first_name: userData.firstname,
-      last_name: userData.lastname,
-      email: userData.email,
-    });
-  }
-
-  return data.user;
-}
-
-export async function signInUser(email, password) {
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
-
-  if (error) throw error;
-  return data.user;
-}
 
 export async function signOutUser() {
   const { error } = await supabase.auth.signOut();
@@ -64,14 +24,6 @@ export async function signInWithGoogle() {
   });
   if (error) throw error;
   return data;
-}
-
-export async function resetUserPassword(email) {
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth/signin` : undefined,
-  });
-  if (error) throw error;
-  return true;
 }
 
 /**

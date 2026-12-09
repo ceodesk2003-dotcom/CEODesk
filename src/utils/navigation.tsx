@@ -2,23 +2,30 @@
 
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import NextLink from 'next/link';
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo, useEffect, useCallback } from 'react';
 
+/**
+ * Returns a stable navigate function (same identity across renders), so it can
+ * sit in effect dependency lists without re-running the effect every render.
+ */
 export function useNavigate() {
   const router = useRouter();
-  return (to: string | number, options: any = {}) => {
-    if (typeof to === 'number') {
-      if (to === -1) {
-        router.back();
+  return useCallback(
+    (to: string | number, options: { replace?: boolean } = {}) => {
+      if (typeof to === 'number') {
+        if (to === -1) {
+          router.back();
+        }
+        return;
       }
-      return;
-    }
-    if (options?.replace) {
-      router.replace(to);
-    } else {
-      router.push(to);
-    }
-  };
+      if (options?.replace) {
+        router.replace(to);
+      } else {
+        router.push(to);
+      }
+    },
+    [router]
+  );
 }
 
 export function useLocation(): any {

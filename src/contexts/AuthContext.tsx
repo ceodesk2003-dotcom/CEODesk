@@ -1,11 +1,8 @@
 'use client';
 
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { 
-  createUser, 
-  signInUser, 
-  signOutUser, 
-  resetUserPassword, 
+import {
+  signOutUser,
   subscribeToAuthChanges,
   getUserWorkspaces,
   joinWorkspace,
@@ -172,44 +169,6 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     }
   }, [currentWorkspace, workspaces]);
 
-  // Sign in function
-  const signIn = async (email, password) => {
-    try {
-      setLoading(true);
-      setError('');
-      
-      const user = await signInUser(email, password);
-      const uid = user.id || user.uid;
-      const profile = await getUserProfile(uid);
-      setUserProfile(profile);
-      
-      const userWorkspaces = await getUserWorkspaces(uid);
-      setWorkspaces(userWorkspaces);
-      
-      return user;
-    } catch (error) {
-      setError(error.message);
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Sign up function
-  const signUp = async (userData) => {
-    try {
-      setLoading(true);
-      setError('');
-      const user = await createUser(userData);
-      return user;
-    } catch (error) {
-      setError(error.message);
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // Sign out function
   const signOut = async () => {
     try {
@@ -223,33 +182,6 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     } catch (error) {
       setError(error.message);
       throw error;
-    }
-  };
-
-  // Reset password function
-  const resetPassword = async (email) => {
-    try {
-      await resetUserPassword(email);
-      return true;
-    } catch (error) {
-      setError(error.message);
-      throw error;
-    }
-  };
-
-  // Add workspace to user's memberships
-  const addWorkspaceToUser = async (workspaceId, userIdOverride, userTitle = 'Employee') => {
-    const uid = userIdOverride || (currentUser && (currentUser.id || currentUser.uid));
-    if (!uid || !workspaceId) return;
-    try {
-      await joinWorkspace(uid, workspaceId, userTitle);
-      const profile = await getUserProfile(uid);
-      if (profile) setUserProfile(profile);
-      const userWorkspaces = await getUserWorkspaces(uid);
-      setWorkspaces(userWorkspaces);
-    } catch (err) {
-      console.error('Failed to add workspace to user:', err);
-      throw err;
     }
   };
 
@@ -299,44 +231,6 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     }
   };
 
-  const hasPermission = (permission) => {
-    if (!currentUser || !currentUser.permissions) return false;
-    return currentUser.permissions.includes(permission);
-  };
-
-  const isCEO = () => {
-    if (!currentUser) return false;
-    const uid = currentUser.id || currentUser.uid;
-    if (currentWorkspace && currentWorkspace.CeoUid === uid) {
-      return true;
-    }
-    const wsRole = currentWorkspace?.id ? workspaces?.[currentWorkspace.id]?.role : null;
-    if (wsRole === 'ceo') return true;
-    return currentUser.role === 'CEO';
-  };
-  
-  const promoteToAdmin = async () => {
-    if (!currentUser || !currentWorkspace) {
-      throw new Error('No user logged in or no workspace selected');
-    }
-    const uid = currentUser.id || currentUser.uid;
-    try {
-      await joinWorkspace(uid, currentWorkspace.id, 'CEO');
-      const userWorkspaces = await getUserWorkspaces(uid);
-      setWorkspaces(userWorkspaces);
-      const updatedUser = {
-        ...currentUser,
-        role: 'CEO'
-      };
-      setCurrentUser(updatedUser);
-      return updatedUser;
-    } catch (error) {
-      console.error('Error promoting user to admin:', error);
-      throw error;
-    }
-  };
-
-  // Update user profile in Supabase and sync state management across AuthContext
   const updateUserProfile = async (profileData: { name?: string; firstName?: string; lastName?: string; jobTitle?: string; avatarUrl?: string }) => {
     try {
       const uid = currentUser?.id || currentUser?.uid;
@@ -390,6 +284,22 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     }
   };
 
+  const hasPermission = (permission) => {
+    if (!currentUser || !currentUser.permissions) return false;
+    return currentUser.permissions.includes(permission);
+  };
+
+  const isCEO = () => {
+    if (!currentUser) return false;
+    const uid = currentUser.id || currentUser.uid;
+    if (currentWorkspace && currentWorkspace.CeoUid === uid) {
+      return true;
+    }
+    const wsRole = currentWorkspace?.id ? workspaces?.[currentWorkspace.id]?.role : null;
+    if (wsRole === 'ceo') return true;
+    return currentUser.role === 'CEO';
+  };
+  
   const workspaceRole = resolveWorkspaceRole(currentUser, currentWorkspace, workspaces);
   const capabilities = getRoleCapabilities(workspaceRole);
 
@@ -405,17 +315,12 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
         error,
         workspaces,
         currentWorkspace,
-        signIn,
-        signUp,
         signOut,
-        resetPassword,
         setActiveWorkspace,
         hasPermission,
-        promoteToAdmin,
         isCEO,
         workspaceRole,
         capabilities,
-        addWorkspaceToUser,
         setWorkspaces
       }}
     >

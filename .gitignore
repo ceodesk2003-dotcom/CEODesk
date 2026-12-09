@@ -32,3 +32,10 @@ server/*firebase-adminsdk*.json
 # Next.js generated files
 /.next/
 /out/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Local tool logs
+firebase-debug.log
+firestore-debug.log

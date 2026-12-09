@@ -28,7 +28,7 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import { Modal, ModalDialog, Input } from '@mui/joy';
-import { getWorkspaceCache, setWorkspaceCacheField } from '../../lib/sessionCache';
+import { setWorkspaceCacheField } from '../../lib/sessionCache';
 import { getModKeyLabel } from '../../lib/keyboardShortcuts';
 
 // Company OS Views
@@ -44,6 +44,8 @@ import TeamManagement from '../../views/TeamManagement';
 import AddTeammateModal from '../AddTeammateModal';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
+import { useWorkspaceData } from './shell/useWorkspaceData';
+import SidebarItem from './shell/SidebarItem';
 import { DriveDocumentManager } from './DriveDocumentManager';
 
 // Icons
@@ -175,12 +177,20 @@ export default function LinearShell() {
     }
   }, []);
 
-  const [departments, setDepartments] = useState<any[]>([]);
-  const [loadingDepartments, setLoadingDepartments] = useState(true);
+  const {
+    departments,
+    setDepartments,
+    loadingDepartments,
+    members,
+    setMembers,
+    loadingMembers,
+    projects,
+    issues,
+    invitations,
+    removeIssue,
+    refreshMembers,
+  } = useWorkspaceData(currentWorkspace?.id);
   const [selectedDepartment, setSelectedDepartment] = useState<any>(null);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [issues, setIssues] = useState<any[]>([]);
-  const [invitations, setInvitations] = useState<any[]>([]);
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
   const [selectedIssueFromNotification, setSelectedIssueFromNotification] = useState<string | null>(null);
@@ -218,8 +228,6 @@ export default function LinearShell() {
     type: 'feature' | 'bug' | 'todo';
     nonce: number;
   } | null>(null);
-  const [members, setMembers] = useState<any[]>([]);
-  const [loadingMembers, setLoadingMembers] = useState(true);
 
   const sidebarShimmerSx = {
     background: 'linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%)',
@@ -231,75 +239,18 @@ export default function LinearShell() {
     },
   };
 
+  // A deleted issue disappears from lists and its unread notifications go with it.
+  const handleIssueDeleted = (deletedId: string) => {
+    removeIssue(deletedId);
+    setNotifications((prev) =>
+      prev.filter((n) => !(n.target_view === 'issues' && n.target_id === deletedId && !n.is_read))
+    );
+  };
+
+  // Open the first team by default once teams are known.
   useEffect(() => {
-    const wsId = currentWorkspace?.id;
-    if (!wsId) return;
-
-    const cached = getWorkspaceCache(wsId);
-
-    // Hydrate instantly from session cache, then revalidate in background so updates always reflect
-    if (cached.departments && cached.departments.length > 0) {
-      setDepartments(cached.departments);
-      setLoadingDepartments(false);
-      if (!selectedDepartment) {
-        setSelectedDepartment(cached.departments[0]);
-      }
-    }
-    getDepartments(wsId)
-      .then((depts) => {
-        const list = depts || [];
-        if (list.length > 0) {
-          setWorkspaceCacheField(wsId, 'departments', list);
-          setSelectedDepartment((prev: any) => prev || list[0]);
-        }
-        setDepartments(list);
-      })
-      .catch((err) => toast.error(err, "Couldn't load your teams."))
-      .finally(() => setLoadingDepartments(false));
-
-    if (cached.members && cached.members.length > 0) {
-      setMembers(cached.members);
-      setLoadingMembers(false);
-    }
-    getAllUsersInWorkspace(wsId)
-      .then((users) => {
-        const list = users || [];
-        if (list.length > 0) {
-          setWorkspaceCacheField(wsId, 'members', list);
-        }
-        setMembers(list);
-      })
-      .catch((err) => toast.error(err, "Couldn't load workspace members."))
-      .finally(() => setLoadingMembers(false));
-
-    if (cached.projects) setProjects(cached.projects);
-    if (cached.issues) setIssues(cached.issues);
-    if (cached.invitations) setInvitations(cached.invitations);
-
-    const unsubProjects = subscribeToWorkspaceProjects(wsId, (projs) => {
-      const list = projs || [];
-      setWorkspaceCacheField(wsId, 'projects', list);
-      setProjects(list);
-    });
-
-    const unsubIssues = subscribeToWorkspaceIssues(wsId, (iss) => {
-      const list = iss || [];
-      setWorkspaceCacheField(wsId, 'issues', list);
-      setIssues(list);
-    });
-
-    const unsubInvites = subscribeToWorkspaceInvitations(wsId, (invs) => {
-      const list = invs || [];
-      setWorkspaceCacheField(wsId, 'invitations', list);
-      setInvitations(list);
-    });
-
-    return () => {
-      if (unsubProjects) unsubProjects();
-      if (unsubIssues) unsubIssues();
-      if (unsubInvites) unsubInvites();
-    };
-  }, [currentWorkspace?.id]);
+    if (!selectedDepartment && departments.length > 0) setSelectedDepartment(departments[0]);
+  }, [departments, selectedDepartment]);
 
   useEffect(() => {
     const wsId = currentWorkspace?.id;
@@ -1237,16 +1188,7 @@ export default function LinearShell() {
               members={visibleMembers}
               externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
-              onIssueDeleted={(deletedId) => {
-                setIssues((prev) => {
-                  const next = prev.filter((i) => i.id !== deletedId);
-                  if (currentWorkspace?.id) setWorkspaceCacheField(currentWorkspace.id, 'issues', next);
-                  return next;
-                });
-                setNotifications((prev) =>
-                  prev.filter((n) => !(n.target_view === 'issues' && n.target_id === deletedId && !n.is_read))
-                );
-              }}
+              onIssueDeleted={handleIssueDeleted}
             />
           )}
 
@@ -1259,16 +1201,7 @@ export default function LinearShell() {
               members={visibleMembers}
               externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
-              onIssueDeleted={(deletedId) => {
-                setIssues((prev) => {
-                  const next = prev.filter((i) => i.id !== deletedId);
-                  if (currentWorkspace?.id) setWorkspaceCacheField(currentWorkspace.id, 'issues', next);
-                  return next;
-                });
-                setNotifications((prev) =>
-                  prev.filter((n) => !(n.target_view === 'issues' && n.target_id === deletedId && !n.is_read))
-                );
-              }}
+              onIssueDeleted={handleIssueDeleted}
             />
           )}
 
@@ -1317,22 +1250,8 @@ export default function LinearShell() {
                 setActiveView('channels');
               }}
               onOpenMembers={() => setActiveView('team')}
-              onIssueDeleted={(deletedId) => {
-                setIssues((prev) => {
-                  const next = prev.filter((i) => i.id !== deletedId);
-                  if (currentWorkspace?.id) setWorkspaceCacheField(currentWorkspace.id, 'issues', next);
-                  return next;
-                });
-                setNotifications((prev) =>
-                  prev.filter((n) => !(n.target_view === 'issues' && n.target_id === deletedId && !n.is_read))
-                );
-              }}
-              onRefreshMembers={async () => {
-                if (!currentWorkspace?.id) return;
-                const fresh = await getAllUsersInWorkspace(currentWorkspace.id);
-                setWorkspaceCacheField(currentWorkspace.id, 'members', fresh || []);
-                setMembers(fresh || []);
-              }}
+              onIssueDeleted={handleIssueDeleted}
+              onRefreshMembers={refreshMembers}
             />
           )}
 
@@ -1744,109 +1663,4 @@ export default function LinearShell() {
       </Modal>
     </Box>
   );
-}
-
-function SidebarItem({
-  icon,
-  label,
-  active,
-  disabled = false,
-  tooltip,
-  shortcut,
-  badgeCount = 0,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  disabled?: boolean;
-  tooltip?: string;
-  shortcut?: string;
-  badgeCount?: number;
-  onClick: () => void;
-}) {
-  const item = (
-    <Box {...pressable({ current: active })} tabIndex={disabled ? -1 : 0}
-      onClick={disabled ? undefined : onClick}
-      aria-disabled={disabled || undefined}
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 1.25,
-        px: 1,
-        py: 0.65,
-        borderRadius: linearTokens.radii.sm,
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        opacity: disabled ? 0.55 : 1,
-        color: active ? linearTokens.colors.textPrimary : linearTokens.colors.textTertiary,
-        bgcolor: active ? linearTokens.colors.active : 'transparent',
-        fontSize: linearTokens.typography.fontSize.small,
-        fontWeight: active ? linearTokens.typography.weights.semibold : linearTokens.typography.weights.normal,
-        transition: 'all 0.12s ease',
-        '&:hover': disabled
-          ? {}
-          : {
-              bgcolor: active ? linearTokens.colors.active : linearTokens.colors.hover,
-              color: linearTokens.colors.textPrimary,
-            },
-      }}
-    >
-      <Box sx={{ color: 'inherit', display: 'flex', alignItems: 'center' }}>{icon}</Box>
-      <Typography
-        level="body-sm"
-        sx={{
-          color: 'inherit',
-          fontSize: linearTokens.typography.fontSize.small,
-          flex: 1,
-          fontWeight: 'inherit',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {label}
-      </Typography>
-      {badgeCount > 0 && (
-        <Box
-          sx={{
-            px: 0.65,
-            py: 0.1,
-            minWidth: 16,
-            borderRadius: '999px',
-            bgcolor: linearTokens.colors.severity.critical.bg,
-            color: linearTokens.colors.severity.critical.color,
-            fontSize: '10px',
-            fontWeight: 600,
-            textAlign: 'center',
-            flexShrink: 0,
-          }}
-        >
-          {badgeCount > 99 ? '99+' : badgeCount}
-        </Box>
-      )}
-      {shortcut && (
-        <Typography
-          level="body-xs"
-          sx={{
-            display: { xs: 'none', lg: 'block' },
-            color: linearTokens.colors.textMuted,
-            fontFamily: linearTokens.typography.monoFont,
-            fontSize: '10px',
-            flexShrink: 0,
-          }}
-        >
-          {shortcut}
-        </Typography>
-      )}
-    </Box>
-  );
-
-  if (tooltip) {
-    return (
-      <Tooltip title={tooltip} placement="right">
-        {item}
-      </Tooltip>
-    );
-  }
-  return item;
 }
