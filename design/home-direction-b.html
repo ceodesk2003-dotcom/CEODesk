@@ -1,0 +1,1718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Home — CEODesk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-page: #171619;
+    --bg-nav: #161519;
+    --bg-footer: #1b191d;
+    --bg-tile: #1e1c20;
+    --border: #2b282e;
+    --border-hover: #39353d;
+    --bg-active: #39353d;
+
+    --ink-primary: #e8e6e8;
+    --ink-briefing: #d6d3d8;
+    --ink-muted: #9f9aa6;
+    --ink-dim: #7b7683;
+
+    --ai-capsule: #c8c5cc;
+    --ai-pupil: #1b191d;
+
+    --verified: #32b29a;
+    --verified-halo: #1d3a33;
+    --progress-fill: #2fb598;
+    --progress-track: #242227;
+    --emerald: #3ecf9e;
+
+    --blocked: #f0a35f;
+    --at-risk: #d8b46a;
+    --status-dot: #d6a96a;
+    --pill-bg: #232126;
+
+    --bug-critical: #f05252;
+    --bug-high: #e86a52;
+    --bug-medium: #d89952;
+    --bug-low: #7b7683;
+    --bug-panel: #2a1b1d;
+    --bug-border: #3a2426;
+
+    --team-analytics: #9b8cd0;
+    --team-eng: #5eb0ef;
+    --team-product: #e0c06a;
+    --team-design: #6cc9a4;
+
+    --tag-bg: #242226;
+    --tag-ink: #a29daa;
+
+    --accent: #9a8cc8;
+    --accent-hover: #aba0d4;
+    --avatar-bg: #d8b46a;
+    --avatar-ink: #2a2320;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    background: var(--bg-page);
+    color: var(--ink-primary);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg-page);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  a, button {
+    font-family: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Layout container */
+  .container {
+    width: 100%;
+    max-width: 1156px;
+    margin: 0 auto;
+    padding-left: 32px;
+    padding-right: 32px;
+  }
+
+  /* Top Navigation */
+  .topnav {
+    width: 100%;
+    background: var(--bg-nav);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .topnav-inner {
+    height: 42px;
+    display: grid;
+    grid-template-columns: 150px 1fr 150px;
+    align-items: center;
+  }
+
+  .brand {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 700;
+    color: var(--ink-primary);
+    letter-spacing: -0.1px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+  }
+
+  .nav-link {
+    font-size: 11.5px;
+    line-height: 16px;
+    font-weight: 400;
+    color: var(--ink-muted);
+    padding: 4px 8px;
+    border-radius: 6px;
+    min-height: 28px;
+    display: inline-flex;
+    align-items: center;
+    transition: color 150ms ease, background-color 150ms ease;
+  }
+
+  .nav-link:hover {
+    color: var(--ink-primary);
+  }
+
+  .nav-link.active {
+    background: var(--bg-active);
+    color: var(--ink-primary);
+    font-weight: 500;
+  }
+
+  .nav-end {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .btn-ask-ai {
+    background: var(--accent);
+    color: var(--bg-page);
+    font-size: 11px;
+    line-height: 14px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 6px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background-color 150ms ease, transform 120ms ease;
+  }
+
+  .btn-ask-ai:hover {
+    background: var(--accent-hover);
+  }
+
+  .btn-ask-ai:active {
+    transform: translateY(1px);
+  }
+
+  .btn-ask-ai kbd {
+    font-family: inherit;
+    font-size: 10px;
+    opacity: 0.65;
+    font-weight: 500;
+  }
+
+  /* Main content */
+  main {
+    flex: 1;
+    padding-top: 28px;
+    padding-bottom: 64px;
+  }
+
+  /* Hero & AI Briefing */
+  .hero {
+    padding-top: 8px;
+    margin-bottom: 36px;
+  }
+
+  .hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .hero-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ai-mark {
+    width: 22px;
+    height: 14px;
+    flex-shrink: 0;
+    display: block;
+  }
+
+  .ai-mark .capsule {
+    opacity: 0;
+    animation: fadeIn 300ms ease forwards;
+  }
+
+  .ai-mark .pupil {
+    opacity: 0;
+    animation: fadeIn 220ms ease 120ms forwards;
+  }
+
+  .hero-title {
+    font-size: 24px;
+    line-height: 30px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+    color: var(--ink-primary);
+    opacity: 0;
+    transform: translateY(8px);
+    animation: riseIn 500ms cubic-bezier(0.22, 1, 0.36, 1) 150ms forwards;
+  }
+
+  .avatar {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--avatar-bg);
+    color: var(--avatar-ink);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .hero-date {
+    margin-top: 8px;
+    margin-left: 32px;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    color: var(--ink-muted);
+    opacity: 0;
+    transform: translateY(6px);
+    animation: riseIn 450ms cubic-bezier(0.22, 1, 0.36, 1) 200ms forwards;
+  }
+
+  .briefing-wrap {
+    margin-top: 22px;
+    margin-left: 32px;
+    max-width: 760px;
+  }
+
+  .briefing-text {
+    font-size: 12.5px;
+    line-height: 20.5px;
+    font-weight: 400;
+    letter-spacing: 0.05px;
+    color: var(--ink-briefing);
+    min-height: 62px;
+  }
+
+  .typing-cursor {
+    display: inline-block;
+    width: 1.5px;
+    height: 13px;
+    background: var(--accent);
+    vertical-align: -2px;
+    margin-left: 2px;
+    animation: blink 0.9s steps(2, start) infinite;
+  }
+
+  .typing-cursor.done {
+    opacity: 0;
+    animation: none;
+    transition: opacity 400ms ease;
+  }
+
+  /* Integrated GodsEye AI Layer */
+  .godseye-layer {
+    margin-top: 16px;
+    margin-left: 32px;
+    max-width: 760px;
+    background: var(--bg-tile);
+    border: 1px solid var(--border-hover);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: none;
+  }
+
+  .godseye-layer.open {
+    display: block;
+    animation: fadeIn 200ms ease;
+  }
+
+  .godseye-input-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .godseye-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: var(--ink-primary);
+    font-size: 12px;
+    line-height: 18px;
+    font-family: inherit;
+    outline: none;
+  }
+
+  .godseye-input::placeholder {
+    color: var(--ink-dim);
+  }
+
+  .godseye-close {
+    font-size: 11px;
+    color: var(--ink-dim);
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+
+  .godseye-close:hover {
+    color: var(--ink-primary);
+    background: var(--bg-active);
+  }
+
+  .godseye-prompts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .godseye-chip {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+    background: var(--pill-bg);
+    border: 1px solid var(--border);
+    padding: 4px 8px;
+    border-radius: 5px;
+    transition: color 150ms ease, border-color 150ms ease;
+  }
+
+  .godseye-chip:hover {
+    color: var(--ink-primary);
+    border-color: var(--border-hover);
+  }
+
+  .godseye-answer {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    line-height: 19px;
+    color: var(--ink-briefing);
+    display: none;
+  }
+
+  .godseye-answer.visible {
+    display: block;
+    animation: fadeIn 200ms ease;
+  }
+
+  /* Sections */
+  .section {
+    margin-top: 36px;
+  }
+
+  .section-label {
+    font-size: 10.5px;
+    line-height: 14px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--ink-dim);
+    margin-bottom: 14px;
+  }
+
+  /* Grids */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .grid-2-1 {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 14px;
+  }
+
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .span-2 {
+    grid-column: 1 / -1;
+  }
+
+  .stack-14 {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* Tiles */
+  .tile {
+    background: var(--bg-tile);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    transition: border-color 200ms ease;
+  }
+
+  .tile:hover {
+    border-color: var(--border-hover);
+  }
+
+  .tile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    gap: 12px;
+  }
+
+  .tile-title {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tile-subhead {
+    font-size: 12.5px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    margin-bottom: 10px;
+  }
+
+  .tile-meta {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+    font-weight: 400;
+  }
+
+  /* Verified badge */
+  .verified-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  /* Interactive Row Cards */
+  .row-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color 180ms ease, background-color 180ms ease;
+    text-align: left;
+    width: 100%;
+  }
+
+  .row-card:hover {
+    border-color: var(--border-hover);
+    background: rgba(255, 255, 255, 0.015);
+  }
+
+  .row-card-title {
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .row-card-desc {
+    font-size: 11px;
+    line-height: 15.5px;
+    color: var(--ink-muted);
+  }
+
+  /* Hairline list rows (for compact, calm lists) */
+  .list-rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .list-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+    text-align: left;
+    width: 100%;
+    transition: background-color 150ms ease;
+  }
+
+  .list-row:first-child {
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .list-row:last-child {
+    padding-bottom: 0;
+  }
+
+  .list-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .list-row-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+  }
+
+  /* Action links */
+  .action-link {
+    font-size: 11.5px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
+    transition: color 150ms ease;
+  }
+
+  .action-link:hover {
+    color: var(--accent-hover);
+  }
+
+  .action-link svg {
+    width: 10px;
+    height: 10px;
+    transition: transform 180ms ease;
+  }
+
+  .action-link:hover svg,
+  .row-card:hover .action-link svg,
+  .list-row:hover .action-link svg {
+    transform: translateX(3px);
+  }
+
+  /* Pills & Tags */
+  .status-pill {
+    font-size: 10.5px;
+    line-height: 14px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--pill-bg);
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .status-pill.blocked { color: var(--blocked); }
+  .status-pill.at-risk { color: var(--at-risk); }
+  .status-pill.shipped { color: var(--emerald); }
+  .status-pill.unassigned { color: var(--bug-critical); }
+
+  .project-tag {
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 400;
+    background: var(--tag-bg);
+    color: var(--tag-ink);
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  /* Dots */
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+  }
+
+  .dot-status {
+    width: 5px;
+    height: 5px;
+    background: var(--status-dot);
+  }
+
+  .dot-analytics { background: var(--team-analytics); }
+  .dot-eng { background: var(--team-eng); }
+  .dot-product { background: var(--team-product); }
+  .dot-design { background: var(--team-design); }
+
+  /* Progress Bars */
+  .progress-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .progress-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .progress-name {
+    font-size: 11.5px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .progress-name.person {
+    font-weight: 400;
+  }
+
+  .progress-caption {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+  }
+
+  .progress-caption .highlight {
+    color: var(--emerald);
+    font-weight: 500;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 4px;
+    background: var(--progress-track);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--progress-fill);
+    border-radius: 999px;
+    width: 0%;
+    transition: width 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Bug Panels */
+  .bug-panel {
+    background: var(--bug-panel);
+    border: 1px solid var(--bug-border);
+    border-radius: 5px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .bug-sev-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 2px;
+  }
+
+  .bug-sev {
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+
+  .bug-sev.critical { color: var(--bug-critical); }
+  .bug-sev.high { color: var(--bug-high); }
+  .bug-sev.medium { color: var(--bug-medium); }
+  .bug-sev.low { color: var(--bug-low); }
+
+  .bug-count {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+  }
+
+  .bug-item {
+    font-size: 10.5px;
+    line-height: 14.5px;
+    color: var(--ink-primary);
+    text-align: left;
+    padding: 2px 0;
+    transition: color 150ms ease;
+  }
+
+  .bug-item:hover {
+    color: var(--accent);
+  }
+
+  /* Planned work row */
+  .plan-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .plan-row:first-child {
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .plan-row:last-child {
+    padding-bottom: 0;
+  }
+
+  .plan-person {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .plan-name {
+    font-size: 11.5px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--ink-primary);
+  }
+
+  .plan-team {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--ink-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .plan-items {
+    text-align: right;
+    font-size: 11px;
+    line-height: 15.5px;
+    color: var(--ink-muted);
+  }
+
+  /* Highlighted "Needs you" row */
+  .needs-you-row {
+    border-left: 2px solid var(--accent);
+    padding-left: 10px;
+  }
+
+  /* Footer */
+  .footer {
+    width: 100%;
+    background: var(--bg-footer);
+    border-top: 1px solid var(--border);
+    margin-top: auto;
+  }
+
+  .footer-inner {
+    height: 58px;
+    display: grid;
+    grid-template-columns: 150px 1fr 150px;
+    align-items: center;
+  }
+
+  .footer-brand {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .footer-links {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+
+  .footer-link {
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--ink-dim);
+    transition: color 150ms ease;
+  }
+
+  .footer-link:hover {
+    color: var(--ink-primary);
+  }
+
+  .footer-end {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ink-dim);
+  }
+
+  /* Detail Drawer (Progressive Disclosure) */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(12, 11, 14, 0.65);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease;
+    z-index: 40;
+  }
+
+  .drawer-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 420px;
+    background: var(--bg-tile);
+    border-left: 1px solid var(--border);
+    padding: 20px 22px;
+    transform: translateX(100%);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+  }
+
+  .drawer.open {
+    transform: translateX(0);
+  }
+
+  .drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .drawer-type {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--ink-dim);
+    font-weight: 500;
+  }
+
+  .drawer-close {
+    font-size: 12px;
+    color: var(--ink-muted);
+    padding: 4px 8px;
+    border-radius: 5px;
+  }
+
+  .drawer-close:hover {
+    color: var(--ink-primary);
+    background: var(--bg-active);
+  }
+
+  .drawer-title {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .drawer-meta-grid {
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    gap: 8px 12px;
+    font-size: 12px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .drawer-meta-label {
+    color: var(--ink-dim);
+  }
+
+  .drawer-meta-val {
+    color: var(--ink-primary);
+  }
+
+  .drawer-body {
+    font-size: 12.5px;
+    line-height: 20px;
+    color: var(--ink-briefing);
+  }
+
+  /* Animations */
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes riseIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .topnav-inner {
+      grid-template-columns: 1fr auto;
+    }
+    .nav-links {
+      display: none;
+    }
+    .hero-title {
+      font-size: 22px;
+      line-height: 28px;
+    }
+    .hero-date,
+    .briefing-wrap,
+    .godseye-layer {
+      margin-left: 0;
+    }
+    .grid-2,
+    .grid-2-1 {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .grid-4 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .section {
+      margin-top: 28px;
+    }
+    .footer-inner {
+      grid-template-columns: 1fr auto;
+    }
+    .footer-links {
+      display: none;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .container {
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+    .hero-title {
+      font-size: 20px;
+      line-height: 26px;
+    }
+    .tile {
+      padding: 12px;
+    }
+    .grid-4 {
+      grid-template-columns: 1fr;
+    }
+    .plan-row {
+      flex-direction: column;
+      gap: 4px;
+    }
+    .plan-items {
+      text-align: left;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 150ms !important;
+    }
+    .ai-mark .capsule,
+    .ai-mark .pupil,
+    .hero-title,
+    .hero-date {
+      opacity: 1 !important;
+      transform: none !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Quiet App Navigation -->
+  <header class="topnav">
+    <div class="container topnav-inner">
+      <a href="#top" class="brand" aria-label="CEODesk Home">CEODesk</a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#top" class="nav-link active" aria-current="page">Home</a>
+        <a href="#pending" class="nav-link">My work</a>
+        <a href="#yesterday" class="nav-link">Teams</a>
+        <a href="#attention" class="nav-link">Channels</a>
+        <a href="#weekly" class="nav-link">Docs</a>
+        <a href="#weekly" class="nav-link">Reports</a>
+      </nav>
+      <div class="nav-end">
+        <button type="button" class="btn-ask-ai" id="askAiBtn" aria-expanded="false" aria-controls="godseyeLayer">
+          Ask AI <kbd>⌘K</kbd>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <!-- Hero & GodsEye AI Briefing -->
+    <section class="hero" aria-label="Daily Briefing">
+      <div class="hero-top">
+        <div class="hero-title-group">
+          <svg class="ai-mark" viewBox="0 0 22 14" fill="none" aria-hidden="true">
+            <rect class="capsule" x="0" y="0" width="22" height="14" rx="7" fill="#c8c5cc"/>
+            <circle class="pupil" cx="8.5" cy="7" r="1.6" fill="#1b191d"/>
+            <circle class="pupil" cx="13.5" cy="7" r="1.6" fill="#1b191d"/>
+          </svg>
+          <h1 class="hero-title">Home</h1>
+        </div>
+        <div class="avatar" title="Alex Johnson (CEO)" aria-label="Alex Johnson">A</div>
+      </div>
+
+      <p class="hero-date">Monday, June 22, 2026</p>
+
+      <div class="briefing-wrap">
+        <p class="briefing-text" id="briefingText" data-full-text="Your team shipped the dark mode design system and completed 34 tasks yesterday, with strong progress across Engineering and Design. Three items need your attention: the API rate limiting bug is still critical, the mobile navigation task is blocked, and two high-priority items are due today. Four people are out today, including Sarah from Engineering.">Your team shipped the dark mode design system and completed 34 tasks yesterday, with strong progress across Engineering and Design. Three items need your attention: the API rate limiting bug is still critical, the mobile navigation task is blocked, and two high-priority items are due today. Four people are out today, including Sarah from Engineering.</p>
+      </div>
+
+      <!-- Integrated GodsEye AI Layer -->
+      <div class="godseye-layer" id="godseyeLayer" role="region" aria-label="GodsEye AI">
+        <div class="godseye-input-row">
+          <svg width="18" height="12" viewBox="0 0 22 14" fill="none" aria-hidden="true">
+            <rect x="0" y="0" width="22" height="14" rx="7" fill="#9a8cc8"/>
+            <circle cx="8.5" cy="7" r="1.6" fill="#171619"/>
+            <circle cx="13.5" cy="7" r="1.6" fill="#171619"/>
+          </svg>
+          <input type="text" class="godseye-input" id="godseyeInput" placeholder="Ask GodsEye about yesterday's work, blockers, or today's plan…" autocomplete="off">
+          <button type="button" class="godseye-close" id="godseyeClose">Esc</button>
+        </div>
+        <div class="godseye-prompts">
+          <button type="button" class="godseye-chip" data-q="Why is mobile navigation blocked?">Why is mobile navigation blocked?</button>
+          <button type="button" class="godseye-chip" data-q="What needs my sign-off today?">What needs my sign-off today?</button>
+          <button type="button" class="godseye-chip" data-q="Summarize critical bugs">Summarize critical bugs</button>
+        </div>
+        <div class="godseye-answer" id="godseyeAnswer"></div>
+      </div>
+    </section>
+
+    <!-- 1. YESTERDAY'S PROGRESS -->
+    <section class="section" id="yesterday" aria-labelledby="sec-yesterday">
+      <h2 class="section-label" id="sec-yesterday">Yesterday's progress</h2>
+      <div class="grid-2">
+        <!-- Verified Tasks Completed -->
+        <div class="tile span-2">
+          <div class="tile-head">
+            <div class="tile-title">
+              <svg class="verified-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="9.5" fill="#1d3a33"/>
+                <circle cx="10" cy="10" r="6.5" fill="#32b29a"/>
+                <path d="M7.2 10.2L9.1 12L12.9 8.2" stroke="#171619" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              Tasks completed
+              <span class="tile-meta">Verified in task system</span>
+            </div>
+            <button type="button" class="action-link" data-open-type="Summary" data-open-title="All 34 completed tasks" data-open-meta="Verified · Yesterday" data-open-desc="34 tasks were marked Done across Engineering (14), Analytics (12), and Product (8). Major milestones include Dark Mode Color Tokens and Mobile Navigation Refactor.">
+              View all
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+          <div class="grid-2">
+            <button type="button" class="row-card" data-open-type="Verified Task" data-open-title="Design system - dark mode" data-open-meta="Design · Completed by Sarah Lee · Verified" data-open-desc="Finalized dark mode color tokens, surface hierarchy, and component variants across web and mobile libraries.">
+              <div class="row-card-title">Design system - dark mode <span class="status-pill shipped">Shipped</span></div>
+              <div class="row-card-desc">Finalize dark mode color tokens and component variants</div>
+              <span class="action-link">Open task <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+            </button>
+            <button type="button" class="row-card" data-open-type="EOD Accomplishment" data-open-title="Reported in EOD: Auth middleware & v2 endpoints" data-open-meta="Engineering · Reported by Alex Johnson · EOD Report" data-open-desc="Reported in end-of-day update: Completed v2 endpoint reference docs and staged auth middleware refactor ahead of Tuesday QA.">
+              <div class="row-card-title">Reported in EOD: Auth &amp; v2 endpoints <span class="project-tag">EOD Report</span></div>
+              <div class="row-card-desc">Staged auth middleware refactor and v2 endpoint reference</div>
+              <span class="action-link">Open report <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Teams contribution -->
+        <div class="tile">
+          <div class="tile-subhead">Teams</div>
+          <div class="progress-list">
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name"><span class="dot dot-analytics"></span>Analytics</span>
+                <span class="progress-caption">12 of 18 tasks</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="65"></div></div>
+            </div>
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name"><span class="dot dot-eng"></span>Engineering</span>
+                <span class="progress-caption">14 of 22 tasks</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="65"></div></div>
+            </div>
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name"><span class="dot dot-product"></span>Product</span>
+                <span class="progress-caption">8 of 12 tasks</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="65"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- People contribution -->
+        <div class="tile">
+          <div class="tile-subhead">People</div>
+          <div class="progress-list">
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name person">Alex Johnson</span>
+                <span class="progress-caption">4 of 6 tasks</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="66"></div></div>
+            </div>
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name person">Sarah Lee</span>
+                <span class="progress-caption">3 of 6 tasks</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="50"></div></div>
+            </div>
+            <div>
+              <div class="progress-item-top">
+                <span class="progress-name person">Team total</span>
+                <span class="progress-caption">34 of 210 · <span class="highlight">16%</span></span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" data-target="16"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. NEEDS ATTENTION -->
+    <section class="section" id="attention" aria-labelledby="sec-attention">
+      <h2 class="section-label" id="sec-attention">Needs attention</h2>
+      <div class="stack-14">
+        <div class="grid-2-1">
+          <!-- Blocked & Unowned Urgent -->
+          <div class="tile">
+            <div class="tile-head">
+              <div class="tile-title">Blocked &amp; urgent</div>
+              <button type="button" class="action-link" data-open-type="Attention Queue" data-open-title="Blocked & unowned urgent tasks" data-open-meta="2 items requiring executive unblocking" data-open-desc="1 blocked task awaiting design review, and 1 urgent infrastructure task currently without an owner.">
+                View all
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+            <div class="stack-14">
+              <button type="button" class="row-card" data-open-type="Blocked Task" data-open-title="Mobile app - navigation refactor" data-open-meta="Engineering · Blocked 2 days · Owner: Daniel Kim" data-open-desc="Blocked: waiting for design review on new bottom tab bar and deep linking patterns before iOS build can cut.">
+                <div class="row-card-title"><span class="dot dot-status"></span>Mobile app - navigation refactor <span class="status-pill blocked">Blocked</span></div>
+                <div class="row-card-desc">Waiting for design review on new navigation patterns</div>
+                <span class="action-link">Open task <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              </button>
+              <button type="button" class="row-card" data-open-type="Urgent · No Owner" data-open-title="Failover test for EU payment gateway" data-open-meta="Urgent · No owner assigned · Platform" data-open-desc="Flagged urgent after Friday's webhook timeouts. Needs an Engineering owner assigned before today's release window.">
+                <div class="row-card-title">Failover test for EU payment gateway <span class="status-pill unassigned">No owner</span></div>
+                <div class="row-card-desc">Urgent task with no assignee ahead of release window</div>
+                <span class="action-link">Assign owner <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- EOD Reports Flagged -->
+          <div class="tile">
+            <div class="tile-head">
+              <div class="tile-title">EOD reports</div>
+              <span class="tile-meta">2 flagged</span>
+            </div>
+            <div class="list-rows">
+              <button type="button" class="list-row" data-open-type="EOD Report · Blocked" data-open-title="Sarah Lee — EOD Report" data-open-meta="Design · Yesterday 6:12 PM · Blocked" data-open-desc="Mobile navigation review is blocked pending final gesture spec alignment with Engineering.">
+                <div class="list-row-top">
+                  <span class="row-card-title">Sarah Lee</span>
+                  <span class="status-pill blocked">Blocked</span>
+                </div>
+                <div class="row-card-desc">Mobile navigation blocked pending design review</div>
+                <span class="action-link">Open report <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              </button>
+              <button type="button" class="list-row" data-open-type="EOD Report · At Risk" data-open-title="Marcus Chen — EOD Report" data-open-meta="Product · Yesterday 5:48 PM · At Risk" data-open-desc="API migration timeline is at risk due to upstream OAuth dependency delays.">
+                <div class="list-row-top">
+                  <span class="row-card-title">Marcus Chen</span>
+                  <span class="status-pill at-risk">At Risk</span>
+                </div>
+                <div class="row-card-desc">API migration timeline at risk due to dependencies</div>
+                <span class="action-link">Open report <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Unresolved Bugs -->
+        <div class="tile">
+          <div class="tile-head">
+            <div class="tile-title">Unresolved bugs</div>
+            <button type="button" class="action-link" data-open-type="Bug Triage" data-open-title="7 unresolved bugs" data-open-meta="1 Critical · 3 High · 2 Medium · 1 Low" data-open-desc="Critical API rate limiting failure is currently under active investigation by Platform Engineering.">
+              View all 7
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+          <div class="grid-4">
+            <div class="bug-panel">
+              <div class="bug-sev-row">
+                <span class="bug-sev critical">Critical</span>
+                <span class="bug-count">1 bug</span>
+              </div>
+              <button type="button" class="bug-item" data-open-type="Critical Bug" data-open-title="API rate limiting fails under load" data-open-meta="Severity: Critical · Platform · Open 14h" data-open-desc="Burst traffic above 1,200 req/s bypasses Redis token bucket, causing 502 responses on enterprise webhooks.">API rate limiting fails under load</button>
+            </div>
+            <div class="bug-panel">
+              <div class="bug-sev-row">
+                <span class="bug-sev high">High</span>
+                <span class="bug-count">3 bugs</span>
+              </div>
+              <button type="button" class="bug-item" data-open-type="High Bug" data-open-title="Dashboard loading spinner infinite loop" data-open-meta="Severity: High · Web App" data-open-desc="Occurs when switching workspaces with stale auth cache.">Dashboard loading spinner infinite loop</button>
+              <button type="button" class="bug-item" data-open-type="High Bug" data-open-title="SSO login redirect loop for Okta users" data-open-meta="Severity: High · Auth" data-open-desc="SAML assertion callback loops on expired session cookies.">SSO login redirect loop for Okta users</button>
+            </div>
+            <div class="bug-panel">
+              <div class="bug-sev-row">
+                <span class="bug-sev medium">Medium</span>
+                <span class="bug-count">2 bugs</span>
+              </div>
+              <button type="button" class="bug-item" data-open-type="Medium Bug" data-open-title="Notification preferences not persisting" data-open-meta="Severity: Medium · Settings" data-open-desc="Slack digest toggle resets after hard refresh.">Notification preferences not persisting</button>
+              <button type="button" class="bug-item" data-open-type="Medium Bug" data-open-title="Search results sorting inconsistent" data-open-meta="Severity: Medium · Search" data-open-desc="Date sort mixes updated_at and created_at timestamps.">Search results sorting inconsistent</button>
+            </div>
+            <div class="bug-panel">
+              <div class="bug-sev-row">
+                <span class="bug-sev low">Low</span>
+                <span class="bug-count">1 bug</span>
+              </div>
+              <button type="button" class="bug-item" data-open-type="Low Bug" data-open-title="Minor layout shift in settings page" data-open-meta="Severity: Low · Design" data-open-desc="2px shift when billing invoice table loads.">Minor layout shift in settings page</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. PENDING WORK -->
+    <section class="section" id="pending" aria-labelledby="sec-pending">
+      <h2 class="section-label" id="sec-pending">Pending work</h2>
+      <div class="grid-2">
+        <!-- Needs You -->
+        <div class="tile">
+          <div class="tile-head">
+            <div class="tile-title">Needs you</div>
+            <span class="tile-meta">3 tasks</span>
+          </div>
+          <div class="list-rows">
+            <button type="button" class="list-row needs-you-row" data-open-type="Pending · Needs You" data-open-title="Q3 roadmap draft" data-open-meta="Assigned to you · Strategy · High · Due Wed" data-open-desc="Final executive review and headcount sign-off before Thursday's all-hands.">
+              <div class="list-row-top">
+                <span class="row-card-title">Q3 roadmap draft</span>
+                <span class="project-tag">Strategy</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Assigned to you · High</span>
+                <span>Due Wed</span>
+              </div>
+            </button>
+            <button type="button" class="list-row needs-you-row" data-open-type="Pending · Needs You" data-open-title="API documentation update" data-open-meta="Assigned to you · Platform · Medium · Due Thu" data-open-desc="Approve partner migration notes for v2 endpoints.">
+              <div class="list-row-top">
+                <span class="row-card-title">API documentation update</span>
+                <span class="project-tag">Platform</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Assigned to you · Medium</span>
+                <span>Due Thu</span>
+              </div>
+            </button>
+            <button type="button" class="list-row needs-you-row" data-open-type="Pending · Mentioned" data-open-title="Infrastructure cost review" data-open-meta="Mentioned · Engineering · High · Due Fri" data-open-desc="Priya tagged you on the Q2 AWS reserved-instance commitment proposal.">
+              <div class="list-row-top">
+                <span class="row-card-title">Infrastructure cost review</span>
+                <span class="project-tag">Engineering</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Mentioned · High</span>
+                <span>Due Fri</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Due Today -->
+        <div class="tile">
+          <div class="tile-head">
+            <div class="tile-title">Due today</div>
+            <span class="tile-meta">3 tasks</span>
+          </div>
+          <div class="list-rows">
+            <button type="button" class="list-row" data-open-type="Pending · Due Today" data-open-title="Payment integration testing" data-open-meta="Daniel Kim · Engineering · High · Due today" data-open-desc="End-to-end Stripe webhook retry validation in staging.">
+              <div class="list-row-top">
+                <span class="row-card-title">Payment integration testing</span>
+                <span class="project-tag">Platform</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Daniel Kim · In Progress</span>
+                <span>Due today</span>
+              </div>
+            </button>
+            <button type="button" class="list-row" data-open-type="Pending · Due Today" data-open-title="Security audit response" data-open-meta="Priya Patel · Infrastructure · High · Due today" data-open-desc="Submit SOC 2 Type II evidence bundle to external auditor.">
+              <div class="list-row-top">
+                <span class="row-card-title">Security audit response</span>
+                <span class="project-tag">Infrastructure</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Priya Patel · In Review</span>
+                <span>Due today</span>
+              </div>
+            </button>
+            <button type="button" class="list-row" data-open-type="Pending · Due Today" data-open-title="Weekly metrics dashboard" data-open-meta="Alex Johnson · Analytics · Medium · Due today" data-open-desc="Publish Monday leadership KPI summary before 10:00 AM standup.">
+              <div class="list-row-top">
+                <span class="row-card-title">Weekly metrics dashboard</span>
+                <span class="project-tag">Analytics</span>
+              </div>
+              <div class="list-row-meta">
+                <span>Alex Johnson · In Progress</span>
+                <span>Due today</span>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. PLANNED WORK -->
+    <section class="section" id="planned" aria-labelledby="sec-planned">
+      <h2 class="section-label" id="sec-planned">Planned work</h2>
+      <div class="grid-2">
+        <!-- Today -->
+        <div class="tile">
+          <div class="tile-head">
+            <div class="tile-title">Today</div>
+            <span class="tile-meta">4 people · from EOD reports</span>
+          </div>
+          <div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Alex Johnson</span>
+                <span class="plan-team"><span class="dot dot-eng"></span>Engineering</span>
+              </div>
+              <div class="plan-items">
+                <div>Refactor auth middleware</div>
+                <div>Code review session</div>
+              </div>
+            </div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Sarah Lee</span>
+                <span class="plan-team"><span class="dot dot-design"></span>Design</span>
+              </div>
+              <div class="plan-items">
+                <div>Design mobile navigation</div>
+                <div>User interview synthesis</div>
+              </div>
+            </div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Marcus Chen</span>
+                <span class="plan-team"><span class="dot dot-product"></span>Product</span>
+              </div>
+              <div class="plan-items">
+                <div>Draft Q3 feature specs</div>
+                <div>Customer call preparation</div>
+              </div>
+            </div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Priya Patel</span>
+                <span class="plan-team"><span class="dot dot-analytics"></span>Analytics</span>
+              </div>
+              <div class="plan-items">
+                <div>Build conversion funnel</div>
+                <div>A/B test analysis</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tomorrow -->
+        <div class="tile">
+          <div class="tile-head">
+            <div class="tile-title">Tomorrow</div>
+            <span class="tile-meta">3 people planning</span>
+          </div>
+          <div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Alex Johnson</span>
+                <span class="plan-team"><span class="dot dot-eng"></span>Engineering</span>
+              </div>
+              <div class="plan-items">Release candidate cut</div>
+            </div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Sarah Lee</span>
+                <span class="plan-team"><span class="dot dot-design"></span>Design</span>
+              </div>
+              <div class="plan-items">Mobile nav sign-off</div>
+            </div>
+            <div class="plan-row">
+              <div class="plan-person">
+                <span class="plan-name">Marcus Chen</span>
+                <span class="plan-team"><span class="dot dot-product"></span>Product</span>
+              </div>
+              <div class="plan-items">Q3 roadmap alignment</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. WEEKLY PROGRESS -->
+    <section class="section" id="weekly" aria-labelledby="sec-weekly">
+      <h2 class="section-label" id="sec-weekly">Weekly progress</h2>
+      <div class="tile">
+        <div class="tile-head">
+          <div class="tile-title">
+            Weekly progress
+            <span class="tile-meta">· Last 7 days</span>
+          </div>
+          <button type="button" class="action-link" data-open-type="Weekly Rollup" data-open-title="7-Day Executive Summary" data-open-meta="Jun 15 – Jun 21, 2026" data-open-desc="34 verified tasks completed across 4 teams. 2 past blockers resolved (Stripe staging keys, iOS build signing); 1 API migration risk carried forward.">
+            View full report
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+
+        <div class="grid-2" style="margin-bottom: 16px;">
+          <button type="button" class="row-card" data-open-type="Weekly · Yesterday" data-open-title="Sun Jun 21 · Design &amp; Platform" data-open-meta="12 tasks completed · 0 blockers" data-open-desc="Shipped dark mode tokens, finalized v2 endpoint reference, and completed onboarding empty-state illustrations.">
+            <div class="row-card-title">Yesterday · Design &amp; Platform <span class="status-pill shipped">12 done</span></div>
+            <div class="row-card-desc">Dark mode tokens shipped; v2 API docs and empty states completed</div>
+          </button>
+          <button type="button" class="row-card" data-open-type="Weekly · Past Risks" data-open-title="Thu–Sat · Past blockers &amp; risks" data-open-meta="2 resolved · 1 carried forward" data-open-desc="Resolved Stripe webhook staging outage and iOS TestFlight signing. OAuth dependency risk remains active.">
+            <div class="row-card-title">Thu–Sat · Blockers &amp; risks <span class="status-pill at-risk">1 active</span></div>
+            <div class="row-card-desc">Stripe staging &amp; iOS signing resolved; OAuth risk carried forward</div>
+          </button>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <div class="progress-item-top">
+              <span class="progress-name">Teams</span>
+              <span class="progress-caption">Completed 34 of 52 tasks</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" data-target="65"></div></div>
+          </div>
+          <div>
+            <div class="progress-item-top">
+              <span class="progress-name">People</span>
+              <span class="progress-caption">Completed 34 of 210 tasks · <span class="highlight">16%</span></span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" data-target="16"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Quiet Footer -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <svg width="20" height="12" viewBox="0 0 22 14" fill="none" aria-hidden="true">
+          <rect x="0" y="0" width="22" height="14" rx="7" fill="#c8c5cc"/>
+          <circle cx="8.5" cy="7" r="1.6" fill="#1b191d"/>
+          <circle cx="13.5" cy="7" r="1.6" fill="#1b191d"/>
+        </svg>
+        CEODesk
+      </div>
+      <div class="footer-links">
+        <a href="#top" class="footer-link">Home</a>
+        <a href="#yesterday" class="footer-link">Teams</a>
+        <a href="#weekly" class="footer-link">Docs</a>
+        <a href="#weekly" class="footer-link">Reports</a>
+        <a href="#attention" class="footer-link">Channels</a>
+      </div>
+      <div class="footer-end">
+        Made with
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9a8cc8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-label="love">
+          <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+        </svg>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Interactive Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer" id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-header">
+      <span class="drawer-type" id="drawerType">Task</span>
+      <button type="button" class="drawer-close" id="drawerClose">Close</button>
+    </div>
+    <h3 class="drawer-title" id="drawerTitle"></h3>
+    <div class="drawer-meta-grid">
+      <span class="drawer-meta-label">Details</span>
+      <span class="drawer-meta-val" id="drawerMeta"></span>
+    </div>
+    <p class="drawer-body" id="drawerDesc"></p>
+  </aside>
+
+<script>
+(function () {
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // 1. Progressive typing for the AI briefing
+  const briefingEl = document.getElementById('briefingText');
+  if (briefingEl && !prefersReduced) {
+    const fullText = briefingEl.dataset.fullText || briefingEl.textContent.trim();
+    briefingEl.textContent = '';
+    const cursor = document.createElement('span');
+    cursor.className = 'typing-cursor';
+    briefingEl.appendChild(cursor);
+
+    let i = 0;
+    const startDelay = 380;
+    const step = () => {
+      if (i < fullText.length) {
+        const chunk = fullText.slice(i, i + 3);
+        cursor.insertAdjacentText('beforebegin', chunk);
+        i += 3;
+        setTimeout(step, 18);
+      } else {
+        setTimeout(() => cursor.classList.add('done'), 500);
+      }
+    };
+    setTimeout(step, startDelay);
+  }
+
+  // 2. Progress bars animate cleanly on load / scroll
+  const bars = document.querySelectorAll('.progress-fill');
+  const animateBar = (bar, delay) => {
+    const target = bar.dataset.target || '0';
+    if (prefersReduced) {
+      bar.style.width = target + '%';
+      return;
+    }
+    setTimeout(() => {
+      bar.style.width = target + '%';
+    }, delay);
+  };
+
+  if ('IntersectionObserver' in window && !prefersReduced) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          const sectionBars = entry.target.querySelectorAll('.progress-fill');
+          sectionBars.forEach((b, idx) => animateBar(b, idx * 80));
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.2 });
+
+    document.querySelectorAll('.section').forEach((sec) => {
+      if (sec.querySelector('.progress-fill')) io.observe(sec);
+    });
+  } else {
+    bars.forEach((b) => animateBar(b, 0));
+  }
+
+  // 3. GodsEye AI integrated layer
+  const askBtn = document.getElementById('askAiBtn');
+  const layer = document.getElementById('godseyeLayer');
+  const input = document.getElementById('godseyeInput');
+  const closeBtn = document.getElementById('godseyeClose');
+  const answerEl = document.getElementById('godseyeAnswer');
+
+  const answers = {
+    'Why is mobile navigation blocked?': 'Daniel Kim’s Mobile app - navigation refactor is waiting on final gesture and bottom tab bar sign-off from Sarah Lee (flagged Blocked in her EOD report yesterday).',
+    'What needs my sign-off today?': 'Three items need you: Q3 roadmap draft (high priority, due Wed), API documentation update (due Thu), and Infrastructure cost review where Priya mentioned you.',
+    'Summarize critical bugs': 'There is 1 critical bug: API rate limiting fails under load (>1,200 req/s bypassing Redis token bucket). Platform Engineering is investigating; 3 high-severity bugs are also open.'
+  };
+
+  const toggleLayer = (force) => {
+    const isOpen = typeof force === 'boolean' ? force : !layer.classList.contains('open');
+    layer.classList.toggle('open', isOpen);
+    askBtn.setAttribute('aria-expanded', String(isOpen));
+    if (isOpen) {
+      input.focus();
+    }
+  };
+
+  const showAnswer = (q) => {
+    const text = answers[q] || `GodsEye checked today’s workspace: 34 tasks verified yesterday, 1 critical API bug open, and 3 tasks due today. No additional blockers found for “${q}”.`;
+    answerEl.textContent = text;
+    answerEl.classList.add('visible');
+  };
+
+  askBtn.addEventListener('click', () => toggleLayer());
+  closeBtn.addEventListener('click', () => toggleLayer(false));
+
+  document.querySelectorAll('.godseye-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const q = chip.dataset.q;
+      input.value = q;
+      showAnswer(q);
+    });
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && input.value.trim()) {
+      showAnswer(input.value.trim());
+    } else if (e.key === 'Escape') {
+      toggleLayer(false);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      toggleLayer(true);
+    }
+  });
+
+  // 4. Interactive Detail Drawer for tasks, reports, and bugs
+  const drawer = document.getElementById('detailDrawer');
+  const backdrop = document.getElementById('drawerBackdrop');
+  const drawerClose = document.getElementById('drawerClose');
+  const dType = document.getElementById('drawerType');
+  const dTitle = document.getElementById('drawerTitle');
+  const dMeta = document.getElementById('drawerMeta');
+  const dDesc = document.getElementById('drawerDesc');
+
+  const openDrawer = (el) => {
+    dType.textContent = el.dataset.openType || 'Item';
+    dTitle.textContent = el.dataset.openTitle || '';
+    dMeta.textContent = el.dataset.openMeta || '';
+    dDesc.textContent = el.dataset.openDesc || '';
+    drawer.classList.add('open');
+    backdrop.classList.add('open');
+    drawerClose.focus();
+  };
+
+  const closeDrawer = () => {
+    drawer.classList.remove('open');
+    backdrop.classList.remove('open');
+  };
+
+  document.querySelectorAll('[data-open-title]').forEach((trigger) => {
+    trigger.addEventListener('click', () => openDrawer(trigger));
+  });
+
+  drawerClose.addEventListener('click', closeDrawer);
+  backdrop.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer.classList.contains('open')) {
+      closeDrawer();
+    }
+  });
+})();
+</script>
+</body>
+</html>

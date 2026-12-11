@@ -1,0 +1,1751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CEODesk — Home</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --canvas: #0e0e10;
+      --surface: #0e0e10;
+      --surface-elevated: #141417;
+      --ink-primary: #e6e6e6;
+      --ink-greeting: #dddddd;
+      --ink-secondary: #aaaaaa;
+      --ink-muted: #999999;
+      --ink-meta: #888888;
+      --ink-idle: #4b4b4e;
+
+      --rule-bar: #242426;
+      --rule-row: #202023;
+      --rule-table: #222222;
+      --rule-strong: #333333;
+      --card-border: rgba(255, 255, 255, 0.04);
+
+      --chip-bg: #202023;
+      --chip-ink: #8e8e8e;
+      --avatar-bg: #1a1a1c;
+      --avatar-ink: #cccccc;
+
+      --state-completed: #5d9e7c;
+      --state-progress: #d8b64a;
+      --state-risk: #e0574f;
+      --state-blocked: #d0564e;
+      --state-bug-high: #dc4c44;
+      --state-bug-med: #d9ad45;
+      --state-bug-low: #d2c54a;
+
+      --eyebrow-yesterday: #a793e0;
+      --eyebrow-today: #4aa3c7;
+
+      --team-b: #d94f45;
+      --team-c: #44a7c6;
+      --team-p: #d7c547;
+      --team-m: #d5823a;
+      --team-d: #926ad0;
+      --team-e: #59b592;
+      --team-a: #b84fc1;
+      --team-s: #5963dc;
+
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      background: var(--canvas);
+      color: var(--ink-primary);
+      font-family: var(--font);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background: var(--canvas);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    button {
+      font-family: inherit;
+      background: none;
+      border: none;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      height: 36px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--rule-bar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      height: 100%;
+    }
+
+    .brand-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-primary);
+      font-weight: 500;
+      height: 100%;
+    }
+
+    .dot-active {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--eyebrow-yesterday);
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      height: 100%;
+    }
+
+    .nav-link {
+      color: var(--ink-secondary);
+      height: 100%;
+      display: inline-flex;
+      align-items: center;
+      transition: color 150ms ease;
+    }
+
+    .nav-link:hover {
+      color: var(--ink-primary);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      height: 100%;
+    }
+
+    .topbar-action {
+      color: var(--ink-secondary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      transition: color 150ms ease;
+    }
+
+    .topbar-action:hover {
+      color: var(--ink-primary);
+    }
+
+    .user-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-primary);
+      font-size: 12px;
+    }
+
+    .avatar {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--avatar-bg);
+      color: var(--avatar-ink);
+      font-size: 10px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    /* Main Column */
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Greeting & AI Briefing */
+    .briefing-header {
+      margin-top: 32px;
+      margin-bottom: 44px;
+    }
+
+    .greeting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .greeting-title {
+      font-size: 28px;
+      line-height: 32px;
+      font-weight: 500;
+      color: var(--ink-greeting);
+      letter-spacing: -0.4px;
+    }
+
+    .greeting-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      animation: fadeIn 250ms ease 80ms forwards;
+    }
+
+    .pill-btn {
+      background: var(--chip-bg);
+      color: var(--ink-muted);
+      font-size: 11px;
+      font-weight: 400;
+      padding: 7px 13px;
+      border-radius: 20px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .pill-btn:hover {
+      color: var(--ink-primary);
+      background: #27272b;
+    }
+
+    .pill-btn .arrow {
+      display: inline-block;
+      transition: transform 150ms ease;
+    }
+
+    .pill-btn:hover .arrow {
+      transform: translate(2px, -2px);
+    }
+
+    .pill-btn.ai-primary {
+      color: var(--ink-primary);
+      border: 1px solid rgba(167, 147, 224, 0.25);
+    }
+
+    .briefing-box {
+      margin-top: 18px;
+      max-width: 780px;
+      opacity: 0;
+      animation: fadeIn 250ms ease 80ms forwards;
+    }
+
+    .briefing-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--eyebrow-yesterday);
+      margin-bottom: 8px;
+      letter-spacing: 0.02em;
+    }
+
+    .briefing-text {
+      font-size: 14px;
+      line-height: 22px;
+      font-weight: 400;
+      color: var(--ink-secondary);
+      min-height: 44px;
+    }
+
+    .briefing-text strong {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    .typing-cursor {
+      display: inline-block;
+      width: 6px;
+      height: 14px;
+      background: var(--eyebrow-yesterday);
+      vertical-align: -2px;
+      margin-left: 2px;
+      animation: blink 900ms step-end infinite;
+    }
+
+    .typing-cursor.done {
+      display: none;
+    }
+
+    /* Section Headers & Structure */
+    .section-block {
+      margin-top: 48px;
+    }
+
+    .section-eyebrow-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .section-title {
+      font-size: 18px;
+      line-height: 22px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.5px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .eyebrow.yesterday {
+      color: var(--eyebrow-yesterday);
+    }
+
+    .eyebrow.today {
+      color: var(--eyebrow-today);
+    }
+
+    .eyebrow-sq {
+      width: 7px;
+      height: 7px;
+      flex-shrink: 0;
+    }
+
+    .eyebrow.yesterday .eyebrow-sq {
+      background: var(--eyebrow-yesterday);
+    }
+
+    .eyebrow.today .eyebrow-sq {
+      background: var(--eyebrow-today);
+    }
+
+    /* Cards & Grids */
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 24px;
+      background: var(--canvas);
+      opacity: 0;
+      animation: fadeIn 300ms ease var(--delay, 200ms) forwards;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      gap: 12px;
+    }
+
+    .card-heading {
+      font-size: 15px;
+      line-height: 20px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.3px;
+    }
+
+    .card-sub-tag {
+      font-size: 11px;
+      color: var(--ink-meta);
+      font-weight: 400;
+    }
+
+    /* Rows */
+    .row-list {
+      list-style: none;
+    }
+
+    .row-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 0;
+      min-height: 54px;
+      border-bottom: 1px solid var(--rule-row);
+      cursor: pointer;
+      transition: border-color 150ms ease;
+    }
+
+    .row-item:hover {
+      border-bottom-color: var(--rule-strong);
+    }
+
+    .row-item:hover .row-title {
+      color: #ffffff;
+    }
+
+    .row-main {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .status-col {
+      width: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      transform: scale(0);
+      animation: dotPop 200ms ease var(--dot-delay, 260ms) forwards;
+    }
+
+    .dot.completed { background: var(--state-completed); }
+    .dot.progress { background: var(--state-progress); }
+    .dot.blocked { background: var(--state-blocked); }
+    .dot.risk { background: var(--state-risk); }
+    .dot.idle { background: var(--ink-idle); }
+
+    .ring-cyan {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid var(--eyebrow-today);
+      flex-shrink: 0;
+    }
+
+    .row-title-wrap {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .row-title {
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      transition: color 150ms ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-sub {
+      font-size: 12px;
+      color: var(--ink-meta);
+      margin-top: 2px;
+    }
+
+    .row-meta {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--ink-meta);
+    }
+
+    .meta-col {
+      min-width: 72px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .meta-col.left {
+      text-align: left;
+    }
+
+    .meta-col.wide {
+      min-width: 110px;
+    }
+
+    /* Highlighted "Needs You" row */
+    .row-item.needs-you {
+      position: relative;
+    }
+
+    .needs-you-tag {
+      font-size: 11px;
+      color: var(--eyebrow-yesterday);
+      background: rgba(167, 147, 224, 0.1);
+      padding: 2px 8px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+
+    /* Team Badges */
+    .team-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 500;
+      color: #ffffff;
+      padding: 2px 6px;
+      border-radius: 15px;
+      line-height: 14px;
+      min-width: 20px;
+      flex-shrink: 0;
+    }
+
+    .team-B { background: var(--team-b); }
+    .team-C { background: var(--team-c); }
+    .team-P { background: var(--team-p); color: #0e0e10; }
+    .team-M { background: var(--team-m); }
+    .team-D { background: var(--team-d); }
+    .team-E { background: var(--team-e); color: #0e0e10; }
+    .team-A { background: var(--team-a); }
+    .team-S { background: var(--team-s); }
+
+    /* Status & Priority Chips */
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--chip-bg);
+      color: var(--chip-ink);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+
+    .tri {
+      width: 0;
+      height: 0;
+      border-left: 3px solid transparent;
+      border-right: 3px solid transparent;
+      border-bottom: 5px solid currentColor;
+      display: inline-block;
+    }
+
+    .tri.high { color: var(--state-bug-high); }
+    .tri.med { color: var(--state-bug-med); }
+    .tri.low { color: var(--state-bug-low); }
+
+    .state-text {
+      font-size: 12px;
+      font-weight: 400;
+      white-space: nowrap;
+    }
+
+    .state-text.blocked { color: var(--state-blocked); }
+    .state-text.risk { color: var(--state-risk); }
+    .state-text.progress { color: var(--state-progress); }
+    .state-text.unassigned { color: var(--state-bug-med); }
+
+    /* View All Chip */
+    .view-all-btn {
+      margin-top: 16px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--chip-bg);
+      color: var(--chip-ink);
+      font-size: 12px;
+      padding: 5px 11px;
+      border-radius: 20px;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .view-all-btn:hover {
+      color: var(--ink-primary);
+      background: #27272b;
+    }
+
+    .view-all-btn .arrow-r {
+      display: inline-block;
+      transition: transform 150ms ease;
+    }
+
+    .view-all-btn:hover .arrow-r {
+      transform: translateX(3px);
+    }
+
+    .extra-row {
+      display: none;
+    }
+
+    .expanded .extra-row {
+      display: flex;
+    }
+
+    /* Needs Attention Ring SVG */
+    .attention-ring-svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .attention-ring-circle {
+      fill: none;
+      stroke: var(--eyebrow-today);
+      stroke-width: 2;
+      stroke-dasharray: 32;
+      stroke-dashoffset: 32;
+      transition: stroke-dashoffset 450ms ease;
+    }
+
+    .in-view .attention-ring-circle {
+      stroke-dashoffset: 0;
+    }
+
+    /* Filter Pills for Pending Work */
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .filter-pill {
+      font-size: 11px;
+      color: var(--ink-meta);
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: transparent;
+      border: 1px solid transparent;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .filter-pill:hover {
+      color: var(--ink-primary);
+    }
+
+    .filter-pill.active {
+      background: var(--chip-bg);
+      color: var(--ink-primary);
+    }
+
+    /* Weekly Progress Table */
+    .weekly-card {
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 24px;
+    }
+
+    .weekly-rule {
+      height: 1px;
+      background: var(--rule-strong);
+      margin: 14px 0 20px;
+      transform-origin: left;
+      transform: scaleX(0);
+      transition: transform 500ms ease;
+    }
+
+    .in-view .weekly-rule {
+      transform: scaleX(1);
+    }
+
+    .weekly-scroll {
+      overflow-x: auto;
+      padding-bottom: 6px;
+      scrollbar-width: thin;
+      scrollbar-color: #2a2a2e transparent;
+    }
+
+    .weekly-table {
+      width: 100%;
+      min-width: 820px;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .weekly-table th {
+      text-align: right;
+      font-weight: 400;
+      color: var(--ink-secondary);
+      padding: 8px 12px 12px;
+      border-bottom: 1px solid var(--rule-table);
+      white-space: nowrap;
+    }
+
+    .weekly-table th:first-child {
+      text-align: left;
+      color: var(--ink-meta);
+      padding-left: 0;
+      width: 240px;
+    }
+
+    .weekly-table td {
+      text-align: right;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--rule-table);
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .weekly-table td:first-child {
+      text-align: left;
+      padding-left: 0;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .weekly-table td.zero {
+      color: var(--ink-idle);
+    }
+
+    .weekly-table td.alert-val {
+      color: var(--state-risk);
+    }
+
+    .weekly-table td.good-val {
+      color: var(--state-completed);
+    }
+
+    /* Footer */
+    .footer-band {
+      height: 120px;
+    }
+
+    /* Slide-over Detail Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+      z-index: 40;
+    }
+
+    .drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 440px;
+      max-width: 100vw;
+      background: var(--surface-elevated);
+      border-left: 1px solid var(--rule-bar);
+      padding: 24px;
+      transform: translateX(100%);
+      transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--rule-row);
+      padding-bottom: 14px;
+    }
+
+    .drawer-type {
+      font-size: 11px;
+      color: var(--ink-meta);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .close-btn {
+      color: var(--ink-meta);
+      font-size: 18px;
+      line-height: 1;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+
+    .close-btn:hover {
+      color: var(--ink-primary);
+      background: var(--chip-bg);
+    }
+
+    .drawer-title {
+      font-size: 18px;
+      line-height: 24px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .drawer-meta-grid {
+      display: grid;
+      grid-template-columns: 100px 1fr;
+      gap: 10px 12px;
+      font-size: 13px;
+      padding: 14px 0;
+      border-top: 1px solid var(--rule-row);
+      border-bottom: 1px solid var(--rule-row);
+    }
+
+    .drawer-meta-label {
+      color: var(--ink-meta);
+    }
+
+    .drawer-meta-val {
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .drawer-body {
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink-secondary);
+    }
+
+    .drawer-actions {
+      margin-top: auto;
+      display: flex;
+      gap: 10px;
+    }
+
+    .drawer-btn {
+      flex: 1;
+      padding: 9px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--chip-bg);
+      color: var(--ink-primary);
+      transition: background 150ms ease;
+    }
+
+    .drawer-btn:hover {
+      background: #2b2b30;
+    }
+
+    .drawer-btn.primary {
+      background: var(--eyebrow-yesterday);
+      color: #0e0e10;
+    }
+
+    .drawer-btn.primary:hover {
+      background: #b9a8ea;
+    }
+
+    /* GodsEye AI Integrated Layer */
+    .ai-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.62);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 12vh;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+      z-index: 60;
+    }
+
+    .ai-modal-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .ai-layer {
+      width: 600px;
+      max-width: calc(100vw - 32px);
+      background: var(--surface-elevated);
+      border: 1px solid var(--rule-strong);
+      border-radius: 10px;
+      overflow: hidden;
+      transform: translateY(-8px);
+      transition: transform 180ms ease;
+    }
+
+    .ai-modal-backdrop.open .ai-layer {
+      transform: translateY(0);
+    }
+
+    .ai-input-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--rule-row);
+    }
+
+    .ai-input {
+      flex: 1;
+      background: none;
+      border: none;
+      outline: none;
+      color: var(--ink-primary);
+      font-family: var(--font);
+      font-size: 14px;
+    }
+
+    .ai-input::placeholder {
+      color: var(--ink-meta);
+    }
+
+    .ai-suggestions {
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-bottom: 1px solid var(--rule-row);
+    }
+
+    .ai-chip {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      background: var(--chip-bg);
+      padding: 5px 10px;
+      border-radius: 20px;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .ai-chip:hover {
+      color: var(--ink-primary);
+      background: #2a2a2f;
+    }
+
+    .ai-response {
+      padding: 16px 18px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-secondary);
+      min-height: 68px;
+    }
+
+    .ai-response strong {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    /* Keyframes */
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes dotPop {
+      from { transform: scale(0); }
+      to { transform: scale(1); }
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .two-col-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .topbar {
+        padding: 0 16px;
+      }
+      .nav-links {
+        display: none;
+      }
+      .container {
+        padding: 0 16px;
+      }
+      .greeting-title {
+        font-size: 24px;
+        line-height: 28px;
+      }
+      .row-meta {
+        gap: 10px;
+      }
+      .meta-col {
+        min-width: auto;
+      }
+      .meta-col.hide-sm {
+        display: none;
+      }
+      .card, .weekly-card {
+        padding: 18px 16px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .card, .greeting-pills, .briefing-box { opacity: 1; }
+      .dot { transform: scale(1); }
+      .weekly-rule { transform: scaleX(1); }
+      .attention-ring-circle { stroke-dashoffset: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Quiet App Navigation (no permanently visible search bar) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="#" class="brand-link">
+        <span class="dot-active" aria-hidden="true"></span>
+        <span>CEODesk</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#top" class="nav-link" style="color: var(--ink-primary);">Home</a>
+        <a href="#pending" class="nav-link">My work</a>
+        <a href="#yesterday" class="nav-link">Teams</a>
+        <a href="#attention" class="nav-link">Channels</a>
+        <a href="#planned" class="nav-link">Docs</a>
+        <a href="#weekly" class="nav-link">Reports</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <button class="topbar-action" id="openAiTop" type="button">GodsEye AI</button>
+      <button class="topbar-action" type="button" aria-label="Notifications">Notifications</button>
+      <div class="user-pill">
+        <span class="avatar" aria-hidden="true">A</span>
+        <span>Alex</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+
+    <!-- Greeting & Progressive AI Briefing -->
+    <section class="briefing-header" aria-label="Daily Briefing">
+      <div class="greeting-row">
+        <h1 class="greeting-title">Good Morning, Alex</h1>
+        <div class="greeting-pills">
+          <button class="pill-btn ai-primary" id="openAiPill" type="button">
+            GodsEye AI <span class="arrow">↗</span>
+          </button>
+          <button class="pill-btn" id="askAnythingPill" type="button">
+            Ask anything <span class="arrow">↗</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="briefing-box">
+        <div class="briefing-label">
+          <span class="dot-active" style="width:6px;height:6px;" aria-hidden="true"></span>
+          <span>GodsEye Briefing · 8:00 AM</span>
+        </div>
+        <p class="briefing-text" id="briefingText" data-full="Yesterday your teams closed 12 verified tasks and logged 8 EOD accomplishments, led by Backend and Core. Two items need your attention today: payment gateway timeouts have been open for 3 days, and the schema migration is blocked waiting on your sign-off. Three pending tasks are assigned directly to you.">
+          Yesterday your teams closed <strong>12 verified tasks</strong> and logged <strong>8 EOD accomplishments</strong>, led by Backend and Core. Two items need your attention today: <strong>payment gateway timeouts</strong> have been open for 3 days, and the <strong>schema migration</strong> is blocked waiting on your sign-off. Three pending tasks are assigned directly to you.
+        </p>
+      </div>
+    </section>
+
+    <!-- 1. YESTERDAY'S PROGRESS -->
+    <section class="section-block" id="yesterday" aria-labelledby="h-yesterday">
+      <div class="section-eyebrow-bar">
+        <h2 class="section-title" id="h-yesterday">Yesterday's progress</h2>
+        <span class="eyebrow yesterday"><span class="eyebrow-sq"></span>Yesterday</span>
+      </div>
+
+      <div class="two-col-grid">
+        <!-- Verified Tasks Completed -->
+        <div class="card" style="--delay: 180ms;">
+          <div class="card-header">
+            <h3 class="card-heading">Completed tasks</h3>
+            <span class="card-sub-tag">Verified in task system</span>
+          </div>
+          <ul class="row-list">
+            <li class="row-item" data-detail="Verified Task|Set up staging environment for payments service|Backend (B)|Maya Lin|Completed · 1h 15m|Verified in deployment pipeline. Staging mirrors production webhook routing and passed all 42 smoke tests.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot completed" style="--dot-delay:240ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Set up staging environment for payments service</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-B" title="Backend">B</span>
+                <span class="meta-col hide-sm">Maya Lin</span>
+                <span class="meta-col">1h 15m</span>
+              </div>
+            </li>
+            <li class="row-item" data-detail="Verified Task|Update API documentation for v2 endpoints|Core (C)|Devon Brooks|Completed · 2h 45m|OpenAPI spec merged to main and published to developer portal. Breaking auth headers documented.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot completed" style="--dot-delay:270ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Update API documentation for v2 endpoints</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-C" title="Core">C</span>
+                <span class="meta-col hide-sm">Devon Brooks</span>
+                <span class="meta-col">2h 45m</span>
+              </div>
+            </li>
+            <li class="row-item" data-detail="Verified Task|Fix memory leak in data processing pipeline|Platform (P)|Tariq Hassan|Completed · 3h 20m|Heap usage stabilized at 340MB under 4x load after closing orphaned stream buffers.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot completed" style="--dot-delay:300ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Fix memory leak in data processing pipeline</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-P" title="Platform">P</span>
+                <span class="meta-col hide-sm">Tariq Hassan</span>
+                <span class="meta-col">3h 20m</span>
+              </div>
+            </li>
+            <li class="row-item extra-row" data-detail="Verified Task|Implement rate limiting for public API|Security (S)|Elena Vance|Completed · 45m|Token bucket limiter active on all public routes at 120 req/min per key.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot completed"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Implement rate limiting for public API</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-S" title="Security">S</span>
+                <span class="meta-col hide-sm">Elena Vance</span>
+                <span class="meta-col">45m</span>
+              </div>
+            </li>
+          </ul>
+          <button class="view-all-btn" data-toggle-card type="button">
+            View all 12 <span class="arrow-r">→</span>
+          </button>
+        </div>
+
+        <!-- Self-Reported EOD Accomplishments -->
+        <div class="card" style="--delay: 240ms;">
+          <div class="card-header">
+            <h3 class="card-heading">Reported accomplishments</h3>
+            <span class="card-sub-tag">Self-reported in EOD</span>
+          </div>
+          <ul class="row-list">
+            <li class="row-item" data-detail="EOD Report|Optimize database query performance|Backend (B)|Samir Patel|Self-reported · EOD|Cut p95 checkout query from 480ms to 110ms by adding composite index on ledger_entries. Not yet linked to a ticket.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot idle" style="--dot-delay:280ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Optimize database query performance</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-B" title="Backend">B</span>
+                <span class="meta-col hide-sm">Samir Patel</span>
+                <span class="meta-col">EOD report</span>
+              </div>
+            </li>
+            <li class="row-item" data-detail="EOD Report|Improve onboarding flow conversion|Core (C)|Claire Wu|Self-reported · EOD|Shipped simplified workspace creation step; early cohort shows +11% completion.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot idle" style="--dot-delay:310ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Improve onboarding flow conversion</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-C" title="Core">C</span>
+                <span class="meta-col hide-sm">Claire Wu</span>
+                <span class="meta-col">EOD report</span>
+              </div>
+            </li>
+            <li class="row-item" data-detail="EOD Report|Reduce cloud infrastructure costs|Platform (P)|Jordan Lee|Self-reported · EOD|Rightsized idle staging clusters and moved cold logs to archival tier (~$1.4k/mo saved).">
+              <div class="row-main">
+                <span class="status-col"><span class="dot idle" style="--dot-delay:340ms"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Reduce cloud infrastructure costs</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-P" title="Platform">P</span>
+                <span class="meta-col hide-sm">Jordan Lee</span>
+                <span class="meta-col">EOD report</span>
+              </div>
+            </li>
+            <li class="row-item extra-row" data-detail="EOD Report|Launch new analytics dashboard|Mobile (M)|Nadia Okafor|Self-reported · EOD|Internal beta live for leadership review.">
+              <div class="row-main">
+                <span class="status-col"><span class="dot idle"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Launch new analytics dashboard</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="team-badge team-M" title="Mobile">M</span>
+                <span class="meta-col hide-sm">Nadia Okafor</span>
+                <span class="meta-col">EOD report</span>
+              </div>
+            </li>
+          </ul>
+          <button class="view-all-btn" data-toggle-card type="button">
+            View all 8 <span class="arrow-r">→</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. NEEDS ATTENTION -->
+    <section class="section-block scroll-reveal" id="attention" aria-labelledby="h-attention">
+      <div class="section-eyebrow-bar">
+        <h2 class="section-title" id="h-attention">Needs attention</h2>
+        <svg class="attention-ring-svg" viewBox="0 0 14 14" aria-hidden="true">
+          <circle class="attention-ring-circle" cx="7" cy="7" r="5" />
+        </svg>
+      </div>
+
+      <div class="card" style="--delay: 280ms;">
+        <ul class="row-list">
+          <li class="row-item" data-detail="Critical Bug|Fix payment gateway timeout errors|Backend (B)|Unassigned · Urgent|High severity · 3d 4h|2.1% of Stripe webhook callbacks are timing out during peak traffic. Needs immediate owner assignment.">
+            <div class="row-main">
+              <span class="status-col"><span class="ring-cyan"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Fix payment gateway timeout errors</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="chip"><span class="tri high"></span>High bug</span>
+              <span class="state-text unassigned hide-sm">No owner</span>
+              <span class="team-badge team-B">B</span>
+              <span class="meta-col">3d 4h</span>
+            </div>
+          </li>
+          <li class="row-item" data-detail="Blocked Task|Migrate customer data to new schema|Core (C)|Devon Brooks|Blocked · 2d 6h|Waiting on CEO sign-off for the 15-minute maintenance window scheduled for Thursday night.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot blocked" style="--dot-delay:320ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Migrate customer data to new schema</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text blocked">Blocked</span>
+              <span class="meta-col hide-sm">Devon Brooks</span>
+              <span class="team-badge team-C">C</span>
+              <span class="meta-col">2d 6h</span>
+            </div>
+          </li>
+          <li class="row-item" data-detail="At-Risk EOD Report|Complete feature flags implementation|Engineering (E)|Liam Chen|At Risk · EOD|Flag evaluation latency spiked in EU region; may miss Friday rollout without Platform support.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot risk" style="--dot-delay:350ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Complete feature flags implementation</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text risk">At Risk · EOD</span>
+              <span class="meta-col hide-sm">Liam Chen</span>
+              <span class="team-badge team-E">E</span>
+              <span class="meta-col">1d 8h</span>
+            </div>
+          </li>
+          <li class="row-item" data-detail="Critical Bug|Resolve memory leak in caching layer|Design/Infra (D)|Samir Patel|High severity · 4d 2h|Redis worker nodes restarting every 14 hours under sustained write bursts.">
+            <div class="row-main">
+              <span class="status-col"><span class="ring-cyan"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Resolve memory leak in caching layer</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="chip"><span class="tri high"></span>High bug</span>
+              <span class="meta-col hide-sm">Samir Patel</span>
+              <span class="team-badge team-D">D</span>
+              <span class="meta-col">4d 2h</span>
+            </div>
+          </li>
+          <li class="row-item extra-row" data-detail="Blocked Task|Integrate with third-party payment processor|Backend (B)|Maya Lin|Blocked · 1d 12h|Awaiting sandbox credentials from vendor compliance team.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot blocked"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Integrate with third-party payment processor</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text blocked">Blocked</span>
+              <span class="meta-col hide-sm">Maya Lin</span>
+              <span class="team-badge team-B">B</span>
+              <span class="meta-col">1d 12h</span>
+            </div>
+          </li>
+        </ul>
+        <button class="view-all-btn" data-toggle-card type="button">
+          View all 8 <span class="arrow-r">→</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. PENDING WORK -->
+    <section class="section-block" id="pending" aria-labelledby="h-pending">
+      <div class="section-eyebrow-bar">
+        <h2 class="section-title" id="h-pending">Pending work</h2>
+        <div class="filter-group" role="tablist" aria-label="Filter pending work">
+          <button class="filter-pill active" data-filter="all" type="button">All</button>
+          <button class="filter-pill" data-filter="mine" type="button">Needs you (3)</button>
+        </div>
+      </div>
+
+      <div class="card" style="--delay: 320ms;">
+        <ul class="row-list" id="pendingList">
+          <li class="row-item needs-you" data-owner="mine" data-detail="Pending Task · Assigned to You|Approve production payments failover plan|Backend (B) · Payments|Alex (You)|High · Due Today|Final sign-off required before Backend enables automated failover in US-East.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress" style="--dot-delay:340ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Approve production payments failover plan</div>
+                <div class="row-sub">Payments · In progress</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="needs-you-tag">Needs you</span>
+              <span class="chip"><span class="tri high"></span>High</span>
+              <span class="team-badge team-B">B</span>
+              <span class="avatar" title="Alex">A</span>
+              <span class="meta-col">Today</span>
+            </div>
+          </li>
+          <li class="row-item needs-you" data-owner="mine" data-detail="Pending Task · Assigned to You|Review API v2 enterprise pricing terms|Core (C) · API|Alex (You)|Medium · Tomorrow|Enterprise tier rate limits and overage clauses ready for founder review.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress" style="--dot-delay:370ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Review API v2 enterprise pricing terms</div>
+                <div class="row-sub">API · In review</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="needs-you-tag">Needs you</span>
+              <span class="chip"><span class="tri med"></span>Medium</span>
+              <span class="team-badge team-C">C</span>
+              <span class="avatar" title="Alex">A</span>
+              <span class="meta-col">Tomorrow</span>
+            </div>
+          </li>
+          <li class="row-item needs-you" data-owner="mine" data-detail="Pending Task · Assigned to You|Sign off on Q2 security audit scope|Security (S) · Platform|Alex (You)|Medium · Mar 15|SOC 2 Type II auditor scope document attached for approval.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot idle" style="--dot-delay:400ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Sign off on Q2 security audit scope</div>
+                <div class="row-sub">Platform · Todo</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="needs-you-tag">Needs you</span>
+              <span class="chip"><span class="tri med"></span>Medium</span>
+              <span class="team-badge team-S">S</span>
+              <span class="avatar" title="Alex">A</span>
+              <span class="meta-col">Mar 15</span>
+            </div>
+          </li>
+          <li class="row-item" data-owner="team" data-detail="Pending Task|Optimize slow database queries|Core (C) · Database|Samir Patel|High · Mar 16|Profiling top 5 reporting queries exceeding 1.2s execution time.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot idle" style="--dot-delay:430ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Optimize slow database queries</div>
+                <div class="row-sub">Database · Todo</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="chip"><span class="tri high"></span>High</span>
+              <span class="team-badge team-C">C</span>
+              <span class="avatar" title="Samir Patel">SP</span>
+              <span class="meta-col">Mar 16</span>
+            </div>
+          </li>
+          <li class="row-item extra-row" data-owner="team" data-detail="Pending Task|Refactor legacy service layer|Design/Infra (D) · Platform|Jordan Lee|High · Mar 18|Decoupling notification workers from the main monolith.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot idle"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Refactor legacy service layer</div>
+                <div class="row-sub">Platform · Todo</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="chip"><span class="tri high"></span>High</span>
+              <span class="team-badge team-D">D</span>
+              <span class="avatar" title="Jordan Lee">JL</span>
+              <span class="meta-col">Mar 18</span>
+            </div>
+          </li>
+        </ul>
+        <button class="view-all-btn" data-toggle-card type="button">
+          View all 16 <span class="arrow-r">→</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 4. PLANNED WORK -->
+    <section class="section-block" id="planned" aria-labelledby="h-planned">
+      <div class="section-eyebrow-bar">
+        <h2 class="section-title" id="h-planned">Planned work</h2>
+        <span class="eyebrow today"><span class="eyebrow-sq"></span>Today · from EOD reports</span>
+      </div>
+
+      <div class="card" style="--delay: 360ms;">
+        <ul class="row-list">
+          <li class="row-item" data-detail="Planned Today · EOD|Implement new caching strategy|Core (C)|Claire Wu|In Progress|Rolling out read-through cache for workspace summaries after yesterday's benchmarks.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress" style="--dot-delay:380ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Implement new caching strategy</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text progress hide-sm">In Progress</span>
+              <span class="meta-col">Claire Wu</span>
+              <span class="team-badge team-C">C</span>
+            </div>
+          </li>
+          <li class="row-item" data-detail="Planned Today · EOD|Refactor payment processing module|Backend (B)|Maya Lin|In Progress|Isolating retry logic to resolve the gateway timeout spikes.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress" style="--dot-delay:410ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Refactor payment processing module</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text progress hide-sm">In Progress</span>
+              <span class="meta-col">Maya Lin</span>
+              <span class="team-badge team-B">B</span>
+            </div>
+          </li>
+          <li class="row-item" data-detail="Planned Today · EOD|Build real-time collaboration features|Mobile (M)|Nadia Okafor|In Progress|Wiring WebSocket presence indicators into the mobile doc viewer.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress" style="--dot-delay:440ms"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Build real-time collaboration features</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text progress hide-sm">In Progress</span>
+              <span class="meta-col">Nadia Okafor</span>
+              <span class="team-badge team-M">M</span>
+            </div>
+          </li>
+          <li class="row-item extra-row" data-detail="Planned Today · EOD|Set up load testing infrastructure|Platform (P)|Tariq Hassan|In Progress|Simulating 5x peak concurrency on staging ahead of Friday release.">
+            <div class="row-main">
+              <span class="status-col"><span class="dot progress"></span></span>
+              <div class="row-title-wrap">
+                <div class="row-title">Set up load testing infrastructure</div>
+              </div>
+            </div>
+            <div class="row-meta">
+              <span class="state-text progress hide-sm">In Progress</span>
+              <span class="meta-col">Tariq Hassan</span>
+              <span class="team-badge team-P">P</span>
+            </div>
+          </li>
+        </ul>
+        <button class="view-all-btn" data-toggle-card type="button">
+          View all 12 <span class="arrow-r">→</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 5. WEEKLY PROGRESS -->
+    <section class="section-block scroll-reveal" id="weekly" aria-labelledby="h-weekly">
+      <div class="weekly-card">
+        <div class="section-eyebrow-bar" style="margin-bottom:0;">
+          <h2 class="section-title" id="h-weekly" style="font-size:15px;">Weekly progress</h2>
+          <span class="card-sub-tag">Rolling 7 days · by team</span>
+        </div>
+        <div class="weekly-rule" aria-hidden="true"></div>
+
+        <div class="weekly-scroll">
+          <table class="weekly-table">
+            <thead>
+              <tr>
+                <th>Category &amp; Team</th>
+                <th>Today</th>
+                <th>Yesterday</th>
+                <th>2d ago</th>
+                <th>3d ago</th>
+                <th>4d ago</th>
+                <th>5d ago</th>
+                <th>6d ago</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="team-badge team-B">B</span> Completed tasks</td>
+                <td class="good-val">2</td><td>3</td><td>1</td><td>4</td><td>2</td><td>3</td><td>1</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-C">C</span> Completed tasks</td>
+                <td class="good-val">3</td><td>2</td><td>4</td><td>1</td><td>3</td><td>2</td><td>4</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-P">P</span> Completed tasks</td>
+                <td class="good-val">2</td><td>3</td><td>1</td><td>4</td><td>2</td><td>3</td><td>1</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-E">E</span> Reported accomplishments</td>
+                <td>3</td><td>1</td><td>2</td><td>3</td><td>1</td><td>2</td><td>3</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-M">M</span> Reported accomplishments</td>
+                <td>1</td><td>4</td><td>2</td><td>3</td><td>1</td><td>4</td><td>2</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-B">B</span> Past blockers</td>
+                <td class="alert-val">1</td><td class="zero">0</td><td>2</td><td>1</td><td class="zero">0</td><td>1</td><td class="zero">0</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-E">E</span> At-risk EOD reports</td>
+                <td class="alert-val">1</td><td>1</td><td class="zero">0</td><td>1</td><td>1</td><td class="zero">0</td><td>1</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer-band" aria-hidden="true"></div>
+  </main>
+
+  <!-- Quiet Slide-over Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer" id="detailDrawer" aria-hidden="true">
+    <div class="drawer-top">
+      <span class="drawer-type" id="drawerType">Task</span>
+      <button class="close-btn" id="closeDrawer" type="button" aria-label="Close">×</button>
+    </div>
+    <h3 class="drawer-title" id="drawerTitle">Title</h3>
+    <div class="drawer-meta-grid">
+      <span class="drawer-meta-label">Team</span>
+      <span class="drawer-meta-val" id="drawerTeam">—</span>
+      <span class="drawer-meta-label">Owner</span>
+      <span class="drawer-meta-val" id="drawerOwner">—</span>
+      <span class="drawer-meta-label">Status</span>
+      <span class="drawer-meta-val" id="drawerStatus">—</span>
+    </div>
+    <p class="drawer-body" id="drawerBody"></p>
+    <div class="drawer-actions">
+      <button class="drawer-btn primary" id="drawerAskAi" type="button">Ask GodsEye</button>
+      <button class="drawer-btn" id="drawerDone" type="button">Acknowledge</button>
+    </div>
+  </aside>
+
+  <!-- Integrated GodsEye AI Layer -->
+  <div class="ai-modal-backdrop" id="aiBackdrop" aria-hidden="true">
+    <div class="ai-layer" role="dialog" aria-label="GodsEye AI">
+      <div class="ai-input-row">
+        <span class="dot-active" aria-hidden="true"></span>
+        <input type="text" class="ai-input" id="aiInput" placeholder="Ask GodsEye about yesterday, blockers, or any team..." autocomplete="off" />
+        <button class="close-btn" id="closeAi" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="ai-suggestions">
+        <button class="ai-chip" data-q="What is blocking Backend right now?" type="button">What is blocking Backend?</button>
+        <button class="ai-chip" data-q="Summarize what needs my sign-off today." type="button">What needs my sign-off?</button>
+        <button class="ai-chip" data-q="Compare verified tasks vs EOD reports this week." type="button">Verified vs EOD this week</button>
+      </div>
+      <div class="ai-response" id="aiResponse">
+        Ask anything across projects, EOD reports, and channels. Press <strong>Esc</strong> to return to Home.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // 1. Progressive typing for the AI briefing paragraph
+      const briefingEl = document.getElementById('briefingText');
+      const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (briefingEl && !prefersReduced) {
+        const fullHtml = briefingEl.innerHTML.trim();
+        const plain = briefingEl.getAttribute('data-full') || briefingEl.textContent.trim();
+        briefingEl.textContent = '';
+        const cursor = document.createElement('span');
+        cursor.className = 'typing-cursor';
+        briefingEl.appendChild(cursor);
+
+        let i = 0;
+        const step = () => {
+          if (i < plain.length) {
+            const chunk = plain.slice(i, i + 4);
+            cursor.insertAdjacentText('beforebegin', chunk);
+            i += 4;
+            setTimeout(step, 18);
+          } else {
+            briefingEl.innerHTML = fullHtml;
+          }
+        };
+        setTimeout(step, 180);
+      }
+
+      // 2. Scroll reveal for Needs Attention ring and Weekly Progress rule
+      const reveals = document.querySelectorAll('.scroll-reveal');
+      if ('IntersectionObserver' in window) {
+        const obs = new IntersectionObserver((entries) => {
+          entries.forEach((e) => {
+            if (e.isIntersecting) {
+              e.target.classList.add('in-view');
+              obs.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.15 });
+        reveals.forEach((el) => obs.observe(el));
+      } else {
+        reveals.forEach((el) => el.classList.add('in-view'));
+      }
+
+      // 3. Expand / collapse "View all" rows
+      document.querySelectorAll('[data-toggle-card]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.card');
+          const expanded = card.classList.toggle('expanded');
+          if (!btn.dataset.orig) btn.dataset.orig = btn.innerHTML;
+          btn.innerHTML = expanded ? 'Show less <span class="arrow-r">↑</span>' : btn.dataset.orig;
+        });
+      });
+
+      // 4. Filter Pending Work (All vs Needs you)
+      const filterBtns = document.querySelectorAll('.filter-pill');
+      const pendingRows = document.querySelectorAll('#pendingList .row-item');
+      filterBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          filterBtns.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const mode = btn.dataset.filter;
+          pendingRows.forEach((row) => {
+            if (mode === 'all') {
+              row.style.display = '';
+            } else {
+              row.style.display = row.dataset.owner === 'mine' ? 'flex' : 'none';
+            }
+          });
+        });
+      });
+
+      // 5. Slide-over Detail Drawer
+      const drawer = document.getElementById('detailDrawer');
+      const backdrop = document.getElementById('drawerBackdrop');
+      const closeDrawerBtn = document.getElementById('closeDrawer');
+      const drawerDoneBtn = document.getElementById('drawerDone');
+      const drawerAskAi = document.getElementById('drawerAskAi');
+      let currentTitle = '';
+
+      function openDrawer(raw) {
+        const [type, title, team, owner, status, body] = raw.split('|');
+        currentTitle = title;
+        document.getElementById('drawerType').textContent = type;
+        document.getElementById('drawerTitle').textContent = title;
+        document.getElementById('drawerTeam').textContent = team;
+        document.getElementById('drawerOwner').textContent = owner;
+        document.getElementById('drawerStatus').textContent = status;
+        document.getElementById('drawerBody').textContent = body;
+        drawer.classList.add('open');
+        backdrop.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+      }
+
+      function closeDrawer() {
+        drawer.classList.remove('open');
+        backdrop.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+      }
+
+      document.querySelectorAll('.row-item[data-detail]').forEach((row) => {
+        row.addEventListener('click', () => openDrawer(row.dataset.detail));
+      });
+      closeDrawerBtn.addEventListener('click', closeDrawer);
+      drawerDoneBtn.addEventListener('click', closeDrawer);
+      backdrop.addEventListener('click', closeDrawer);
+
+      // 6. Integrated GodsEye AI Layer
+      const aiBackdrop = document.getElementById('aiBackdrop');
+      const aiInput = document.getElementById('aiInput');
+      const aiResponse = document.getElementById('aiResponse');
+
+      function openAi(prefill) {
+        closeDrawer();
+        aiBackdrop.classList.add('open');
+        aiBackdrop.setAttribute('aria-hidden', 'false');
+        if (prefill) {
+          aiInput.value = prefill;
+          answerQuestion(prefill);
+        } else {
+          aiInput.value = '';
+        }
+        setTimeout(() => aiInput.focus(), 60);
+      }
+
+      function closeAi() {
+        aiBackdrop.classList.remove('open');
+        aiBackdrop.setAttribute('aria-hidden', 'true');
+      }
+
+      function answerQuestion(q) {
+        const lower = q.toLowerCase();
+        if (lower.includes('backend') || lower.includes('block')) {
+          aiResponse.innerHTML = '<strong>Backend (B)</strong> has two active blockers: the <strong>payment gateway timeout errors</strong> (unassigned, open 3d 4h) and third-party sandbox credentials (Maya Lin, 1d 12h).';
+        } else if (lower.includes('sign-off') || lower.includes('mine') || lower.includes('you')) {
+          aiResponse.innerHTML = 'Three items are waiting on you: <strong>Approve production payments failover plan</strong> (due today), <strong>Review API v2 enterprise pricing terms</strong> (tomorrow), and the <strong>Thursday schema migration window</strong>.';
+        } else if (lower.includes('week') || lower.includes('verified')) {
+          aiResponse.innerHTML = 'Over the last 7 days, teams completed <strong>51 verified tasks</strong> and logged <strong>29 EOD accomplishments</strong>. Core (C) and Backend (B) account for 62% of verified output.';
+        } else {
+          aiResponse.innerHTML = 'Reviewed across tasks, EOD reports, and channels for <strong>"' + q.replace(/</g, '&lt;') + '"</strong>: no additional blockers found beyond the 4 items surfaced in Needs attention.';
+        }
+      }
+
+      ['openAiTop', 'openAiPill', 'askAnythingPill'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', () => openAi(''));
+      });
+
+      drawerAskAi.addEventListener('click', () => openAi('Give me context on: ' + currentTitle));
+      document.getElementById('closeAi').addEventListener('click', closeAi);
+      aiBackdrop.addEventListener('click', (e) => { if (e.target === aiBackdrop) closeAi(); });
+
+      document.querySelectorAll('.ai-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          aiInput.value = chip.dataset.q;
+          answerQuestion(chip.dataset.q);
+        });
+      });
+
+      aiInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && aiInput.value.trim()) {
+          answerQuestion(aiInput.value.trim());
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeAi();
+          closeDrawer();
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          openAi('');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

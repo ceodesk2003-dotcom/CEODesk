@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en" style="color-scheme: dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0e10">
+<title>CEODesk — Home (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300..500&display=swap" rel="stylesheet">
+<style>
+  /* Palette from home-direction-a.html */
+  :root {
+    --canvas: #0e0e10;
+    --elevated: #141417;
+    --ink: #e6e6e6;
+    --ink-greeting: #dddddd;
+    --ink-secondary: #aaaaaa;
+    --ink-meta: #888888;
+    --ink-idle: #4b4b4e;
+    --rule: #202023;
+    --done: #5d9e7c;
+    --risk: #e0574f;
+    --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+    --nav-x: 80px;
+    --top: 120px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--canvas); color: var(--ink); font-family: var(--font); font-optical-sizing: auto; }
+  a { color: inherit; text-decoration: none; }
+  body { -webkit-font-smoothing: antialiased; min-height: 100vh; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; }
+  button, a { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 1px solid var(--ink-secondary); outline-offset: 4px; border-radius: 2px; }
+
+  /* ---------- Navigation ---------- */
+  .nav {
+    position: fixed; top: calc(var(--top) - 4px); left: var(--nav-x);
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  .nav a {
+    display: flex; align-items: center; min-height: 32px;
+    font-size: 17px; letter-spacing: -0.013em; color: var(--ink-meta);
+    transition: color .15s;
+  }
+  .nav a[aria-current="page"] { color: var(--ink); }
+  .nav .count { color: var(--ink-meta); margin-left: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+  .me {
+    position: fixed; left: var(--nav-x); bottom: 48px; text-align: left;
+  }
+  .me-trigger { display: block; text-align: left; }
+  .me-name { display: block; font-size: 15px; letter-spacing: -0.009em; color: var(--ink-meta); }
+  .me-ws { display: block; font-size: 13px; letter-spacing: -0.003em; color: var(--ink-meta); margin-top: 4px; }
+  .menu {
+    position: absolute; bottom: calc(100% + 16px); left: -14px; min-width: 220px;
+    background: var(--elevated); border-radius: 8px; padding: 8px 0;
+    opacity: 0; transform: translateY(4px); pointer-events: none;
+    transition: opacity .15s, transform .15s;
+  }
+  .menu.open { opacity: 1; transform: none; pointer-events: auto; }
+  .menu button {
+    display: flex; justify-content: space-between; width: 100%;
+    padding: 9px 14px; font-size: 14px; color: var(--ink-secondary); text-align: left;
+  }
+  .menu button:focus-visible { background: var(--rule); color: var(--ink); outline: none; }
+  .menu kbd { font: inherit; font-size: 12px; color: var(--ink-meta); }
+  .menu hr { border: 0; height: 1px; background: var(--rule); margin: 6px 0; }
+
+  /* ---------- Main ---------- */
+  main {
+    margin-left: 34vw; padding: var(--top) 80px 160px 0; max-width: calc(34vw + 680px);
+  }
+  .greeting {
+    font-size: 64px; line-height: 1.1; font-weight: 380; letter-spacing: -0.022em; text-wrap: balance;
+    color: var(--ink-greeting);
+    opacity: 0; transition: opacity .8s ease;
+  }
+  .greeting.in { opacity: 1; }
+
+  .briefing {
+    margin-top: 24px; max-width: 24em;
+    font-size: 27px; line-height: 1.44; font-weight: 380; letter-spacing: -0.021em; color: var(--ink-secondary);
+    text-wrap: pretty; cursor: default;
+    min-height: 1.45em;
+  }
+  .briefing strong { font-weight: 400; color: var(--ink); }
+  .caret {
+    display: inline-block; width: 2px; height: 1.05em; margin-left: 2px;
+    background: var(--ink-meta); vertical-align: -0.15em; animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .ask {
+    margin-top: 40px; max-width: 640px;
+    display: flex; align-items: baseline; gap: 14px;
+    opacity: 0; transition: opacity .6s;
+  }
+  .ask.in { opacity: 1; }
+  .ask label { font-size: 15px; letter-spacing: -0.009em; color: var(--ink-meta); white-space: nowrap; }
+  .ask input {
+    flex: 1; font-size: 17px; letter-spacing: -0.013em; padding: 8px 0; outline: none;
+    border-bottom: 1px solid var(--rule); transition: border-color .15s;
+  }
+  .ask input::placeholder { color: var(--ink-meta); }
+  .ask input:focus { border-color: var(--ink-meta); }
+  .answer {
+    max-width: 640px; margin-top: 24px; font-size: 17px; line-height: 1.6; letter-spacing: -0.013em; color: var(--ink-secondary); text-wrap: pretty;
+  }
+  .answer:empty { display: none; }
+
+  /* ---------- Sections ---------- */
+  section { margin-top: 112px; max-width: 680px; opacity: 0; transform: translateY(6px); transition: opacity .6s, transform .6s; }
+  section.in { opacity: 1; transform: none; }
+  section h2 { font-size: 15px; font-weight: 400; letter-spacing: -0.009em; color: var(--ink-meta); margin-bottom: 16px; }
+
+  .row {
+    display: grid; grid-template-columns: 12px 1fr auto; align-items: baseline; gap: 0 12px;
+    width: calc(100% + 56px); margin-left: -40px; padding: 12px 16px; border-radius: 6px;
+    text-align: left; transition: background .12s;
+  }
+  @media (hover: hover) {
+    .row:hover { background: var(--elevated); }
+    .nav a:hover, .me-trigger:hover .me-name, .more:hover, .drawer-close:hover { color: var(--ink); }
+    .menu button:hover { color: var(--ink); background: var(--rule); }
+  }
+  .mark { width: 6px; height: 6px; border-radius: 50%; transform: translateY(-2px); }
+  .mark.done { background: var(--done); }
+  .mark.reported { border: 1px solid var(--ink-meta); }
+  .mark.risk { background: var(--risk); }
+  .mark.plan { background: var(--ink-idle); }
+  .title { font-size: 17px; letter-spacing: -0.013em; color: var(--ink); line-height: 1.4; }
+  .meta { display: block; font-size: 14px; letter-spacing: -0.006em; color: var(--ink-meta); margin-top: 4px; }
+  .meta span + span { margin-left: 16px; }
+  .meta .bad { color: var(--risk); }
+  .side { font-size: 14px; letter-spacing: -0.006em; color: var(--ink-meta); white-space: nowrap; }
+  .more { margin-top: 8px; min-height: 32px; font-size: 14px; letter-spacing: -0.006em; color: var(--ink-meta); }
+
+  /* ---------- Drawer ---------- */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .scrim.open { opacity: 1; pointer-events: auto; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(480px, 100vw);
+    background: var(--elevated); padding: 72px 48px 48px;
+    transform: translateX(100%); transition: transform .25s cubic-bezier(.2,.8,.2,1); overflow-y: auto; overscroll-behavior: contain;
+  }
+  .drawer.open { transform: none; }
+  .drawer-close { position: absolute; top: 28px; right: 32px; font-size: 14px; color: var(--ink-meta); }
+  .drawer h3 { font-size: 24px; font-weight: 400; line-height: 1.3; letter-spacing: -0.019em; text-wrap: balance; }
+  .facts { margin-top: 32px; display: grid; grid-template-columns: 96px 1fr; gap: 14px 16px; font-size: 15px; }
+  .facts dt { color: var(--ink-meta); }
+  .facts dd { color: var(--ink-secondary); }
+  .facts dd.bad { color: var(--risk); }
+  .drawer p { margin-top: 32px; font-size: 16px; line-height: 1.6; color: var(--ink-secondary); }
+  .open-record {
+    margin-top: 40px; padding: 10px 18px; border-radius: 6px;
+    background: var(--ink); color: var(--canvas); font-size: 15px; font-weight: 500;
+  }
+  .open-record:hover { background: #ffffff; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 40px; transform: translate(-50%, 8px);
+    background: var(--elevated); color: var(--ink-secondary); font-size: 14px;
+    padding: 10px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* ---------- Smaller screens ---------- */
+  @media (max-width: 960px) {
+    :root { --nav-x: 32px; --top: 40px; }
+    body { display: flex; flex-direction: column; }
+    .nav { order: 1; } main { order: 2; } .me { order: 3; }
+    .nav { position: static; flex-direction: row; gap: 24px; padding: 32px 32px 0; flex-wrap: wrap; }
+    .nav a { font-size: 15px; min-height: 44px; }
+    .me { position: relative; left: 0; bottom: 0; padding: 96px 32px 48px; }
+    .menu { left: 18px; bottom: calc(100% - 80px); }
+    main { margin-left: 0; padding: 72px 32px 0; max-width: none; }
+    .greeting { font-size: 44px; }
+    .briefing { font-size: 22px; }
+    section { margin-top: 80px; }
+    .row { width: calc(100% + 32px); margin-left: -16px; }
+    .more, .me-trigger { min-height: 44px; }
+  }
+  @media (max-width: 520px) {
+    .greeting { font-size: 36px; }
+    .briefing { font-size: 20px; }
+    .row { grid-template-columns: 12px 1fr; }
+    .side { display: none; }
+    .ask { flex-direction: column; gap: 6px; }
+    .ask input { width: 100%; }
+    .drawer { padding: 64px 28px 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav" aria-label="Main">
+  <a href="#notifications" data-go="Notifications">Notifications<span class="count" aria-label="3 unread">3</span></a>
+  <a href="#teams" data-go="Teams">Teams</a>
+  <a href="#issues" data-go="Issues &amp; Tasks">Issues &amp; Tasks</a>
+</nav>
+
+<div class="me">
+  <button class="me-trigger" id="meTrigger" aria-haspopup="menu" aria-expanded="false">
+    <span class="me-name">Sunny</span>
+    <span class="me-ws">Acme Inc</span>
+  </button>
+  <div class="menu" id="menu" role="menu">
+    <button role="menuitem" data-go="Home">Home <kbd>G H</kbd></button>
+    <button role="menuitem" data-go="GodsEye">Ask GodsEye <kbd>/</kbd></button>
+    <button role="menuitem" data-go="Reports">Reports</button>
+    <button role="menuitem" data-go="Docs">Docs</button>
+    <hr>
+    <button role="menuitem" data-go="People">People</button>
+    <button role="menuitem" data-go="Workspace settings">Workspace settings</button>
+    <button role="menuitem" data-go="Switch workspace">Switch workspace</button>
+    <hr>
+    <button role="menuitem" data-go="Sign out">Sign out</button>
+  </div>
+</div>
+
+<main>
+  <h1 class="greeting" id="greeting">Hi Sunny,</h1>
+  <p class="briefing" id="briefing" aria-live="polite"></p>
+
+  <form class="ask" id="ask">
+    <label for="askInput">Ask GodsEye</label>
+    <input id="askInput" autocomplete="off" placeholder="What’s slowing the payments release?">
+  </form>
+  <div class="answer" id="answer" aria-live="polite"></div>
+
+  <section id="s1" aria-labelledby="h1y">
+    <h2 id="h1y">Yesterday</h2>
+    <div class="rows" data-group="yesterday"></div>
+  </section>
+
+  <section id="s2" aria-labelledby="h2n">
+    <h2 id="h2n">Needs you</h2>
+    <div class="rows" data-group="needs"></div>
+  </section>
+
+  <section id="s3" aria-labelledby="h3t">
+    <h2 id="h3t">Today</h2>
+    <div class="rows" data-group="today"></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <button class="drawer-close" id="dClose">Close</button>
+  <h3 id="dTitle"></h3>
+  <dl class="facts" id="dFacts"></dl>
+  <p id="dBody"></p>
+  <button class="open-record" id="dOpen">Open task</button>
+</aside>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+  // Sample content for the mockup only. The app fills these from issues and eod_reports.
+  const data = {
+    yesterday: {
+      items: [
+        { kind: 'done', title: 'Onboarding flow shipped', who: 'Maya Chen', team: 'Design', side: 'Task done',
+          facts: [['Status','Done'],['Owner','Maya Chen'],['Team','Design'],['Project','Onboarding'],['Finished','Yesterday, 5:42 pm']],
+          body: 'Closed after review. Three sub-tasks finished with it.', open: 'Open task' },
+        { kind: 'done', title: 'Invoice export to CSV', who: 'Rahul Mehta', team: 'Platform', side: 'Task done',
+          facts: [['Status','Done'],['Owner','Rahul Mehta'],['Team','Platform'],['Project','Billing'],['Finished','Yesterday, 3:10 pm']],
+          body: 'Merged and released to all workspaces.', open: 'Open task' },
+        { kind: 'reported', title: 'Closed two enterprise renewals', who: 'Arjun Rao', team: 'Sales', side: 'Reported',
+          facts: [['From','Arjun Rao’s report'],['Team','Sales'],['Status','On track'],['Date','Yesterday']],
+          body: '“Renewed Northwind and Globex for another year. Northwind wants SSO next quarter.”', open: 'Open report' },
+        { kind: 'reported', title: 'Interviewed four backend candidates', who: 'Priya Nair', team: 'Platform', side: 'Reported',
+          facts: [['From','Priya Nair’s report'],['Team','Platform'],['Status','On track'],['Date','Yesterday']],
+          body: '“Two strong candidates moving to the final round on Monday.”', open: 'Open report' },
+        { kind: 'done', title: 'Pricing page copy', who: 'Lena Park', team: 'Marketing', side: 'Task done',
+          facts: [['Status','Done'],['Owner','Lena Park'],['Team','Marketing'],['Finished','Yesterday, 11:05 am']],
+          body: 'Final copy approved and handed to design.', open: 'Open task' },
+      ],
+      more: 'and 9 more finished'
+    },
+    needs: {
+      items: [
+        { kind: 'risk', title: 'Payments release', who: 'Rahul Mehta', team: 'Platform', bad: 'Blocked', side: 'Waiting on you',
+          facts: [['Status','Blocked', true],['Owner','Rahul Mehta'],['Team','Platform'],['Priority','Urgent'],['Due','Today']],
+          body: 'Blocked until the refund rules are approved. You were asked to review them on Tuesday.', open: 'Open task' },
+        { kind: 'risk', title: 'API migration', who: 'Priya Nair', team: 'Platform', bad: 'At risk', side: 'From report',
+          facts: [['From','Priya Nair’s report'],['Status','At risk', true],['Team','Platform'],['Date','Yesterday']],
+          body: '“The old auth service still has two callers we didn’t know about. Friday is unlikely without another engineer.”', open: 'Open report' },
+        { kind: 'risk', title: 'Checkout fails on Safari', who: 'No owner', team: 'Web', bad: 'Critical bug', side: 'Unassigned',
+          facts: [['Severity','Critical', true],['Owner','No one yet'],['Team','Web'],['Reported','Today, 8:20 am']],
+          body: 'Customers on Safari 17 see a blank page after paying. Reported by support, four tickets so far.', open: 'Open task' },
+        { kind: 'plan', title: 'Q1 hiring plan', who: 'You', team: 'Leadership', side: 'Due today',
+          facts: [['Status','In progress'],['Owner','You'],['Team','Leadership'],['Due','Today']],
+          body: 'Needs headcount numbers for Platform and Sales before Friday’s board call.', open: 'Open task' },
+      ],
+      more: 'and 4 more waiting'
+    },
+    today: {
+      items: [
+        { kind: 'plan', title: 'Start the billing settings redesign', who: 'Maya Chen', team: 'Design', side: 'Planned',
+          facts: [['From','Maya Chen’s report'],['Team','Design'],['For','Today']],
+          body: '“Starting billing settings now that onboarding is out.”', open: 'Open report' },
+        { kind: 'plan', title: 'Finish API migration tests', who: 'Priya Nair', team: 'Platform', side: 'Planned',
+          facts: [['From','Priya Nair’s report'],['Team','Platform'],['For','Today']],
+          body: '“Writing tests for the two unknown callers, then a plan for Friday.”', open: 'Open report' },
+        { kind: 'plan', title: 'Three onboarding calls with new customers', who: 'Arjun Rao', team: 'Sales', side: 'Planned',
+          facts: [['From','Arjun Rao’s report'],['Team','Sales'],['For','Today']],
+          body: '“Three calls booked, all from last week’s webinar.”', open: 'Open report' },
+      ],
+      more: 'and 8 more people shared plans'
+    }
+  };
+
+  const briefing = [
+    { t: 'Fourteen tasks were finished yesterday, and Design shipped the onboarding flow. ' },
+    { t: 'Two things need you', strong: true },
+    { t: ': the payments release is waiting on your review, and Priya says the API migration is at risk.' },
+  ];
+
+  const $ = (s) => document.querySelector(s);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const esc = (s) => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  // Render rows
+  let flat = [];
+  for (const [group, { items, more }] of Object.entries(data)) {
+    const box = document.querySelector(`[data-group="${group}"]`);
+    box.innerHTML = items.map(it => {
+      const i = flat.push(it) - 1;
+      return `<button class="row" data-i="${i}">
+        <span class="mark ${it.kind}" aria-hidden="true"></span>
+        <span><span class="title">${esc(it.title)}</span>
+          <span class="meta">${it.bad ? `<span class="bad">${esc(it.bad)}</span>` : ''}<span>${esc(it.who)}</span><span>${esc(it.team)}</span></span></span>
+        <span class="side">${esc(it.side)}</span>
+      </button>`;
+    }).join('') + `<button class="more" data-go="the full list">${esc(more)}</button>`;
+  }
+
+  // Progressive reveal: blank, greeting, typed briefing, then the work
+  let skip = false; // a click or key press shows everything at once
+  const wait = (ms) => new Promise(r => setTimeout(r, reduce || skip ? 0 : ms));
+  const skipIntro = () => { skip = true; };
+  addEventListener('pointerdown', skipIntro, { once: true });
+  addEventListener('keydown', skipIntro, { once: true });
+  const fullBriefing = () => briefing.map(p => p.strong ? `<strong>${esc(p.t)}</strong>` : esc(p.t)).join('');
+  async function typeBriefing() {
+    const el = $('#briefing');
+    if (reduce || skip) { el.innerHTML = fullBriefing(); return; }
+    const caret = document.createElement('span'); caret.className = 'caret';
+    el.appendChild(caret);
+    for (const part of briefing) {
+      const node = part.strong ? document.createElement('strong') : document.createTextNode('');
+      el.insertBefore(node, caret);
+      for (const ch of part.t) {
+        if (skip) { el.innerHTML = fullBriefing(); return; }
+        node.textContent += ch;
+        await wait(ch === ',' || ch === '.' || ch === ':' ? 180 : 22);
+      }
+    }
+    await wait(600);
+    caret.remove();
+  }
+  (async () => {
+    await wait(500);
+    $('#greeting').classList.add('in');
+    await wait(700);
+    await typeBriefing();
+    $('#ask').classList.add('in');
+    for (const id of ['s1', 's2', 's3']) { await wait(220); $('#' + id).classList.add('in'); }
+  })();
+
+  // Drawer
+  const drawer = $('#drawer'), scrim = $('#scrim');
+  let lastFocus = null;
+  function openDrawer(it) {
+    lastFocus = document.activeElement;
+    $('#dTitle').textContent = it.title;
+    $('#dFacts').innerHTML = it.facts.map(([k, v, bad]) => `<dt>${esc(k)}</dt><dd class="${bad ? 'bad' : ''}">${esc(v)}</dd>`).join('');
+    $('#dBody').textContent = it.body;
+    $('#dOpen').textContent = it.open;
+    drawer.classList.add('open'); scrim.classList.add('open');
+    $('#dClose').focus();
+  }
+  function closeDrawer() {
+    drawer.classList.remove('open'); scrim.classList.remove('open');
+    lastFocus && lastFocus.focus();
+  }
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest('.row');
+    if (row) openDrawer(flat[+row.dataset.i]);
+  });
+  $('#dClose').onclick = closeDrawer;
+  scrim.onclick = closeDrawer;
+  $('#dOpen').onclick = () => toast(`In the app this opens the ${$('#dOpen').textContent.replace('Open ', '')}.`);
+
+  // Name menu
+  const menu = $('#menu'), trigger = $('#meTrigger');
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    const open = menu.classList.toggle('open');
+    trigger.setAttribute('aria-expanded', open);
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.me')) { menu.classList.remove('open'); trigger.setAttribute('aria-expanded', false); }
+  });
+
+  // Mock navigation
+  let t;
+  function toast(msg) {
+    const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+    clearTimeout(t); t = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+  document.addEventListener('click', (e) => {
+    const go = e.target.closest('[data-go]');
+    if (!go) return;
+    e.preventDefault();
+    const where = go.dataset.go;
+    menu.classList.remove('open');
+    if (where === 'Home') { window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); return; }
+    if (where === 'GodsEye') { $('#askInput').focus(); return; }
+    toast(`${where} is a separate screen in the app.`);
+  });
+
+  // GodsEye
+  $('#ask').onsubmit = async (e) => {
+    e.preventDefault();
+    const q = $('#askInput').value.trim();
+    if (!q) return;
+    const out = $('#answer');
+    out.textContent = '';
+    const a = 'The payments release is blocked on the refund rules, which are waiting for your review since Tuesday. Rahul has everything else ready, so approving them unblocks the release today.';
+    for (const ch of a) { out.textContent += ch; await wait(14); }
+  };
+
+  // Keyboard: Esc closes, / asks, G then H goes home
+  let g = false;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeDrawer(); menu.classList.remove('open'); return; }
+    if (e.target.matches('input')) return;
+    if (e.key === '/') { e.preventDefault(); $('#askInput').focus(); }
+    if (e.key === 'g') { g = true; setTimeout(() => g = false, 800); return; }
+    if (g && e.key === 'h') window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+  });
+</script>
+</body>
+</html>

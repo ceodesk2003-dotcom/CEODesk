@@ -2,10 +2,10 @@
 
 import React, { useState } from 'react';
 import { Box, Button, IconButton, Input, Option, Select, Typography } from '@mui/joy';
-import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { linearTokens } from '../../theme/linearTheme';
 import { ShimmerBox } from '../linear/ShimmerSkeleton';
+import TextButton from '../ui/TextButton';
 import { useToast } from '../../contexts/ToastContext';
 import {
   MAX_INVITE_ROWS,
@@ -24,8 +24,8 @@ const ROLE_LABELS: Record<InviteRole, string> = {
 };
 
 const headerSx = {
-  color: linearTokens.colors.textSecondary,
-  fontSize: linearTokens.typography.fontSize.mini,
+  color: linearTokens.colors.textTertiary,
+  fontSize: linearTokens.typography.fontSize.small,
 };
 
 type RowsProps = {
@@ -122,9 +122,9 @@ export function InviteRowsEditor({
               gap: { xs: 0.75, md: 1.25 },
               alignItems: 'center',
               // On phones the fields stack, so separate each person visually.
-              p: { xs: 1, md: 0 },
-              border: { xs: `1px solid ${linearTokens.colors.borderSubtle}`, md: 'none' },
-              borderRadius: { xs: linearTokens.radii.sm, md: 0 },
+              p: { xs: 1.25, md: 0 },
+              bgcolor: { xs: linearTokens.colors.active, md: 'transparent' },
+              borderRadius: { xs: linearTokens.radii.md, md: 0 },
             }}
           >
             <Input
@@ -213,25 +213,11 @@ export function InviteRowsEditor({
 
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          <Button
-            type="button"
-            size="sm"
-            variant="plain"
-            startDecorator={<AddRoundedIcon sx={{ fontSize: 15 }} />}
-            onClick={handleAdd}
-            disabled={disabled || atLimit}
-            sx={{
-              color: linearTokens.colors.textSecondary,
-              bgcolor: linearTokens.colors.subtle,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              fontSize: linearTokens.typography.fontSize.mini,
-              '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
-            }}
-          >
-            Add person
-          </Button>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-            {atLimit ? `Up to ${MAX_INVITE_ROWS} people at a time.` : 'Tip: paste a list of emails to add several at once.'}
+          <TextButton onClick={handleAdd} disabled={disabled || atLimit} sx={{ ml: -1, color: linearTokens.colors.textSecondary }}>
+            Add another person
+          </TextButton>
+          <Typography sx={{ fontSize: linearTokens.typography.fontSize.small, color: linearTokens.colors.textTertiary }}>
+            {atLimit ? `Up to ${MAX_INVITE_ROWS} people at a time.` : 'Or paste a list of emails.'}
           </Typography>
         </Box>
         {footerExtra}
@@ -286,10 +272,9 @@ export function InviteLinksList({ results }: { results: InviteResult[] }) {
     px: 1,
     flexShrink: 0,
     fontSize: linearTokens.typography.fontSize.micro,
-    color: linearTokens.colors.textPrimary,
-    bgcolor: linearTokens.colors.elevated,
-    border: `1px solid ${linearTokens.colors.borderMedium}`,
-    '&:hover': { bgcolor: linearTokens.colors.hover },
+    color: linearTokens.colors.textSecondary,
+    bgcolor: 'transparent',
+    '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
   };
 
   return (

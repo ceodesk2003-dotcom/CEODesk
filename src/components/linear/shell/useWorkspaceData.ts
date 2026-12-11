@@ -27,11 +27,15 @@ export function useWorkspaceData(workspaceId: string | undefined) {
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [projects, setProjects] = useState<any[]>([]);
   const [issues, setIssues] = useState<any[]>([]);
+  const [loadingIssues, setLoadingIssues] = useState(true);
+  // False while the list still comes from the saved copy; true once the live list arrives.
+  const [issuesFresh, setIssuesFresh] = useState(false);
   const [invitations, setInvitations] = useState<any[]>([]);
 
   useEffect(() => {
     if (!workspaceId) return;
     let current = true;
+    setIssuesFresh(false);
     const cached = getWorkspaceCache(workspaceId);
 
     if (cached.departments && cached.departments.length > 0) {
@@ -63,7 +67,10 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       .finally(() => current && setLoadingMembers(false));
 
     if (cached.projects) setProjects(cached.projects);
-    if (cached.issues) setIssues(cached.issues);
+    if (cached.issues) {
+      setIssues(cached.issues);
+      setLoadingIssues(false);
+    }
     if (cached.invitations) setInvitations(cached.invitations);
 
     const unsubProjects = subscribeToWorkspaceProjects(workspaceId, (projs) => {
@@ -75,6 +82,8 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       const list = iss || [];
       setWorkspaceCacheField(workspaceId, 'issues', list);
       setIssues(list);
+      setLoadingIssues(false);
+      setIssuesFresh(true);
     });
     const unsubInvites = subscribeToWorkspaceInvitations(workspaceId, (invs) => {
       const list = invs || [];
@@ -119,6 +128,8 @@ export function useWorkspaceData(workspaceId: string | undefined) {
     loadingMembers,
     projects,
     issues,
+    loadingIssues,
+    issuesFresh,
     invitations,
     removeIssue,
     refreshMembers,

@@ -1,168 +1,233 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Avatar,
-  Box,
-  Button,
-  Chip,
-  IconButton,
-  Input,
-  Modal,
-  ModalDialog,
-  Option,
-  Select,
-  Textarea,
-  Tooltip,
-  Typography,
-} from '@mui/joy';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Button, Modal, ModalDialog, Option, Select, Textarea, Typography } from '@mui/joy';
+import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { supabase } from '../../lib/supabaseClient';
 import {
   createNotification,
   deleteEodReport,
+  getEodReportsBetween,
+  getLatestEodReportDate,
+  getIssueStatusEvents,
+  getWorkspaceEodReports,
   submitEodReport,
-  subscribeToWorkspaceEodReports,
 } from '../../lib/supabaseService';
-import { ListRowsSkeleton } from './ShimmerSkeleton';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
+import { dateInTimeZone, localDate } from '../../lib/dates';
+import TextButton from '../ui/TextButton';
+import EmptyState from '../ui/EmptyState';
 
-const MOOD_META = {
-  on_track: {
-    id: 'on_track',
-    label: 'On Track',
-    color: linearTokens.colors.status.done.color,
-    bg: linearTokens.colors.status.done.bg,
-  },
-  at_risk: {
-    id: 'at_risk',
-    label: 'At Risk',
-    color: linearTokens.colors.status.todo.color,
-    bg: linearTokens.colors.status.todo.bg,
-  },
-  blocked: {
-    id: 'blocked',
-    label: 'Blocked',
-    color: linearTokens.colors.status.blocked.color,
-    bg: linearTokens.colors.status.blocked.bg,
-  },
-} as const;
+type Mood = 'on_track' | 'at_risk' | 'blocked';
+
+const MOODS: { id: Mood; label: string; color: string }[] = [
+  { id: 'on_track', label: 'On track', color: t.colors.textTertiary },
+  { id: 'at_risk', label: 'At risk', color: t.colors.warn },
+  { id: 'blocked', label: 'Blocked', color: t.colors.risk },
+];
+const moodOf = (m?: string) => MOODS.find((x) => x.id === m) || MOODS[0];
+
+/** Whole days between two YYYY-MM-DD dates (b − a). */
+function daysBetween(a: string, b: string) {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+}
+
+function dayLabel(day: string, today: string) {
+  const diff = daysBetween(day, today);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  const d = new Date(`${day}T12:00:00Z`);
+  return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * Reports and finished tasks for a span of days, kept live.
+ * Finished tasks come from recorded status changes (verified), not from what
+ * people wrote.
+ */
+function useWeek(workspaceId: string | undefined, from: string, to: string, timeZone: string) {
+  const [reports, setReports] = useState<any[]>([]);
+  const [events, setEvents] = useState<any[]>([]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const requestId = useRef(0);
+
+  const load = useCallback(async () => {
+    if (!workspaceId) return;
+    const id = ++requestId.current;
+    try {
+      // A day early and a day late, so local days at either end are complete.
+      const sinceIso = new Date(Date.parse(`${from}T00:00:00Z`) - 86400000).toISOString();
+      const untilIso = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86400000).toISOString();
+      const [list, ev] = await Promise.all([
+        getEodReportsBetween(workspaceId, from, to),
+        getIssueStatusEvents(workspaceId, sinceIso, untilIso),
+      ]);
+      if (id !== requestId.current) return;
+      setReports(list);
+      setEvents(
+        ev.filter((e: any) => {
+          if (e.to_status !== 'done') return false;
+          const day = dateInTimeZone(new Date(e.created_at), timeZone);
+          return day >= from && day <= to;
+        })
+      );
+      setStatus('ready');
+    } catch {
+      if (id !== requestId.current) return;
+      setStatus((prev) => (prev === 'ready' ? 'ready' : 'error'));
+    }
+  }, [workspaceId, from, to, timeZone]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    setStatus('loading');
+    load();
+    const channel = supabase
+      .channel(`eod-week-${workspaceId}-${from}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'eod_reports', filter: `workspace_id=eq.${workspaceId}` },
+        () => load()
+      )
+      .subscribe();
+    return () => {
+      requestId.current++;
+      supabase.removeChannel(channel);
+    };
+  }, [workspaceId, from, load]);
+
+  return { reports, setReports, events, status, reload: load };
+}
 
 export default function EodReportsView({
   departments = [],
   members = [],
+  issues = [],
+  onOpenIssue,
   highlightSnippet = null,
   onHighlightShown,
 }: {
   departments?: any[];
   members?: any[];
+  /** Tasks this person may see; finished ones are shown per day. */
+  issues?: any[];
+  onOpenIssue?: (issueId: string) => void;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
 }) {
-  const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
   const toast = useToast();
-  const [reports, setReports] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const uid = currentUser?.uid || currentUser?.id;
+  const isManager = Boolean(capabilities?.isManager);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  // The person's own calendar day, not the UTC day.
+  const todayStr = useMemo(() => localDate(timeZone), [timeZone]);
+  const [weeksBack, setWeeksBack] = useState(0);
+  const to = useMemo(() => localDate(timeZone, -7 * weeksBack), [timeZone, weeksBack]);
+  const from = useMemo(() => localDate(timeZone, -7 * weeksBack - 6), [timeZone, weeksBack]);
+  const { reports, setReports, events, status, reload } = useWeek(currentWorkspace?.id, from, to, timeZone);
+
+  const [teamFilter, setTeamFilter] = useState<string>('all');
   const [doneSummary, setDoneSummary] = useState('');
   const [nextSummary, setNextSummary] = useState('');
   const [blockers, setBlockers] = useState('');
-  const [mood, setMood] = useState<'on_track' | 'at_risk' | 'blocked'>('on_track');
+  const [mood, setMood] = useState<Mood>('on_track');
   const [editingReport, setEditingReport] = useState<any | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [reportToDelete, setReportToDelete] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
-  const [teamFilter, setTeamFilter] = useState<string>('all');
-  const highlightedEodRef = useRef<HTMLDivElement | null>(null);
+  const highlightedRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Today's own report, looked up separately so it is known on any week.
+  const [myTodayReport, setMyTodayReport] = useState<any | null>(null);
   useEffect(() => {
-    if (!highlightSnippet || reports.length === 0) return;
-    const hasMatchInToday = reports.some(
-      (r) =>
-        r.report_date === todayStr &&
-        matchesHighlightSnippet(
-          [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
-          highlightSnippet
-        )
-    );
-    if (!hasMatchInToday) {
-      setDateScope('all');
+    if (weeksBack === 0) {
+      setMyTodayReport(reports.find((r) => r.user_id === uid && r.report_date === todayStr) || null);
     }
-    const t = setTimeout(() => {
-      if (highlightedEodRef.current) {
-        highlightedEodRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        onHighlightShown?.();
-      }
-    }, 80);
-    return () => clearTimeout(t);
-  }, [highlightSnippet, reports, todayStr, dateScope, onHighlightShown]);
-
-  const uid = currentUser?.uid || currentUser?.id;
-  const isManagerView = Boolean(capabilities?.canManageWorkspace);
-
-  useEffect(() => {
-    if (!currentWorkspace?.id) return;
-    setLoading(true);
-    const unsub = subscribeToWorkspaceEodReports(currentWorkspace.id, (data) => {
-      setReports(data || []);
-      setLoading(false);
-    });
-    return () => {
-      if (unsub) unsub();
-    };
-  }, [currentWorkspace?.id]);
-
-  // Pre-fill today's EOD if already submitted
-  const myTodayReport = useMemo(
-    () => reports.find((r) => r.user_id === uid && r.report_date === todayStr),
-    [reports, uid, todayStr]
-  );
-
-  useEffect(() => {
-    if (myTodayReport && !doneSummary) {
-      setDoneSummary(myTodayReport.done_summary || '');
-      setNextSummary(myTodayReport.next_summary || '');
-      setBlockers(myTodayReport.blockers || '');
-      if (myTodayReport.mood && MOOD_META[myTodayReport.mood as keyof typeof MOOD_META]) {
-        setMood(myTodayReport.mood);
-      }
-    }
-  }, [myTodayReport]);
+  }, [reports, uid, todayStr, weeksBack]);
 
   const memberMap = useMemo(() => {
     const map: Record<string, any> = {};
-    members.forEach((m) => {
-      map[m.uid] = m;
-    });
+    members.forEach((m) => (map[m.uid] = m));
     return map;
   }, [members]);
-
   const deptMap = useMemo(() => {
     const map: Record<string, any> = {};
-    departments.forEach((d) => {
-      map[d.id] = d;
-    });
+    departments.forEach((d) => (map[d.id] = d));
     return map;
   }, [departments]);
+  const issueMap = useMemo(() => {
+    const map: Record<string, any> = {};
+    issues.forEach((i) => (map[i.id] = i));
+    return map;
+  }, [issues]);
+
+  // A report GodsEye pointed to may be in an earlier week: go to that week.
+  useEffect(() => {
+    if (!highlightSnippet || !currentWorkspace?.id) return;
+    let cancelled = false;
+    getWorkspaceEodReports(currentWorkspace.id).then((recent) => {
+      if (cancelled) return;
+      const hit = recent.find((r: any) =>
+        matchesHighlightSnippet([r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '), highlightSnippet)
+      );
+      if (hit?.report_date) setWeeksBack(Math.max(0, Math.floor(daysBetween(hit.report_date, todayStr) / 7)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [highlightSnippet, currentWorkspace?.id, todayStr]);
+
+  useEffect(() => {
+    if (!highlightSnippet || status !== 'ready') return;
+    const timer = setTimeout(() => {
+      if (highlightedRef.current) {
+        highlightedRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        onHighlightShown?.();
+      }
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [highlightSnippet, status, reports, onHighlightShown]);
+
+  const fillComposer = (r: any | null) => {
+    setDoneSummary(r?.done_summary || '');
+    setNextSummary(r?.next_summary || '');
+    setBlockers(r?.blockers || '');
+    setMood((r?.mood as Mood) || 'on_track');
+  };
+
+  const startEdit = (report: any) => {
+    setEditingReport(report);
+    fillComposer(report);
+    setComposerOpen(true);
+    if (weeksBack !== 0 && report.report_date === todayStr) setWeeksBack(0);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const closeComposer = () => {
+    setEditingReport(null);
+    setComposerOpen(false);
+    fillComposer(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentWorkspace?.id || !uid || !doneSummary.trim() || submitting) return;
     setSubmitting(true);
-    setSavedNotice(false);
     try {
       const me = memberMap[uid];
       const targetDate = editingReport?.report_date || todayStr;
       const saved = await submitEodReport({
         workspaceId: currentWorkspace.id,
         userId: uid,
-        departmentId: me?.departmentId || me?.departmentIds?.[0] || null,
+        departmentId: editingReport?.department_id || me?.departmentId || me?.departmentIds?.[0] || null,
         reportDate: targetDate,
         doneSummary,
         nextSummary,
@@ -170,505 +235,444 @@ export default function EodReportsView({
         mood,
       });
       if (saved) {
-        setReports((prev) => {
-          const filtered = prev.filter(
-            (r) => r.id !== saved.id && !(r.user_id === saved.user_id && r.report_date === saved.report_date)
-          );
-          return [saved, ...filtered];
-        });
+        setReports((prev) => [
+          saved,
+          ...prev.filter((r) => r.id !== saved.id && !(r.user_id === saved.user_id && r.report_date === saved.report_date)),
+        ]);
+        if (saved.report_date === todayStr) setMyTodayReport(saved);
       }
       if (mood === 'blocked' || mood === 'at_risk') {
         const actorName = currentUser?.name || currentUser?.email || 'Team member';
-        const statusLabel = mood === 'blocked' ? 'Blocked' : 'At Risk';
-        const managers = members.filter((m) => m.role === 'ceo' || m.role === 'admin');
+        const statusLabel = mood === 'blocked' ? 'blocked' : 'at risk';
+        const managers = members.filter((m) => (m.role === 'ceo' || m.role === 'admin') && m.uid !== uid);
         for (const mgr of managers) {
           createNotification({
             workspaceId: currentWorkspace.id,
             userId: mgr.uid,
             actorId: uid,
             type: 'eod_alert',
-            title: `${actorName} submitted an ${statusLabel} EOD`,
+            title: `${actorName} is ${statusLabel}`,
             body: blockers.trim() || doneSummary.trim(),
             targetView: 'eod',
             targetId: saved?.id || null,
           }).catch(console.error);
         }
       }
-      setEditingReport(null);
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2500);
+      toast.success(editingReport ? 'Update saved.' : 'Update sent.');
+      closeComposer();
     } catch (err) {
-      toast.error(err, "Couldn't submit your report. Your text is still here.");
+      toast.error(err, "Couldn't save your update. Your text is still here.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleStartEdit = (report: any) => {
-    setEditingReport(report);
-    setDoneSummary(report.done_summary || '');
-    setNextSummary(report.next_summary || '');
-    setBlockers(report.blockers || '');
-    setMood((report.mood as 'on_track' | 'at_risk' | 'blocked') || 'on_track');
-  };
-
-  const handleCancelEdit = () => {
-    setEditingReport(null);
-    if (myTodayReport) {
-      setDoneSummary(myTodayReport.done_summary || '');
-      setNextSummary(myTodayReport.next_summary || '');
-      setBlockers(myTodayReport.blockers || '');
-      setMood((myTodayReport.mood as 'on_track' | 'at_risk' | 'blocked') || 'on_track');
-    } else {
-      setDoneSummary('');
-      setNextSummary('');
-      setBlockers('');
-      setMood('on_track');
-    }
-  };
-
-  const confirmDeleteReport = async () => {
+  const confirmDelete = async () => {
     if (!reportToDelete?.id || deleting) return;
     setDeleting(true);
     try {
       const deletedId = reportToDelete.id;
       await deleteEodReport(deletedId);
       setReports((prev) => prev.filter((r) => r.id !== deletedId));
-      if (editingReport?.id === deletedId || myTodayReport?.id === deletedId) {
-        setEditingReport(null);
-        setDoneSummary('');
-        setNextSummary('');
-        setBlockers('');
-        setMood('on_track');
-      }
+      if (myTodayReport?.id === deletedId) setMyTodayReport(null);
+      if (editingReport?.id === deletedId) closeComposer();
       setReportToDelete(null);
-      toast.success('Report deleted.');
+      toast.success('Update deleted.');
     } catch (err) {
-      toast.error(err, "Couldn't delete the report.");
+      toast.error(err, "Couldn't delete the update.");
     } finally {
       setDeleting(false);
     }
   };
 
-  const visibleDeptIds = useMemo(
-    () => new Set(departments.map((d) => d.id)),
-    [departments]
+  // Everyone except managers sees reports from their own teams, and their own.
+  const visibleDeptIds = useMemo(() => new Set(departments.map((d) => d.id)), [departments]);
+  const visibleReports = useMemo(
+    () =>
+      reports.filter((r) => {
+        if (!isManager && r.user_id !== uid && (!r.department_id || !visibleDeptIds.has(r.department_id))) return false;
+        if (teamFilter !== 'all' && r.department_id !== teamFilter) return false;
+        return true;
+      }),
+    [reports, isManager, uid, visibleDeptIds, teamFilter]
   );
-  // Everyone except managers sees only reports from their own teams (and their own).
-  const isAdminScoped = !capabilities?.isManager;
 
-  const visibleReports = useMemo(() => {
-    return reports.filter((r) => {
-      if (isAdminScoped && r.user_id !== uid) {
-        // Only reports from teams this person belongs to
-        if (!r.department_id || !visibleDeptIds.has(r.department_id)) {
-          return false;
-        }
-      }
-      if (dateScope === 'today' && r.report_date !== todayStr) return false;
-      if (teamFilter !== 'all' && r.department_id !== teamFilter) return false;
-      return true;
+  // Finished tasks per day: recorded status changes, plus completion times on tasks
+  // (for work finished before history was kept). Only tasks this person can see.
+  const finished = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { day: string; issue: any }[] = [];
+    const add = (issueId: string, day: string) => {
+      const issue = issueMap[issueId];
+      if (!issue) return;
+      if (teamFilter !== 'all' && issue.department_id !== teamFilter) return;
+      const key = `${issueId}:${day}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ day, issue });
+    };
+    events.forEach((e) => add(e.issue_id, dateInTimeZone(new Date(e.created_at), timeZone)));
+    issues.forEach((i) => {
+      if (i.status !== 'done' || !i.completed_at) return;
+      const day = dateInTimeZone(new Date(i.completed_at), timeZone);
+      if (day >= from && day <= to) add(i.id, day);
     });
-  }, [reports, dateScope, todayStr, teamFilter, isAdminScoped, uid, visibleDeptIds]);
+    return out;
+  }, [events, issues, issueMap, teamFilter, timeZone, from, to]);
+
+  const days = useMemo(() => {
+    const list: string[] = [];
+    for (let k = 0; k < 7; k++) {
+      const d = localDate(timeZone, -7 * weeksBack - k);
+      if (d <= todayStr) list.push(d);
+    }
+    return list
+      .map((day) => {
+        const dayReports = visibleReports.filter((r) => r.report_date === day);
+        const dayDone = finished.filter((f) => f.day === day);
+        const teamIds = Array.from(
+          new Set([...dayReports.map((r) => r.department_id || ''), ...dayDone.map((f) => f.issue.department_id || '')])
+        ).sort((a, b) => (deptMap[a]?.name || '~').localeCompare(deptMap[b]?.name || '~'));
+        return {
+          day,
+          reportCount: dayReports.length,
+          doneCount: dayDone.length,
+          teams: teamIds.map((id) => ({
+            id,
+            name: id ? deptMap[id]?.name || 'Other team' : 'No team',
+            reports: dayReports
+              .filter((r) => (r.department_id || '') === id)
+              .sort((a, b) => (a.user_id === uid ? -1 : b.user_id === uid ? 1 : 0)),
+            done: dayDone.filter((f) => (f.issue.department_id || '') === id),
+          })),
+        };
+      })
+      .filter((d) => d.reportCount > 0 || d.doneCount > 0);
+  }, [timeZone, weeksBack, todayStr, visibleReports, finished, deptMap, uid]);
+
+  const showComposer = composerOpen || (weeksBack === 0 && !myTodayReport);
+  const labelSx = {
+    display: 'block',
+    mb: 0.5,
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    color: t.colors.textTertiary,
+  };
+  const fieldSx = {
+    ...quietFieldSx,
+    ml: 0,
+    px: 1.5,
+    py: 1,
+    bgcolor: t.colors.subtle,
+    fontSize: t.typography.fontSize.regular,
+    lineHeight: t.typography.lineHeight.body,
+    '--Textarea-focusedThickness': '0px',
+    '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+  };
+  // An empty week isn't a dead end: on arrival, open the latest week that has
+  // updates and say so, instead of making people page back to find them.
+  const [jumpedFrom, setJumpedFrom] = useState<string | null>(null);
+  const triedJump = useRef(false);
+  useEffect(() => {
+    if (triedJump.current || status !== 'ready' || weeksBack !== 0 || teamFilter !== 'all' || days.length > 0 || !currentWorkspace?.id) return;
+    triedJump.current = true;
+    getLatestEodReportDate(currentWorkspace.id, from).then((latest) => {
+      if (!latest) return;
+      setWeeksBack(Math.max(1, Math.floor(daysBetween(latest, todayStr) / 7)));
+      setJumpedFrom(latest);
+    });
+  }, [status, weeksBack, teamFilter, days.length, currentWorkspace?.id, from, todayStr]);
+
+  const weekLabel =
+    weeksBack === 0
+      ? 'This week'
+      : `${new Date(`${from}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })} to ${new Date(`${to}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 
   return (
-    <Box
-      sx={{
-        flex: 1,
-        overflowY: 'auto',
-        p: { xs: 2, md: 3 },
-        bgcolor: linearTokens.colors.canvas,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 3,
-      }}
-    >
-      {/* Minimal EOD Composer */}
-      <Box
-        component="form"
-        onSubmit={handleSubmit}
-        sx={{
-          maxWidth: 760,
-          width: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 1.5,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
-          <Box>
-            <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-              End-of-Day Update
+    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 }, pb: 12 }}>
+      <Box sx={{ maxWidth: 760 }}>
+        <Typography
+          component="h1"
+          sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}
+        >
+          Reports
+        </Typography>
+
+        {/* Your update */}
+        {weeksBack === 0 && !showComposer && myTodayReport && (
+          <Box sx={{ mt: 1, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
+            <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
+              You sent today’s update.
             </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-              Share what you shipped today, what's next, and any blockers.
-            </Typography>
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            {(['on_track', 'at_risk', 'blocked'] as const).map((m) => {
-              const token = MOOD_META[m];
-              const active = mood === m;
-              return (
-                <Button
-                  key={m}
-                  size="sm"
-                  variant="plain"
-                  onClick={() => setMood(m)}
-                  sx={{
-                    minHeight: 26,
-                    px: 1.25,
-                    fontSize: linearTokens.typography.fontSize.micro,
-                    color: active ? token.color : linearTokens.colors.textTertiary,
-                    bgcolor: active ? token.bg : 'transparent',
-                    fontWeight: active ? 600 : 400,
-                    '&:hover': { bgcolor: active ? token.bg : linearTokens.colors.hover },
-                  }}
-                >
-                  {token.label}
-                </Button>
-              );
-            })}
-          </Box>
-        </Box>
-
-        <Textarea
-          minRows={2}
-          maxRows={5}
-          placeholder="Done today... (e.g. Fixed auth redirect bug, shipped #ERR-101)"
-          value={doneSummary}
-          onChange={(e) => setDoneSummary(e.target.value)}
-          required
-          sx={{
-            bgcolor: linearTokens.colors.subtle,
-            borderColor: linearTokens.colors.borderSubtle,
-            color: linearTokens.colors.textPrimary,
-            fontSize: linearTokens.typography.fontSize.small,
-          }}
-        />
-
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
-          <Input
-            size="sm"
-            placeholder="Next tomorrow (optional)"
-            value={nextSummary}
-            onChange={(e) => setNextSummary(e.target.value)}
-            sx={{
-              bgcolor: linearTokens.colors.subtle,
-              borderColor: linearTokens.colors.borderSubtle,
-              color: linearTokens.colors.textSecondary,
-              fontSize: linearTokens.typography.fontSize.small,
-            }}
-          />
-          <Input
-            size="sm"
-            placeholder="Blockers (optional)"
-            value={blockers}
-            onChange={(e) => setBlockers(e.target.value)}
-            sx={{
-              bgcolor: linearTokens.colors.subtle,
-              borderColor: linearTokens.colors.borderSubtle,
-              color: linearTokens.colors.textSecondary,
-              fontSize: linearTokens.typography.fontSize.small,
-            }}
-          />
-        </Box>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.status.done.color }}>
-            {savedNotice ? 'EOD saved and visible to managers.' : editingReport ? `Editing EOD for ${editingReport.report_date}` : ''}
-          </Typography>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            {editingReport && (
-              <Button
-                size="sm"
-                variant="plain"
-                onClick={handleCancelEdit}
-                sx={{
-                  bgcolor: 'transparent',
-                  color: linearTokens.colors.textPrimary,
-                  '&:hover': { bgcolor: linearTokens.colors.hover },
-                }}
-              >
-                Cancel
-              </Button>
-            )}
-            <Button
-              size="sm"
-              type="submit"
-              disabled={!doneSummary.trim() || submitting}
-              sx={{
-                ...primaryButtonSx,
-              }}
-            >
-              {submitting ? 'Saving...' : editingReport ? 'Update EOD' : myTodayReport ? "Update Today's EOD" : 'Submit EOD'}
-            </Button>
-          </Box>
-        </Box>
-      </Box>
-
-      {/* Team EOD Feed */}
-      <Box sx={{ maxWidth: 760, width: '100%', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
-          <Typography level="title-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-            {isManagerView ? 'Team EOD Reports' : 'Recent EOD Reports'} ({visibleReports.length})
-          </Typography>
-
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              {(['today', 'all'] as const).map((scope) => (
-                <Button
-                  key={scope}
-                  size="sm"
-                  variant="plain"
-                  onClick={() => setDateScope(scope)}
-                  sx={{
-                    minHeight: 24,
-                    px: 1.25,
-                    fontSize: linearTokens.typography.fontSize.micro,
-                    color: dateScope === scope ? linearTokens.colors.textPrimary : linearTokens.colors.textTertiary,
-                    bgcolor: dateScope === scope ? linearTokens.colors.active : 'transparent',
-                    '&:hover': { bgcolor: linearTokens.colors.hover },
-                  }}
-                >
-                  {scope === 'today' ? 'Today' : 'All Recent'}
-                </Button>
-              ))}
-            </Box>
-
-            {departments.length > 0 && (
-              <Select
-                size="sm"
-                value={teamFilter}
-                onChange={(_, val) => setTeamFilter((val as string) || 'all')}
-                sx={{
-                  minWidth: 120,
-                  bgcolor: linearTokens.colors.subtle,
-                  borderColor: linearTokens.colors.borderSubtle,
-                  color: linearTokens.colors.textSecondary,
-                  fontSize: linearTokens.typography.fontSize.micro,
-                }}
-              >
-                <Option value="all">All Teams</Option>
-                {departments.map((d) => (
-                  <Option key={d.id} value={d.id}>
-                    {d.name}
-                  </Option>
-                ))}
-              </Select>
-            )}
-          </Box>
-        </Box>
-
-        {loading ? (
-          <ListRowsSkeleton rows={3} />
-        ) : visibleReports.length === 0 ? (
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, py: 2 }}>
-            {dateScope === 'today' ? 'No EOD reports submitted today yet.' : 'No EOD reports yet.'}
-          </Typography>
-        ) : (
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            {visibleReports.map((r) => {
-              const author = memberMap[r.user_id];
-              const dept = r.department_id ? deptMap[r.department_id] : null;
-              const moodToken = MOOD_META[r.mood as keyof typeof MOOD_META] || MOOD_META.on_track;
-              const pos = author?.jobTitle || author?.job_title || author?.UsersTitle;
-              const isOwn = r.user_id === uid;
-              const isEdited =
-                r.updated_at &&
-                r.created_at &&
-                new Date(r.updated_at).getTime() - new Date(r.created_at).getTime() > 2000;
-
-              const isHighlighted = matchesHighlightSnippet(
-                [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
-                highlightSnippet
-              );
-              return (
-                <Box
-                  key={r.id}
-                  ref={isHighlighted ? highlightedEodRef : undefined}
-                  sx={{
-                    px: 1,
-                    py: 1.5,
-                    borderRadius: linearTokens.radii.sm,
-                    bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.09)' : linearTokens.colors.cardSurface,
-                    border: isHighlighted
-                      ? '1px solid rgba(129, 140, 248, 0.30)'
-                      : '1px solid transparent',
-                    boxShadow: isHighlighted
-                      ? '0 0 12px rgba(129, 140, 248, 0.08)'
-                      : 'none',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 1,
-                    transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
-                    '&:hover': { bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.12)' : linearTokens.colors.hover },
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <Avatar
-                        size="sm"
-                        src={author?.avatarUrl || author?.avatar_url || undefined}
-                        slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                        sx={{
-                          width: 24,
-                          height: 24,
-                          fontSize: '10px',
-                          bgcolor: linearTokens.colors.buttonInvertBg,
-                          color: linearTokens.colors.textPrimary,
-                        }}
-                      >
-                        {(author?.name || author?.email || 'U').trim().charAt(0).toUpperCase()}
-                      </Avatar>
-                      <Typography level="body-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-                        {author?.name || author?.email || 'Member'}
-                      </Typography>
-                      {pos && (
-                        <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                          · {pos}
-                        </Typography>
-                      )}
-                      {dept && (
-                        <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                          · {dept.name}
-                        </Typography>
-                      )}
-                    </Box>
-
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      <Chip
-                        size="sm"
-                        sx={{
-                          bgcolor: moodToken.bg,
-                          color: moodToken.color,
-                          fontSize: linearTokens.typography.fontSize.micro,
-                          borderRadius: linearTokens.radii.r4,
-                        }}
-                      >
-                        {moodToken.label}
-                      </Chip>
-                      <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                        {r.report_date}
-                        {isEdited && (
-                          <Box component="span" sx={{ ml: 0.6, color: linearTokens.colors.textTertiary }}>
-                            (edited)
-                          </Box>
-                        )}
-                      </Typography>
-                      {isOwn && (
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-                          <Tooltip title="Edit EOD" placement="top">
-                            <IconButton
-                              size="sm"
-                              variant="plain"
-                              onClick={() => handleStartEdit(r)}
-                              sx={{
-                                minWidth: 22,
-                                minHeight: 22,
-                                p: 0,
-                                color: linearTokens.colors.textMuted,
-                                '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-                              }}
-                            >
-                              <EditOutlinedIcon sx={{ fontSize: 14 }} />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Delete EOD" placement="top">
-                            <IconButton
-                              size="sm"
-                              variant="plain"
-                              onClick={() => setReportToDelete(r)}
-                              sx={{
-                                minWidth: 22,
-                                minHeight: 22,
-                                p: 0,
-                                color: linearTokens.colors.textMuted,
-                                '&:hover': { color: linearTokens.colors.severity.critical.color, bgcolor: linearTokens.colors.hover },
-                              }}
-                            >
-                              <DeleteOutlineIcon sx={{ fontSize: 14 }} />
-                            </IconButton>
-                          </Tooltip>
-                        </Box>
-                      )}
-                    </Box>
-                  </Box>
-
-                  <Typography level="body-sm" sx={{ color: linearTokens.colors.textSecondary, whiteSpace: 'pre-wrap' }}>
-                    {r.done_summary}
-                  </Typography>
-
-                  {(r.next_summary || r.blockers) && (
-                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.35 }}>
-                      {r.next_summary && (
-                        <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                          <Box component="span" sx={{ color: linearTokens.colors.textMuted, fontWeight: 600 }}>Next: </Box>
-                          {r.next_summary}
-                        </Typography>
-                      )}
-                      {r.blockers && (
-                        <Typography level="body-xs" sx={{ color: linearTokens.colors.severity.critical.color }}>
-                          <Box component="span" sx={{ fontWeight: 600 }}>Blocker: </Box>
-                          {r.blockers}
-                        </Typography>
-                      )}
-                    </Box>
-                  )}
-                </Box>
-              );
-            })}
+            <TextButton onClick={() => startEdit(myTodayReport)}>Edit it</TextButton>
           </Box>
         )}
+        {showComposer && (
+          <Box component="form" onSubmit={handleSubmit} aria-labelledby="eod-compose-title" sx={{ mt: 4 }}>
+            <Typography id="eod-compose-title" component="h2" sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
+              {editingReport && editingReport.report_date !== todayStr
+                ? `Your update for ${dayLabel(editingReport.report_date, todayStr)}`
+                : 'Your update for today'}
+            </Typography>
+
+            <Box sx={{ mt: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <Box>
+                <Typography component="label" htmlFor="eod-done" sx={labelSx}>What you finished</Typography>
+                <Textarea
+                  slotProps={{ textarea: { id: 'eod-done', ref: composerRef } }}
+                  minRows={3}
+                  maxRows={10}
+                  placeholder="One thing per line"
+                  value={doneSummary}
+                  onChange={(e) => setDoneSummary(e.target.value)}
+                  required
+                  variant="plain"
+                  sx={{ ...fieldSx, color: t.colors.textPrimary }}
+                />
+              </Box>
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+                <Box>
+                  <Typography component="label" htmlFor="eod-next" sx={labelSx}>Next</Typography>
+                  <Textarea slotProps={{ textarea: { id: 'eod-next' } }} minRows={2} maxRows={6} placeholder="Optional" value={nextSummary} onChange={(e) => setNextSummary(e.target.value)} variant="plain" sx={{ ...fieldSx, color: t.colors.textSecondary }} />
+                </Box>
+                <Box>
+                  <Typography component="label" htmlFor="eod-blockers" sx={labelSx}>Anything in your way</Typography>
+                  <Textarea slotProps={{ textarea: { id: 'eod-blockers' } }} minRows={2} maxRows={6} placeholder="Optional" value={blockers} onChange={(e) => setBlockers(e.target.value)} variant="plain" sx={{ ...fieldSx, color: t.colors.textSecondary }} />
+                </Box>
+              </Box>
+            </Box>
+
+            <Box sx={{ mt: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+              <Box role="radiogroup" aria-label="How it’s going" sx={{ display: 'flex', ml: -1 }}>
+                {MOODS.map((m) => {
+                  const on = mood === m.id;
+                  return (
+                    <TextButton
+                      key={m.id}
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setMood(m.id)}
+                      sx={{
+                        color: on ? (m.id === 'on_track' ? t.colors.textPrimary : m.color) : t.colors.textTertiary,
+                        fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal,
+                      }}
+                    >
+                      {m.label}
+                    </TextButton>
+                  );
+                })}
+              </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {(editingReport || composerOpen) && <TextButton onClick={closeComposer}>Cancel</TextButton>}
+                <Button size="sm" type="submit" disabled={!doneSummary.trim() || submitting} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                  {submitting ? 'Saving' : editingReport ? 'Save update' : 'Send update'}
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+        )}
+
+        {/* The week */}
+        <Box component="section" aria-labelledby="eod-week-title" sx={{ mt: { xs: 8, md: 10 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Typography id="eod-week-title" component="h2" sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
+              {weekLabel}
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', mr: -1 }}>
+              {departments.length > 1 && (
+                <Select
+                  variant="plain"
+                  size="sm"
+                  aria-label="Team"
+                  value={teamFilter}
+                  onChange={(_, val) => setTeamFilter((val as string) || 'all')}
+                  sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: teamFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
+                >
+                  <Option value="all">All teams</Option>
+                  {departments.map((d) => (
+                    <Option key={d.id} value={d.id}>{d.name}</Option>
+                  ))}
+                </Select>
+              )}
+              <TextButton onClick={() => { setJumpedFrom(null); setWeeksBack((w) => w + 1); }}>Earlier</TextButton>
+              {weeksBack > 0 && <TextButton onClick={() => { setJumpedFrom(null); setWeeksBack((w) => Math.max(0, w - 1)); }}>Later</TextButton>}
+            </Box>
+          </Box>
+          {jumpedFrom && (
+            <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+              Nothing was shared in the last seven days, so this is the latest week with updates.
+            </Typography>
+          )}
+
+          <Box sx={{ mt: 3 }}>
+            {status === 'loading' && reports.length === 0 ? (
+              <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>Loading reports…</Typography>
+            ) : status === 'error' ? (
+              <EmptyState actionLabel="Try again" onAction={reload}>Reports didn’t load.</EmptyState>
+            ) : days.length === 0 ? (
+              <EmptyState>
+                {teamFilter !== 'all' ? 'Nothing from this team in these days.' : 'No updates or finished tasks in these days.'}
+              </EmptyState>
+            ) : (
+              days.map((d) => (
+                <Box component="section" key={d.day} aria-label={dayLabel(d.day, todayStr)} sx={{ mb: 8 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 2 }}>
+                    <Typography component="h3" sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
+                      {dayLabel(d.day, todayStr)}
+                    </Typography>
+                    <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                      {[
+                        d.reportCount ? `${d.reportCount} ${d.reportCount === 1 ? 'update' : 'updates'}` : null,
+                        d.doneCount ? `${d.doneCount} ${d.doneCount === 1 ? 'task' : 'tasks'} finished` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </Typography>
+                  </Box>
+
+                  {d.teams.map((team) => (
+                    <Box key={team.id || 'none'} sx={{ mt: 3 }}>
+                      {(departments.length > 1 || !team.id) && (
+                        <Typography component="h4" sx={{ mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                          {team.name}
+                        </Typography>
+                      )}
+
+                      {team.done.length > 0 && (
+                        <Box sx={{ mb: 1.5 }}>
+                          {team.done.map(({ issue }) => {
+                            const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
+                            return (
+                              <Box
+                                key={`${issue.id}-${d.day}`}
+                                component={onOpenIssue ? 'button' : 'div'}
+                                type={onOpenIssue ? 'button' : undefined}
+                                onClick={onOpenIssue ? () => onOpenIssue(issue.id) : undefined}
+                                sx={{
+                                  display: 'grid',
+                                  gridTemplateColumns: '12px minmax(0, 1fr)',
+                                  alignItems: 'baseline',
+                                  columnGap: 1.5,
+                                  width: 'calc(100% + 32px)',
+                                  mx: -2,
+                                  px: 2,
+                                  py: 0.75,
+                                  border: 'none',
+                                  bgcolor: 'transparent',
+                                  font: 'inherit',
+                                  color: 'inherit',
+                                  textAlign: 'left',
+                                  borderRadius: t.radii.sm,
+                                  cursor: onOpenIssue ? 'pointer' : 'default',
+                                  '@media (hover: hover)': onOpenIssue ? { '&:hover': { bgcolor: t.colors.subtle } } : {},
+                                  '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+                                }}
+                              >
+                                <Box aria-hidden sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: t.colors.done, transform: 'translateY(-2px)' }} />
+                                <Typography sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textPrimary }}>
+                                  {issue.title}
+                                  <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                                    {owner ? owner.name || owner.email : 'No owner'}
+                                  </Box>
+                                </Typography>
+                              </Box>
+                            );
+                          })}
+                        </Box>
+                      )}
+
+                      {team.reports.map((r) => {
+                        const author = memberMap[r.user_id];
+                        const m = moodOf(r.mood);
+                        const isOwn = r.user_id === uid;
+                        const highlighted = matchesHighlightSnippet(
+                          [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
+                          highlightSnippet
+                        );
+                        const textSx = {
+                          fontSize: t.typography.fontSize.regular,
+                          letterSpacing: t.typography.tracking.regular,
+                          lineHeight: t.typography.lineHeight.body,
+                          whiteSpace: 'pre-wrap' as const,
+                          overflowWrap: 'anywhere' as const,
+                        };
+                        return (
+                          <Box
+                            key={r.id}
+                            ref={highlighted ? highlightedRef : undefined}
+                            component="article"
+                            aria-label={`Update from ${author?.name || author?.email || 'a teammate'}`}
+                            sx={{
+                              mx: -2,
+                              px: 2,
+                              py: 1.5,
+                              borderRadius: t.radii.sm,
+                              bgcolor: highlighted ? t.colors.active : 'transparent',
+                              transition: 'background-color 600ms ease-out',
+                              '@media (hover: hover)': {
+                                '& .eod-actions': { opacity: 0 },
+                                '&:hover .eod-actions, &:focus-within .eod-actions': { opacity: 1 },
+                              },
+                            }}
+                          >
+                            <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5 }}>
+                              <Typography sx={{ fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
+                                {author?.name || author?.email || 'Former member'}
+                                {isOwn && <Box component="span" sx={{ fontWeight: t.typography.weights.normal, color: t.colors.textTertiary }}> (you)</Box>}
+                              </Typography>
+                              {r.mood && r.mood !== 'on_track' && (
+                                <Typography sx={{ fontSize: t.typography.fontSize.small, color: m.color }}>{m.label}</Typography>
+                              )}
+                              {isOwn && (
+                                <Box className="eod-actions" sx={{ display: 'flex', ml: 'auto', mr: -1, transition: `opacity ${t.motion.fast} ease` }}>
+                                  <TextButton onClick={() => startEdit(r)}>Edit</TextButton>
+                                  <TextButton onClick={() => setReportToDelete(r)} sx={{ '@media (hover: hover)': { '&:hover': { color: t.colors.risk } } }}>
+                                    Delete
+                                  </TextButton>
+                                </Box>
+                              )}
+                            </Box>
+                            <Typography sx={{ ...textSx, mt: 0.5, color: t.colors.textSecondary }}>{r.done_summary}</Typography>
+                            {r.next_summary && (
+                              <Typography sx={{ ...textSx, mt: 1, color: t.colors.textTertiary }}>
+                                <Box component="span" sx={{ color: t.colors.textSecondary }}>Next </Box>
+                                {r.next_summary}
+                              </Typography>
+                            )}
+                            {r.blockers && (
+                              <Typography sx={{ ...textSx, mt: 1, color: t.colors.textTertiary }}>
+                                <Box component="span" sx={{ color: t.colors.risk }}>In the way </Box>
+                                {r.blockers}
+                              </Typography>
+                            )}
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  ))}
+                </Box>
+              ))
+            )}
+          </Box>
+        </Box>
       </Box>
 
-      {/* Delete EOD Confirmation Modal */}
       <Modal open={Boolean(reportToDelete)} onClose={() => !deleting && setReportToDelete(null)}>
-        <ModalDialog
-          sx={{
-            width: 380,
-            maxWidth: '92vw',
-            p: 2.5,
-            bgcolor: linearTokens.colors.surface,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            boxShadow: linearTokens.shadows.commandMenu,
-          }}
-        >
-          <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.75 }}>
-            Delete EOD Report
+        <ModalDialog aria-labelledby="eod-delete-title" sx={{ width: 420, maxWidth: '92vw', p: 3, gap: 0 }}>
+          <Typography id="eod-delete-title" component="h2" sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
+            Delete this update?
           </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, mb: 2.5, lineHeight: 1.5 }}>
-            Are you sure you want to delete your EOD report for <Box component="span" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>{reportToDelete?.report_date}</Box>?
+          <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.regular, lineHeight: 1.5, color: t.colors.textSecondary }}>
+            Your update for{' '}
+            {reportToDelete
+              ? new Date(`${reportToDelete.report_date}T12:00:00Z`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+              : ''}{' '}
+            will be removed for everyone.
           </Typography>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-            <Button
-              size="sm"
-              variant="plain"
-              disabled={deleting}
-              onClick={() => setReportToDelete(null)}
-              sx={{
-                bgcolor: 'transparent',
-                color: linearTokens.colors.textPrimary,
-                '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={deleting}
-              onClick={confirmDeleteReport}
-              sx={{
-                bgcolor: linearTokens.colors.severity.critical.bg,
-                color: linearTokens.colors.severity.critical.color,
-                border: `1px solid ${linearTokens.colors.severity.critical.color}`,
-                fontWeight: 600,
-                '&:hover': {
-                  bgcolor: linearTokens.colors.severity.critical.color,
-                  color: linearTokens.colors.buttonPrimaryText,
-                },
-              }}
-            >
-              {deleting ? 'Deleting...' : 'Delete'}
+          <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
+            <TextButton disabled={deleting} onClick={() => setReportToDelete(null)}>Cancel</TextButton>
+            <Button size="sm" disabled={deleting} onClick={confirmDelete} sx={{ bgcolor: t.colors.risk, color: t.colors.canvas, fontWeight: t.typography.weights.medium, '&:hover': { bgcolor: '#e86a62' } }}>
+              {deleting ? 'Deleting' : 'Delete update'}
             </Button>
           </Box>
         </ModalDialog>

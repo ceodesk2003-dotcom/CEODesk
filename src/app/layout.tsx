@@ -6,16 +6,23 @@ import { AuthProvider } from '../contexts/AuthContext';
 import { ToastProvider } from '../contexts/ToastContext';
 import AuthPersistenceHandler from '../AuthPersistenceHandler';
 
-// Self-hosted variable Inter (all weights, including the 510/590 used by the tokens).
+// Self-hosted variable Inter. The optical-size axis switches large text (the
+// greeting, page titles) to Inter Display automatically.
 const inter = Inter({
   subsets: ['latin'],
   display: 'swap',
+  axes: ['opsz'],
   variable: '--font-inter',
 });
 
 export const metadata = {
   title: 'CEODesk - Executive Dashboard & Workspace',
   description: 'AI-driven CEO and Team Workspace Management Platform',
+};
+
+export const viewport = {
+  themeColor: '#0e0e10',
+  colorScheme: 'dark',
 };
 
 export default function RootLayout({ children }) {

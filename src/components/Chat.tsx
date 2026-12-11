@@ -347,8 +347,8 @@ const Chat = ({
 
   if (loading) {
     return (
-      <Box sx={{ height: '100%', p: 2.5, bgcolor: t.colors.canvas, overflowY: 'auto' }}>
-        <Box sx={{ maxWidth: 820, mx: 'auto' }}>
+      <Box sx={{ height: '100%', px: { xs: 2.5, md: 4 }, py: 2.5, bgcolor: t.colors.canvas, overflowY: 'auto' }}>
+        <Box sx={{ maxWidth: 760 }}>
           <MessageThreadSkeleton count={5} />
         </Box>
       </Box>
@@ -363,9 +363,9 @@ const Chat = ({
           onScroll={handleScroll}
           role="log"
           aria-label={`Messages in ${channelHandle}`}
-          sx={{ height: '100%', overflowY: 'auto', px: { xs: 1.5, md: 3 }, pt: 2, pb: 1.5 }}
+          sx={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain', px: { xs: 2.5, md: 4 }, pt: 2, pb: 1.5 }}
         >
-          <Box sx={{ maxWidth: 820, mx: 'auto', minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+          <Box sx={{ maxWidth: 760, minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
             {items.length === 0 ? (
               <EmptyChannel handle={channelHandle} />
             ) : (
@@ -456,7 +456,7 @@ function CenteredNote({ children }: { children: React.ReactNode }) {
 function EmptyChannel({ handle }: { handle: string }) {
   return (
     <Box sx={{ pb: 3 }}>
-      <Typography sx={{ color: t.colors.textPrimary, fontSize: t.typography.fontSize.regular, fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ color: t.colors.textPrimary, fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, mb: 0.5 }}>
         This is the start of {handle}
       </Typography>
       <Typography level="body-sm" sx={{ color: t.colors.textTertiary }}>
@@ -468,12 +468,10 @@ function EmptyChannel({ handle }: { handle: string }) {
 
 function DateDivider({ dateKey }: { dateKey: string }) {
   return (
-    <Box role="separator" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, my: 2 }}>
-      <Box sx={{ flex: 1, height: '1px', bgcolor: t.colors.borderSubtle }} />
-      <Typography sx={{ fontSize: t.typography.fontSize.micro, fontWeight: 500, color: t.colors.textTertiary }}>
+    <Box role="separator" aria-label={formatDayLabel(dateKey)} sx={{ mt: 4, mb: 1 }}>
+      <Typography sx={{ fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small, color: t.colors.textTertiary }}>
         {formatDayLabel(dateKey)}
       </Typography>
-      <Box sx={{ flex: 1, height: '1px', bgcolor: t.colors.borderSubtle }} />
     </Box>
   );
 }
@@ -521,10 +519,9 @@ function MessageRow({
         pb: 0.25,
         mt: startsGroup ? 0.5 : 0,
         borderRadius: t.radii.sm,
-        bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.09)' : 'transparent',
-        boxShadow: isHighlighted ? 'inset 2px 0 0 rgba(129, 140, 248, 0.6)' : 'none',
+        bgcolor: isHighlighted ? t.colors.active : 'transparent',
         transition: 'background-color 0.6s ease-out',
-        '&:hover': { bgcolor: isHighlighted ? 'rgba(129, 140, 248, 0.12)' : t.colors.hover },
+        '@media (hover: hover)': { '&:hover': { bgcolor: isHighlighted ? t.colors.active : t.colors.hover } },
         '&:hover .chat-gutter-time': { opacity: 1 },
       }}
     >
@@ -568,7 +565,7 @@ function MessageRow({
       <Box sx={{ flex: 1, minWidth: 0 }}>
         {startsGroup && (
           <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', mb: 0.25 }}>
-            <Typography sx={{ fontSize: t.typography.fontSize.small, fontWeight: 600, color: t.colors.textPrimary }}>
+            <Typography sx={{ fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
               {name}
             </Typography>
             {message.title && (
@@ -590,8 +587,9 @@ function MessageRow({
 
         <Box
           sx={{
-            fontSize: '0.875rem',
-            lineHeight: 1.6,
+            fontSize: t.typography.fontSize.regular,
+            letterSpacing: t.typography.tracking.regular,
+            lineHeight: 1.55,
             color: t.colors.textSecondary,
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
@@ -731,14 +729,14 @@ function Composer({
   };
 
   return (
-    <Box sx={{ flexShrink: 0, px: { xs: 1.5, md: 3 }, pb: 2, pt: 0.5, bgcolor: t.colors.canvas }}>
+    <Box sx={{ flexShrink: 0, px: { xs: 2.5, md: 4 }, pb: 2.5, pt: 0.5, bgcolor: t.colors.canvas }}>
       <Box
         component="form"
         onSubmit={(e: React.FormEvent) => {
           e.preventDefault();
           submit();
         }}
-        sx={{ position: 'relative', maxWidth: 820, mx: 'auto' }}
+        sx={{ position: 'relative', maxWidth: 760 }}
       >
         <MentionAutocompletePopover
           trigger={trigger}
@@ -759,12 +757,11 @@ function Composer({
             gap: 0.5,
             pr: 0.75,
             pb: 0.75,
-            bgcolor: t.colors.surface,
-            border: `1px solid ${t.colors.borderSubtle}`,
-            borderRadius: t.radii.r12,
-            transition: 'border-color 0.15s ease',
-            '&:hover': { borderColor: t.colors.borderMedium },
-            '&:focus-within': { borderColor: t.colors.borderFocus },
+            bgcolor: t.colors.subtle,
+            border: '1px solid transparent',
+            borderRadius: t.radii.md,
+            transition: `border-color ${t.motion.fast} ease`,
+            '&:focus-within': { borderColor: t.colors.borderMedium },
           }}
         >
           <Box sx={{ position: 'relative', flex: 1, minWidth: 0 }}>

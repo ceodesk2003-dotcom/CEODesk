@@ -4,63 +4,31 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Box,
   Button,
-  Chip,
-  CircularProgress,
-  IconButton,
+  Dropdown,
   Input,
+  ListDivider,
+  Menu,
+  MenuButton,
+  MenuItem,
   Modal,
   ModalDialog,
   Option,
   Select,
-  Tooltip,
   Typography,
 } from '@mui/joy';
-import CloudQueueRoundedIcon from '@mui/icons-material/CloudQueueRounded';
-import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
-import FolderOpenRoundedIcon from '@mui/icons-material/FolderOpenRounded';
-import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined';
-import SlideshowOutlinedIcon from '@mui/icons-material/SlideshowOutlined';
-import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
-import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
-import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
-import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
-import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
-import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
-import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
-import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
-import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import AddToDriveRoundedIcon from '@mui/icons-material/AddToDriveRounded';
-import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
-import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
-import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import AddLinkRoundedIcon from '@mui/icons-material/AddLinkRounded';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
-import CorporateFareRoundedIcon from '@mui/icons-material/CorporateFareRounded';
-import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
-import TopicRoundedIcon from '@mui/icons-material/TopicRounded';
-import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
-import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
-import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
-import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
-import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabaseClient';
 import { getDepartments, getProjects } from '../../lib/supabaseService';
-import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
-import { pressable } from '@/lib/a11y';
+import { linearTokens, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
+import TextButton from '../ui/TextButton';
+import EmptyState from '../ui/EmptyState';
+import { ListRowsSkeleton } from './ShimmerSkeleton';
 import { readJson, isAbortError } from '@/lib/utils';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import AddDriveLinkModal from './drive/AddDriveLinkModal';
 import MoveDocumentModal from './drive/MoveDocumentModal';
 
 import {
-  VISIBILITY_CONFIG,
   extractDriveResourceId,
   formatBytes,
   formatDate,
@@ -989,1691 +957,230 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   ).length;
   const fileCount = currentStructureEntries.length - folderCount;
 
-  // Helper to render Location badge
-  const getLocationMeta = useCallback(
-    (entry: DriveFileEntry) => {
-      if (entry.scope === 'project' || entry.projectId) {
-        const proj = projectsList.find((p) => p.id === entry.projectId);
-        return {
-          type: 'project',
-          label: proj ? proj.name : 'Project',
-          icon: <TopicRoundedIcon sx={{ fontSize: 13, color: '#38bdf8' }} />,
-          color: '#38bdf8',
-          bg: 'rgba(56, 189, 248, 0.12)',
-        };
-      }
-      if (entry.scope === 'team' || entry.departmentId) {
-        const dept = departmentsList.find((d) => d.id === entry.departmentId);
-        return {
-          type: 'team',
-          label: dept ? dept.name : 'Team',
-          icon: <GroupsRoundedIcon sx={{ fontSize: 13, color: '#a855f7' }} />,
-          color: '#a855f7',
-          bg: 'rgba(168, 85, 247, 0.12)',
-        };
-      }
-      return {
-        type: 'company',
-        label: 'Company Storage',
-        icon: <CorporateFareRoundedIcon sx={{ fontSize: 13, color: '#10b981' }} />,
-        color: '#10b981',
-        bg: 'rgba(16, 185, 129, 0.12)',
-      };
-    },
-    [projectsList, departmentsList]
-  );
+  const t = linearTokens;
 
-  // Helper for visibility / access badge
-  const getAccessBadge = (visibility?: DocumentVisibility) => {
-    const vis = visibility || 'company';
-    const cfg = VISIBILITY_CONFIG[vis];
+  /** Where a document lives, in one or two words. */
+  const locationLabel = (entry: DriveFileEntry) => {
+    if (entry.scope === 'project' || entry.projectId) {
+      return projectsList.find((p) => p.id === entry.projectId)?.name || 'A project';
+    }
+    if (entry.scope === 'team' || entry.departmentId) {
+      return departmentsList.find((d) => d.id === entry.departmentId)?.name || 'A team';
+    }
+    return 'Company';
+  };
+
+  /** Who can open it, in plain words. */
+  const ACCESS_WORDS: Record<DocumentVisibility, string> = {
+    company: 'Everyone',
+    team: 'Team only',
+    project: 'Project members',
+    private: 'Only you',
+  };
+
+  const TYPE_WORDS: Record<string, string> = {
+    Folder: 'Folder',
+    'Google Doc': 'Doc',
+    'Google Sheet': 'Sheet',
+    'Google Slides': 'Slides',
+    'PDF Document': 'PDF',
+    Image: 'Image',
+    File: 'File',
+  };
+
+  const READABLE_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'];
+  const canIndex = (entry: DriveFileEntry) => {
+    if (entry.mimeType === 'application/vnd.google-apps.folder') return false;
+    const lower = entry.name.toLowerCase();
     return (
-      <Tooltip title={cfg.description}>
-        <Chip
-          size="sm"
-          variant="plain"
-          startDecorator={
-            vis === 'company' ? (
-              <PublicRoundedIcon sx={{ fontSize: 11, color: cfg.color }} />
-            ) : vis === 'team' ? (
-              <GroupsRoundedIcon sx={{ fontSize: 11, color: cfg.color }} />
-            ) : vis === 'project' ? (
-              <TopicRoundedIcon sx={{ fontSize: 11, color: cfg.color }} />
-            ) : (
-              <LockOutlinedIcon sx={{ fontSize: 11, color: cfg.color }} />
-            )
-          }
-          sx={{
-            fontSize: '0.66rem',
-            fontWeight: 600,
-            bgcolor: cfg.bg,
-            color: cfg.color,
-            borderRadius: linearTokens.radii.sm,
-            height: 20,
-            px: 0.75,
-            border: `1px solid ${cfg.borderColor}`,
-          }}
-        >
-          {cfg.badgeText}
-        </Chip>
-      </Tooltip>
+      entry.mimeType.includes('pdf') ||
+      READABLE_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
+      entry.mimeType.startsWith('text/') ||
+      entry.mimeType.includes('python') ||
+      entry.mimeType.includes('markdown')
     );
   };
 
-  // Reusable Access & Scope Selector component for Add Link and Move modals
-
-
-  // Move / Permissions Modal
-
-  const docShimmerSx = {
-    background: 'linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%)',
-    backgroundSize: '200% 100%',
-    animation: 'docShimmer 1.6s ease-in-out infinite',
-    '@keyframes docShimmer': {
-      '0%': { backgroundPosition: '200% 0' },
-      '100%': { backgroundPosition: '-200% 0' },
-    },
+  const openEntry = (entry: DriveFileEntry) => {
+    if (entry.mimeType === 'application/vnd.google-apps.folder') {
+      setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
+    } else {
+      setIframeLoading(true);
+      setPreviewItem(entry);
+    }
   };
 
-  const renderSkeletonRows = (count = 7) => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, pt: 0.5 }}>
-      {Array.from({ length: count }).map((_, idx) => {
-        const nameWidths = ['52%', '68%', '44%', '62%', '58%', '74%', '48%'];
-        return (
-          <Box
-            key={idx}
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: '1fr auto',
-                sm: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
-              },
-              alignItems: 'center',
-              gap: 1.5,
-              px: { xs: 1.5, md: 2 },
-              minHeight: linearTokens.dimensions.rowHeight,
-              py: 1,
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-              <Box sx={{ width: 18, height: 18, borderRadius: linearTokens.radii.xs, flexShrink: 0, ...docShimmerSx }} />
-              <Box sx={{ width: nameWidths[idx % nameWidths.length], height: 12, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.75 }}>
-              <Box sx={{ width: 88, height: 20, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-              <Box sx={{ width: 72, height: 20, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
-              <Box sx={{ width: 68, height: 20, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
-              <Box sx={{ width: 38, height: 11, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
-              <Box sx={{ width: 76, height: 11, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.75 }}>
-              <Box sx={{ width: 22, height: 22, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-              <Box sx={{ width: 22, height: 22, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-              <Box sx={{ width: 22, height: 22, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-            </Box>
-          </Box>
-        );
-      })}
+  const refresh = () => (activeFolderId ? loadFolderContents(activeFolderId) : loadStatus());
+
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+  const pageSx = {
+    px: { xs: 2.5, md: 6, lg: 10 },
+    pt: { xs: 3, md: 6 },
+    pb: 12,
+    bgcolor: t.colors.canvas,
+    color: t.colors.textPrimary,
+    minHeight: '100%',
+    '& > *': { maxWidth: 960 },
+  };
+
+  const h1 = (
+    <Typography
+      component="h1"
+      sx={{
+        fontSize: t.typography.fontSize.title2,
+        fontWeight: t.typography.weights.normal,
+        letterSpacing: t.typography.tracking.title,
+        color: t.colors.textPrimary,
+      }}
+    >
+      Docs
+    </Typography>
+  );
+
+  const hiddenInputs = (
+    <>
+      <input ref={fileInputRef} type="file" hidden onChange={handleUploadChange} />
+      <input
+        ref={aiPdfInputRef}
+        type="file"
+        hidden
+        accept=".pdf,.txt,.md,.markdown,.py,.json,.csv,.ts,.tsx,.js,.jsx,.sql,.yaml,.yml"
+        onChange={handleDirectAiPdfUpload}
+      />
+    </>
+  );
+
+  const addLinkButton = (
+    <Button size="sm" onClick={() => setAddLinkOpen(true)} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+      Add a link
+    </Button>
+  );
+
+  /** One quiet line for a message, with a way to dismiss it. */
+  const notice = (text: React.ReactNode, color: string, onDismiss?: () => void, role: 'status' | 'alert' = 'status') => (
+    <Box role={role} sx={{ mt: 2, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
+      <Typography sx={{ fontSize: t.typography.fontSize.regular, lineHeight: 1.5, color }}>{text}</Typography>
+      {onDismiss && (
+        <TextButton onClick={onDismiss} sx={{ minHeight: 'auto', px: 0.5 }}>
+          Dismiss
+        </TextButton>
+      )}
     </Box>
   );
 
-  if (loading) {
-    return (
-      <Box sx={{ p: { xs: 2, md: 3 }, bgcolor: '#000000', color: '#ffffff', minHeight: '100%' }}>
-        {/* Header Skeleton */}
-        <Box
-          sx={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 1.5,
-            pb: 2,
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-          }}
-        >
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-              <Box sx={{ width: 190, height: 22, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-              <Box sx={{ width: 110, height: 20, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-            </Box>
-            <Box sx={{ width: 240, height: 12, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Box sx={{ width: 120, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-            <Box sx={{ width: 140, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-          </Box>
-        </Box>
-
-        {/* Structure Tabs Skeleton */}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1,
-            pt: 2,
-            pb: 1.5,
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-          }}
-        >
-          <Box sx={{ width: 148, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-          <Box sx={{ width: 112, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-          <Box sx={{ width: 118, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-        </Box>
-
-        {/* Sub-Bar Skeleton */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5 }}>
-          <Box sx={{ width: 160, height: 18, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: { xs: 140, sm: 260 }, height: 30, borderRadius: linearTokens.radii.sm, ...docShimmerSx }} />
-        </Box>
-
-        {/* Table Header Skeleton */}
-        <Box
-          sx={{
-            display: { xs: 'none', sm: 'grid' },
-            gridTemplateColumns: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
-            gap: 1.5,
-            px: { xs: 1.5, md: 2 },
-            py: 0.85,
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-          }}
-        >
-          <Box sx={{ width: 42, height: 10, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: 96, height: 10, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: 36, height: 10, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: 32, height: 10, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: 58, height: 10, borderRadius: linearTokens.radii.xs, ...docShimmerSx }} />
-          <Box sx={{ width: 50, height: 10, borderRadius: linearTokens.radii.xs, ml: 'auto', ...docShimmerSx }} />
-        </Box>
-
-        {renderSkeletonRows(7)}
-      </Box>
-    );
-  }
-
-  if (!connected && links.length === 0) {
-    return (
-      <Box sx={{ bgcolor: '#000000', color: '#ffffff', minHeight: '100%', py: 8 }}>
-        <Box
-          sx={{
-            py: 6,
-            px: 3,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            textAlign: 'center',
-            maxWidth: 540,
-            mx: 'auto',
-            color: '#ffffff',
-          }}
-        >
-          <Box
-            sx={{
-              width: 50,
-              height: 50,
-              borderRadius: linearTokens.radii.lg,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              bgcolor: linearTokens.colors.subtle,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              mb: 2.5,
-              color: '#ffffff',
-            }}
-          >
-            <CloudQueueRoundedIcon sx={{ fontSize: 26, color: '#ffffff' }} />
-          </Box>
+  const modals = (
+    <>
+      {/* New folder */}
+      <Modal open={newFolderOpen} onClose={() => !creatingFolder && setNewFolderOpen(false)}>
+        <ModalDialog aria-labelledby="new-folder-title" sx={{ width: 'min(420px, 92vw)', p: 3, gap: 0 }}>
           <Typography
-            level="h3"
-            sx={{ color: '#ffffff', fontWeight: 600, mb: 1, letterSpacing: '-0.02em' }}
+            id="new-folder-title"
+            component="h2"
+            sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}
           >
-            Workspace Documents
+            New folder
           </Typography>
-          <Typography
-            level="body-md"
-            sx={{ color: linearTokens.colors.textSecondary, lineHeight: 1.6, mb: 3 }}
-          >
-            Add shared Google Drive, Docs, Sheets, or Slides links instantly without connecting an API account—or connect your Google Drive to browse folders and upload files directly.
+          <Typography sx={{ mt: 0.5, mb: 2, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
+            {activeFolderId ? `Inside ${currentFolder.name}, in Google Drive.` : 'In Google Drive, listed here for the company.'}
           </Typography>
-
           <Box
-            sx={{
-              p: 2,
-              mb: 3.5,
-              width: '100%',
-              textAlign: 'left',
-              borderRadius: linearTokens.radii.md,
-              bgcolor: linearTokens.colors.subtle,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              color: '#ffffff',
+            component="form"
+            onSubmit={(e: React.FormEvent) => {
+              e.preventDefault();
+              handleCreateFolder();
             }}
           >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75 }}>
-              <ShieldOutlinedIcon sx={{ fontSize: 16, color: '#10b981' }} />
-              <Typography level="title-sm" sx={{ color: '#ffffff', fontWeight: 600 }}>
-                Granular Permissions &amp; Structure
-              </Typography>
-            </Box>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, lineHeight: 1.55 }}>
-              Choose whether each document is <strong>Company Wide</strong>, restricted to your <strong>Team</strong>, restricted to a <strong>Project</strong>, or kept <strong>Private</strong>.
-            </Typography>
-          </Box>
-
-          {errorMsg && (
-            <Box
-              sx={{
-                mb: 3,
-                p: 1.5,
-                width: '100%',
-                borderRadius: linearTokens.radii.sm,
-                bgcolor: '#1a0000',
-                border: '1px solid rgba(235, 87, 87, 0.5)',
-                color: '#ffffff',
-                fontSize: '0.8rem',
-              }}
-            >
-              {errorMsg}
-            </Box>
-          )}
-
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 1.5 }}>
-            <Button
-              size="lg"
-              onClick={() => setAddLinkOpen(true)}
-              startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 18, color: '#000000' }} />}
-              sx={{
-                ...primaryButtonSx,
-                px: 2.5,
-              }}
-            >
-              Add Drive Link
-            </Button>
-
-            <Button
-              size="lg"
-              onClick={handleConnectDrive}
-              startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 18, color: '#000000' }} />}
-              sx={{
-                ...primaryButtonSx,
-                px: 3,
-              }}
-            >
-              Connect Google Drive
-            </Button>
-          </Box>
-        </Box>
-
-        {/* Add Drive Link Modal */}
-        <AddDriveLinkModal
-        open={addLinkOpen}
-        onClose={() => setAddLinkOpen(false)}
-        workspaceId={workspaceId}
-        getAuthHeaders={getAuthHeaders}
-        reload={loadStatus}
-        onSuccess={setSuccessMsg}
-        defaultVisibility={addLinkDefaults.visibility}
-        defaultDepartmentId={addLinkDefaults.departmentId}
-        defaultProjectId={addLinkDefaults.projectId}
-        myDepartments={myDepartments}
-        myProjects={myProjects}
-      />
-      </Box>
-    );
-  }
-
-  return (
-    <Box sx={{ p: { xs: 2, md: 3 }, bgcolor: '#000000', color: '#ffffff', minHeight: '100%' }}>
-      {/* Header Info & Connection Bar */}
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 1.5,
-          pb: 2,
-          borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-        }}
-      >
-        <Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 0.5 }}>
-            <Typography
-              level="h4"
-              sx={{ color: '#ffffff', fontWeight: 600, letterSpacing: '-0.01em' }}
-            >
-              Workspace Documents
-            </Typography>
-            <Chip
-              size="sm"
-              variant="plain"
-              startDecorator={
-                <Box
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    bgcolor: connected ? '#27a644' : '#f0bf00',
-                  }}
-                />
-              }
-              sx={{
-                bgcolor: linearTokens.colors.subtle,
-                border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                color: linearTokens.colors.textSecondary,
-                fontSize: '0.72rem',
-                fontWeight: 500,
-                borderRadius: linearTokens.radii.sm,
-              }}
-            >
-              {connected
-                ? `Drive Connected${googleEmail ? ` · ${googleEmail}` : ''}`
-                : 'Link-Only Mode'}
-            </Chip>
-          </Box>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-            {activeFolderId
-              ? `Exploring folder "${currentFolder.name}" · ${displayedEntries.length} item${displayedEntries.length === 1 ? '' : 's'}`
-              : structureTab === 'company'
-              ? `${folderCount} folder${folderCount === 1 ? '' : 's'}, ${fileCount} file${fileCount === 1 ? '' : 's'} in Company Storage${
-                  companyDuplicatesCount > 0
-                    ? ` · ${companyDuplicatesCount} duplicate${companyDuplicatesCount === 1 ? '' : 's'} hidden`
-                    : ''
-                }`
-              : `${folderCount} folder${folderCount === 1 ? '' : 's'}, ${fileCount} file${fileCount === 1 ? '' : 's'} in ${
-                  structureTab === 'teams'
-                    ? selectedTeamFilter !== 'all'
-                      ? myDepartments.find((d) => d.id === selectedTeamFilter)?.name || 'Team'
-                      : 'My Teams'
-                    : selectedProjectFilter !== 'all'
-                    ? myProjects.find((p) => p.id === selectedProjectFilter)?.name || 'Project'
-                    : 'My Projects'
-                }`}
-          </Typography>
-        </Box>
-
-        {/* Global Toolbar Actions */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            style={{ display: 'none' }}
-            onChange={handleUploadChange}
-          />
-          <input
-            ref={aiPdfInputRef}
-            type="file"
-            accept=".pdf,.txt,.md,.markdown,.py,.json,.csv,.ts,.tsx,.js,.jsx,.sql,.yaml,.yml"
-            style={{ display: 'none' }}
-            onChange={handleDirectAiPdfUpload}
-          />
-
-          <Button
-            size="sm"
-            loading={uploadingAiPdf}
-            onClick={() => aiPdfInputRef.current?.click()}
-            startDecorator={<AutoAwesomeOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-            sx={{
-              ...primaryButtonSx,
-              fontSize: '0.78rem',
-            }}
-          >
-            Index File for GodsEye
-          </Button>
-
-          <Button
-            size="sm"
-            onClick={() => setAddLinkOpen(true)}
-            startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 16, color: '#000000' }} />}
-            sx={{
-              ...primaryButtonSx,
-              fontSize: '0.78rem',
-            }}
-          >
-            Add Drive Link
-          </Button>
-
-          {connected ? (
-            <>
+            <Input
+              autoFocus
+              placeholder="For example, Q4 financials"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              aria-label="Folder name"
+            />
+            <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
+              <TextButton onClick={() => setNewFolderOpen(false)} disabled={creatingFolder}>
+                Cancel
+              </TextButton>
               <Button
+                type="submit"
                 size="sm"
-                onClick={handleOpenPicker}
-                startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 16, color: '#000000' }} />}
-                sx={{
-                  ...primaryButtonSx,
-                  fontSize: '0.78rem',
-                }}
+                loading={creatingFolder}
+                disabled={!newFolderName.trim()}
+                sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}
               >
-                Select from Drive
+                Create folder
               </Button>
-
-              <Button
-                size="sm"
-                loading={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                startDecorator={<UploadFileOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-                sx={{
-                  ...primaryButtonSx,
-                  fontSize: '0.78rem',
-                }}
-              >
-                Upload File
-              </Button>
-
-              <Button
-                size="sm"
-                onClick={() => setNewFolderOpen(true)}
-                startDecorator={<CreateNewFolderOutlinedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-                sx={{
-                  ...primaryButtonSx,
-                  fontSize: '0.78rem',
-                }}
-              >
-                New Folder
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              onClick={handleConnectDrive}
-              startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-              sx={{
-                ...primaryButtonSx,
-                fontSize: '0.78rem',
-              }}
-            >
-              Connect Google Drive
-            </Button>
-          )}
-
-          <Tooltip title="Refresh">
-            <IconButton
-              size="sm"
-              variant="plain"
-              onClick={() =>
-                activeFolderId ? loadFolderContents(activeFolderId) : loadStatus()
-              }
-              sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)', color: '#ffffff' } }}
-            >
-              <RefreshRoundedIcon sx={{ fontSize: 17, color: '#ffffff' }} />
-            </IconButton>
-          </Tooltip>
-
-          {connected && (
-            <Tooltip title="Disconnect Google Drive">
-              <IconButton
-                size="sm"
-                variant="plain"
-                aria-label="Disconnect Google Drive"
-                onClick={() => setConfirmDisconnectOpen(true)}
-                sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)', color: '#ffffff' } }}
-              >
-                <LinkOffRoundedIcon sx={{ fontSize: 17, color: '#ffffff' }} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Box>
-      </Box>
-
-      {/* 3-Way Structure Bar: Company Storage | Teams | Projects */}
-      {!activeFolderId && (
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 1.5,
-            pt: 2,
-            pb: 1.5,
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-          }}
-        >
-          {/* Structure Segmented Tabs */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-            <Box {...pressable({ pressed: structureTab === 'company' })}
-              onClick={() => setStructureTab('company')}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 0.8,
-                px: 1.5,
-                py: 0.6,
-                borderRadius: linearTokens.radii.sm,
-                cursor: 'pointer',
-                bgcolor: structureTab === 'company' ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                color: structureTab === 'company' ? '#ffffff' : linearTokens.colors.textSecondary,
-                fontWeight: structureTab === 'company' ? 600 : 500,
-                fontSize: '0.8125rem',
-                transition: 'all 120ms ease',
-                '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.08)', color: '#ffffff' },
-              }}
-            >
-              <CorporateFareRoundedIcon
-                sx={{
-                  fontSize: 16,
-                  color: structureTab === 'company' ? '#10b981' : linearTokens.colors.textTertiary,
-                }}
-              />
-              <span>Company Storage</span>
-              <Chip
-                size="sm"
-                sx={{
-                  fontSize: '0.65rem',
-                  height: 18,
-                  px: 0.6,
-                  bgcolor: structureTab === 'company' ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.06)',
-                  color: '#ffffff',
-                  borderRadius: linearTokens.radii.xs,
-                }}
-              >
-                {companyTotalCount}
-              </Chip>
-              {companyDuplicatesCount > 0 && (
-                <Tooltip title={`${companyDuplicatesCount} duplicate Google Drive item${companyDuplicatesCount === 1 ? '' : 's'} hidden in Company Storage (matched by unique Google Drive Resource ID)`}>
-                  <Chip
-                    size="sm"
-                    sx={{
-                      fontSize: '0.62rem',
-                      height: 18,
-                      px: 0.6,
-                      bgcolor: 'rgba(255, 255, 255, 0.04)',
-                      color: linearTokens.colors.textTertiary,
-                      borderRadius: linearTokens.radii.xs,
-                      fontWeight: 500,
-                      border: 'none',
-                    }}
-                  >
-                    {companyDuplicatesCount} hidden
-                  </Chip>
-                </Tooltip>
-              )}
             </Box>
-
-            <Box {...pressable({ pressed: structureTab === 'teams' })}
-              onClick={() => setStructureTab('teams')}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 0.8,
-                px: 1.5,
-                py: 0.6,
-                borderRadius: linearTokens.radii.sm,
-                cursor: 'pointer',
-                bgcolor: structureTab === 'teams' ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                color: structureTab === 'teams' ? '#ffffff' : linearTokens.colors.textSecondary,
-                fontWeight: structureTab === 'teams' ? 600 : 500,
-                fontSize: '0.8125rem',
-                transition: 'all 120ms ease',
-                '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.08)', color: '#ffffff' },
-              }}
-            >
-              <GroupsRoundedIcon
-                sx={{
-                  fontSize: 16,
-                  color: structureTab === 'teams' ? '#a855f7' : linearTokens.colors.textTertiary,
-                }}
-              />
-              <span>My Teams</span>
-              <Chip
-                size="sm"
-                sx={{
-                  fontSize: '0.65rem',
-                  height: 18,
-                  px: 0.6,
-                  bgcolor: structureTab === 'teams' ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.06)',
-                  color: '#ffffff',
-                  borderRadius: linearTokens.radii.xs,
-                }}
-              >
-                {teamsTotalCount}
-              </Chip>
-            </Box>
-
-            <Box {...pressable({ pressed: structureTab === 'projects' })}
-              onClick={() => setStructureTab('projects')}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 0.8,
-                px: 1.5,
-                py: 0.6,
-                borderRadius: linearTokens.radii.sm,
-                cursor: 'pointer',
-                bgcolor: structureTab === 'projects' ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                color: structureTab === 'projects' ? '#ffffff' : linearTokens.colors.textSecondary,
-                fontWeight: structureTab === 'projects' ? 600 : 500,
-                fontSize: '0.8125rem',
-                transition: 'all 120ms ease',
-                '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.08)', color: '#ffffff' },
-              }}
-            >
-              <TopicRoundedIcon
-                sx={{
-                  fontSize: 16,
-                  color: structureTab === 'projects' ? '#38bdf8' : linearTokens.colors.textTertiary,
-                }}
-              />
-              <span>My Projects</span>
-              <Chip
-                size="sm"
-                sx={{
-                  fontSize: '0.65rem',
-                  height: 18,
-                  px: 0.6,
-                  bgcolor: structureTab === 'projects' ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.06)',
-                  color: '#ffffff',
-                  borderRadius: linearTokens.radii.xs,
-                }}
-              >
-                {projectsTotalCount}
-              </Chip>
-            </Box>
-          </Box>
-
-          {/* Option A Sub-Filters: Restricted to User's Teams or User's Projects */}
-          {structureTab === 'teams' && myDepartments.length > 0 && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                Team:
-              </Typography>
-              <Select
-                size="sm"
-                value={selectedTeamFilter}
-                onChange={(_, val) => setSelectedTeamFilter(val || 'all')}
-                sx={{
-                  minWidth: 170,
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.78rem',
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: linearTokens.colors.hover },
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                      boxShadow: '0 12px 32px rgba(0,0,0,0.8)',
-                    },
-                  },
-                }}
-              >
-                <Option value="all" sx={{ color: '#ffffff', fontSize: '0.78rem' }}>
-                  All My Teams ({teamsTotalCount})
-                </Option>
-                {myDepartments.map((dept) => {
-                  const count = allWorkspaceEntries.filter((e) => e.departmentId === dept.id).length;
-                  return (
-                    <Option key={dept.id} value={dept.id} sx={{ color: '#ffffff', fontSize: '0.78rem' }}>
-                      {dept.name} ({count})
-                    </Option>
-                  );
-                })}
-              </Select>
-            </Box>
-          )}
-
-          {structureTab === 'projects' && myProjects.length > 0 && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                Project:
-              </Typography>
-              <Select
-                size="sm"
-                value={selectedProjectFilter}
-                onChange={(_, val) => setSelectedProjectFilter(val || 'all')}
-                sx={{
-                  minWidth: 170,
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.78rem',
-                  borderRadius: linearTokens.radii.sm,
-                  '&:hover': { bgcolor: linearTokens.colors.hover },
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                      boxShadow: '0 12px 32px rgba(0,0,0,0.8)',
-                    },
-                  },
-                }}
-              >
-                <Option value="all" sx={{ color: '#ffffff', fontSize: '0.78rem' }}>
-                  All My Projects ({projectsTotalCount})
-                </Option>
-                {myProjects.map((proj) => {
-                  const count = allWorkspaceEntries.filter((e) => e.projectId === proj.id).length;
-                  return (
-                    <Option key={proj.id} value={proj.id} sx={{ color: '#ffffff', fontSize: '0.78rem' }}>
-                      {proj.name} ({count})
-                    </Option>
-                  );
-                })}
-              </Select>
-            </Box>
-          )}
-        </Box>
-      )}
-
-      {/* Navigation Sub-Bar: Breadcrumbs + Live Search */}
-      <Box
-        sx={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 1.5,
-          py: 1.5,
-        }}
-      >
-        {/* Breadcrumb Path */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-          {breadcrumbs.map((crumb, idx) => {
-            const isLast = idx === breadcrumbs.length - 1;
-            return (
-              <React.Fragment key={`${crumb.id || 'root'}-${idx}`}>
-                {idx > 0 && (
-                  <ChevronRightRoundedIcon
-                    sx={{ fontSize: 15, color: linearTokens.colors.textMuted }}
-                  />
-                )}
-                <Box {...pressable({ current: isLast })}
-                  onClick={() => {
-                    if (!isLast) {
-                      setBreadcrumbs(breadcrumbs.slice(0, idx + 1));
-                    }
-                  }}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.6,
-                    px: 0.75,
-                    py: 0.35,
-                    borderRadius: linearTokens.radii.xs,
-                    cursor: isLast ? 'default' : 'pointer',
-                    bgcolor: 'transparent',
-                    border: 'none',
-                    color: isLast ? '#ffffff' : linearTokens.colors.textTertiary,
-                    '&:hover': !isLast
-                      ? { color: '#ffffff', bgcolor: linearTokens.colors.hover }
-                      : {},
-                  }}
-                >
-                  {idx === 0 ? (
-                    <FolderOpenRoundedIcon sx={{ fontSize: 15, color: isLast ? '#ffffff' : linearTokens.colors.textTertiary }} />
-                  ) : (
-                    <FolderOutlinedIcon sx={{ fontSize: 15, color: isLast ? '#ffffff' : linearTokens.colors.textTertiary }} />
-                  )}
-                  <Typography
-                    sx={{
-                      fontSize: '0.8rem',
-                      fontWeight: isLast ? 600 : 400,
-                      color: isLast ? '#ffffff' : linearTokens.colors.textTertiary,
-                    }}
-                  >
-                    {crumb.name}
-                  </Typography>
-                </Box>
-              </React.Fragment>
-            );
-          })}
-        </Box>
-
-        {/* Live Filter Input */}
-        <Input
-          size="sm"
-          placeholder="Filter documents by name..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          startDecorator={<SearchRoundedIcon sx={{ fontSize: 15, color: linearTokens.colors.textTertiary }} />}
-          endDecorator={
-            searchQuery ? (
-              <IconButton aria-label="Clear search" size="sm" variant="plain" onClick={() => setSearchQuery('')} sx={{ color: linearTokens.colors.textTertiary, '&:hover': { color: '#ffffff' } }}>
-                <CloseRoundedIcon sx={{ fontSize: 13 }} />
-              </IconButton>
-            ) : null
-          }
-          sx={{
-            width: { xs: '100%', sm: 260 },
-            bgcolor: linearTokens.colors.subtle,
-            border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            borderRadius: linearTokens.radii.sm,
-            color: '#ffffff',
-            fontSize: '0.78rem',
-            outline: 'none',
-            boxShadow: 'none',
-            '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
-            '& input::placeholder': { color: linearTokens.colors.textMuted },
-            '& input:focus': { outline: 'none', boxShadow: 'none' },
-            '&:focus-within': {
-              borderColor: linearTokens.colors.borderFocus,
-              outline: 'none',
-              boxShadow: 'none',
-            },
-          }}
-        />
-      </Box>
-
-      {/* Linking Progress Toast */}
-      {linkingItems && (
-        <Box
-          sx={{
-            mb: 2,
-            px: 2,
-            py: 1.25,
-            borderRadius: linearTokens.radii.sm,
-            bgcolor: linearTokens.colors.subtle,
-            border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1.5,
-            color: '#ffffff',
-          }}
-        >
-          <CircularProgress size="sm" />
-          <Typography level="body-xs" sx={{ color: '#ffffff', fontWeight: 500 }}>
-            Linking selected items from Google Drive into this workspace...
-          </Typography>
-        </Box>
-      )}
-
-      {/* Success Notification Banner */}
-      {successMsg && (
-        <Box
-          sx={{
-            mb: 2,
-            px: 2,
-            py: 1.25,
-            borderRadius: linearTokens.radii.sm,
-            bgcolor: 'rgba(39, 166, 68, 0.25)',
-            border: '1px solid #27a644',
-            color: '#ffffff',
-            fontSize: '0.8125rem',
-            fontWeight: 500,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <CheckRoundedIcon sx={{ fontSize: 16, color: '#ffffff' }} />
-            <span>{successMsg}</span>
-          </Box>
-          <IconButton aria-label="Dismiss message"
-            size="sm"
-            variant="plain"
-            onClick={() => setSuccessMsg(null)}
-            sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)' } }}
-          >
-            <CloseRoundedIcon sx={{ fontSize: 14, color: '#ffffff' }} />
-          </IconButton>
-        </Box>
-      )}
-
-      {/* Error Banner */}
-      {errorMsg && (
-        <Box
-          sx={{
-            mb: 2,
-            px: 2,
-            py: 1.25,
-            borderRadius: linearTokens.radii.sm,
-            bgcolor: '#1a0000',
-            border: '1px solid rgba(235, 87, 87, 0.5)',
-            color: '#ffffff',
-            fontSize: '0.82rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <span>{errorMsg}</span>
-          <IconButton aria-label="Dismiss error" size="sm" variant="plain" onClick={() => setErrorMsg(null)} sx={{ color: '#ffffff' }}>
-            <CloseRoundedIcon sx={{ fontSize: 14, color: '#ffffff' }} />
-          </IconButton>
-        </Box>
-      )}
-
-      {/* Duplicates notice for Company Storage */}
-      {structureTab === 'company' && !activeFolderId && companyDuplicatesCount > 0 && (
-        <Box
-          sx={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 0.75,
-            px: 1,
-            py: 0.4,
-            mb: 1.25,
-            borderRadius: linearTokens.radii.xs,
-            bgcolor: 'rgba(255, 255, 255, 0.025)',
-            border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            color: linearTokens.colors.textTertiary,
-            fontSize: '0.72rem',
-          }}
-        >
-          <ContentCopyRoundedIcon sx={{ fontSize: 12, color: linearTokens.colors.textMuted }} />
-          <span>
-            {companyDuplicatesCount} duplicate {companyDuplicatesCount === 1 ? 'document' : 'documents'} hidden in Company Storage
-          </span>
-        </Box>
-      )}
-
-      {/* File Explorer Table */}
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          bgcolor: 'transparent',
-          width: '100%',
-        }}
-      >
-        <Box
-          sx={{
-            display: { xs: 'none', sm: 'grid' },
-            gridTemplateColumns: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
-            gap: 1.5,
-            px: { xs: 1.5, md: 2 },
-            py: 0.85,
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-            bgcolor: 'transparent',
-            fontSize: '10px',
-            fontWeight: 600,
-            letterSpacing: '0.04em',
-            color: linearTokens.colors.textMuted,
-            textTransform: 'uppercase',
-          }}
-        >
-          <span>Name</span>
-          <span>Location &amp; Access</span>
-          <span>Type</span>
-          <span>Size</span>
-          <span>Modified</span>
-          <span style={{ textAlign: 'right' }}>Actions</span>
-        </Box>
-
-        {folderLoading ? (
-          renderSkeletonRows(6)
-        ) : displayedEntries.length === 0 ? (
-          <Box sx={{ py: 9, px: 3, textAlign: 'center', maxWidth: 440, mx: 'auto', color: '#ffffff' }}>
-            <Box
-              sx={{
-                width: 44,
-                height: 44,
-                borderRadius: linearTokens.radii.md,
-                bgcolor: linearTokens.colors.subtle,
-                border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                mx: 'auto',
-                mb: 2,
-                color: linearTokens.colors.textTertiary,
-              }}
-            >
-              {activeFolderId ? (
-                <FolderOutlinedIcon sx={{ fontSize: 22 }} />
-              ) : structureTab === 'teams' ? (
-                <GroupsRoundedIcon sx={{ fontSize: 22, color: '#a855f7' }} />
-              ) : structureTab === 'projects' ? (
-                <TopicRoundedIcon sx={{ fontSize: 22, color: '#38bdf8' }} />
-              ) : (
-                <CloudQueueRoundedIcon sx={{ fontSize: 22 }} />
-              )}
-            </Box>
-            <Typography level="title-sm" sx={{ color: '#ffffff', mb: 0.75, fontWeight: 600 }}>
-              {searchQuery
-                ? 'No matching files found'
-                : activeFolderId
-                ? folderRestricted
-                  ? 'Folder access restricted'
-                  : 'This folder is empty'
-                : structureTab === 'teams'
-                ? myDepartments.length === 0
-                  ? 'You are not assigned to any team yet'
-                  : selectedTeamFilter !== 'all'
-                  ? `No documents found for ${myDepartments.find((d) => d.id === selectedTeamFilter)?.name || 'this team'}`
-                  : 'No documents in your teams yet'
-                : structureTab === 'projects'
-                ? myProjects.length === 0
-                  ? 'You are not assigned to any projects yet'
-                  : selectedProjectFilter !== 'all'
-                  ? `No documents found for ${myProjects.find((p) => p.id === selectedProjectFilter)?.name || 'this project'}`
-                  : 'No documents in your projects yet'
-                : 'No Google Drive documents linked yet'}
-            </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, lineHeight: 1.6, mb: 2.5 }}>
-              {searchQuery
-                ? `No documents matching "${searchQuery}". Clear your search query to view all items.`
-                : activeFolderId
-                ? folderRestricted
-                  ? 'This folder is private in Google Drive. Change General access to "Anyone with the link" in Google Drive or pick it via "Select from Drive" to browse its contents here.'
-                  : 'Upload files or create subfolders inside this Drive folder.'
-                : structureTab === 'teams' && myDepartments.length === 0
-                ? 'Team documents are restricted to team members. Once you are added to a team, documents will appear here.'
-                : structureTab === 'projects' && myProjects.length === 0
-                ? 'Project documents are restricted to project members. Once you are added to a project, documents will appear here.'
-                : 'Click "Add Drive Link" to link documents directly to this category, or click the Move button on existing items in Company Storage.'}
-            </Typography>
-            {!searchQuery && (
-              <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1.5 }}>
-                <Button
-                  size="sm"
-                  onClick={() => setAddLinkOpen(true)}
-                  startDecorator={<AddLinkRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-                  sx={{
-                    ...primaryButtonSx,
-                  }}
-                >
-                  Add Drive Link
-                </Button>
-                {connected && (
-                  <Button
-                    size="sm"
-                    onClick={handleOpenPicker}
-                    startDecorator={<AddToDriveRoundedIcon sx={{ fontSize: 15, color: '#000000' }} />}
-                    sx={{
-                      ...primaryButtonSx,
-                    }}
-                  >
-                    Select from Drive
-                  </Button>
-                )}
-              </Box>
-            )}
-          </Box>
-        ) : (
-          displayedEntries.map((entry) => {
-            const isFolder = entry.mimeType === 'application/vnd.google-apps.folder';
-            const lowerName = entry.name.toLowerCase();
-            const isPdf =
-              !isFolder &&
-              (entry.mimeType.includes('pdf') ||
-                lowerName.endsWith('.pdf') ||
-                ['.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'].some((ext) =>
-                  lowerName.endsWith(ext)
-                ) ||
-                entry.mimeType.startsWith('text/') ||
-                entry.mimeType.includes('python') ||
-                entry.mimeType.includes('markdown'));
-            const aiDocRecord =
-              aiDocsByRef[entry.linkId || entry.id] || aiDocsByRef[`name:${entry.name}`];
-            const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
-            const typeMeta = getFileTypeMeta(entry.mimeType);
-            const locMeta = getLocationMeta(entry);
-            const isDocHighlighted = Boolean(
-              (highlightDocId && aiDocRecord?.id && aiDocRecord.id === highlightDocId) ||
-                (highlightDocName &&
-                  entry.name &&
-                  entry.name.toLowerCase() === highlightDocName.toLowerCase())
-            );
-
-            return (
-              <Box key={entry.id}
-                {...pressable()}
-                ref={isDocHighlighted ? highlightedDocRef : undefined}
-                onClick={() => {
-                  if (isFolder) {
-                    setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
-                  } else {
-                    setIframeLoading(true);
-                    setPreviewItem(entry);
-                  }
-                }}
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: {
-                    xs: '1fr auto',
-                    sm: 'minmax(200px, 1fr) 200px 96px 72px 136px 196px',
-                  },
-                  alignItems: 'center',
-                  gap: 1.5,
-                  px: { xs: 1.5, md: 2 },
-                  minHeight: linearTokens.dimensions.rowHeight,
-                  py: { xs: 1, md: 0.75 },
-                  cursor: 'pointer',
-                  border: isDocHighlighted
-                    ? '1px solid rgba(129, 140, 248, 0.30)'
-                    : '1px solid transparent',
-                  bgcolor: isDocHighlighted ? 'rgba(129, 140, 248, 0.09)' : 'transparent',
-                  boxShadow: isDocHighlighted
-                    ? '0 0 12px rgba(129, 140, 248, 0.08)'
-                    : 'none',
-                  color: '#ffffff',
-                  borderRadius: linearTokens.radii.xs,
-                  transition: 'background-color 0.6s ease-out, border-color 0.6s ease-out, box-shadow 0.6s ease-out',
-                  '&:hover': {
-                    bgcolor: isDocHighlighted ? 'rgba(129, 140, 248, 0.12)' : linearTokens.colors.hover,
-                    '& .row-actions': { opacity: 1 },
-                  },
-                }}
-              >
-                {/* File / Folder Name with Icon & Duplicates Counter */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                    {typeMeta.icon}
-                  </Box>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                      <Typography
-                        sx={{
-                          fontSize: '0.84rem',
-                          fontWeight: 500,
-                          color: '#ffffff',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {entry.name}
-                      </Typography>
-                      {entry.duplicateCount && entry.duplicateCount > 0 ? (
-                        <Tooltip
-                          title={`This Google Drive file has ${entry.duplicateCount} duplicate ${
-                            entry.duplicateCount > 1 ? 'copies' : 'copy'
-                          } linked elsewhere (${entry.duplicateLocations?.join(', ') || 'workspace'}). Hidden from Company Storage.`}
-                        >
-                          <Chip
-                            size="sm"
-                            variant="plain"
-                            startDecorator={<ContentCopyRoundedIcon sx={{ fontSize: 10, color: linearTokens.colors.textMuted }} />}
-                            sx={{
-                              height: 18,
-                              fontSize: '0.62rem',
-                              fontWeight: 500,
-                              bgcolor: 'rgba(255, 255, 255, 0.05)',
-                              color: linearTokens.colors.textTertiary,
-                              borderRadius: linearTokens.radii.xs,
-                              px: 0.6,
-                              flexShrink: 0,
-                              border: 'none',
-                            }}
-                          >
-                            +{entry.duplicateCount}
-                          </Chip>
-                        </Tooltip>
-                      ) : null}
-                      {isPdf && aiStatus !== 'not_indexed' && (
-                        <Chip
-                          size="sm"
-                          variant="plain"
-                          sx={{
-                            height: 18,
-                            fontSize: '0.62rem',
-                            fontWeight: 500,
-                            bgcolor:
-                              aiStatus === 'indexed'
-                                ? 'rgba(16, 185, 129, 0.12)'
-                                : aiStatus === 'processing'
-                                ? 'rgba(56, 189, 248, 0.12)'
-                                : 'rgba(235, 87, 87, 0.12)',
-                            color:
-                              aiStatus === 'indexed'
-                                ? '#10b981'
-                                : aiStatus === 'processing'
-                                ? '#38bdf8'
-                                : '#eb5757',
-                            borderRadius: linearTokens.radii.xs,
-                            px: 0.6,
-                            flexShrink: 0,
-                            border: 'none',
-                          }}
-                        >
-                          {aiStatus === 'indexed'
-                            ? 'GodsEye Indexed'
-                            : aiStatus === 'processing'
-                            ? 'Indexing...'
-                            : 'Index Failed'}
-                        </Chip>
-                      )}
-                    </Box>
-                    {isFolder && (
-                      <Typography
-                        level="body-xs"
-                        sx={{ fontSize: '0.7rem', color: '#ffffff', opacity: 0.7 }}
-                      >
-                        Click to explore contents
-                      </Typography>
-                    )}
-                  </Box>
-                </Box>
-
-                {/* Location & Access Badges */}
-                <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-                  <Chip
-                    size="sm"
-                    variant="plain"
-                    startDecorator={locMeta.icon}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (entry.linkId) handleOpenMoveModal(entry);
-                    }}
-                    sx={{
-                      cursor: entry.linkId ? 'pointer' : 'default',
-                      fontSize: '0.7rem',
-                      fontWeight: 500,
-                      bgcolor: locMeta.bg,
-                      color: locMeta.color,
-                      borderRadius: linearTokens.radii.sm,
-                      py: 0.2,
-                      px: 0.75,
-                      maxWidth: 110,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      border: 'none',
-                      '&:hover': entry.linkId ? { opacity: 0.8 } : {},
-                    }}
-                  >
-                    {locMeta.label}
-                  </Chip>
-
-                  {getAccessBadge(entry.visibility)}
-                </Box>
-
-                {/* Type Badge */}
-                <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
-                  <Chip
-                    size="sm"
-                    sx={{
-                      height: 20,
-                      fontSize: '0.66rem',
-                      fontWeight: 600,
-                      bgcolor: 'rgba(255, 255, 255, 0.15)',
-                      color: '#ffffff',
-                      borderRadius: linearTokens.radii.sm,
-                    }}
-                  >
-                    {typeMeta.label}
-                  </Chip>
-                </Box>
-
-                {/* File Size */}
-                <Typography
-                  sx={{
-                    fontSize: '0.74rem',
-                    color: '#ffffff',
-                    opacity: 0.85,
-                    display: { xs: 'none', sm: 'block' },
-                  }}
-                >
-                  {isFolder ? '—' : formatBytes(entry.size)}
-                </Typography>
-
-                {/* Date Modified + Uploader */}
-                <Box sx={{ display: { xs: 'none', sm: 'block' }, minWidth: 0 }}>
-                  <Typography
-                    sx={{
-                      fontSize: '0.74rem',
-                      color: '#ffffff',
-                      opacity: 0.85,
-                    }}
-                  >
-                    {formatDate(entry.modifiedTime)}
-                  </Typography>
-                  {entry.uploaderName && (
-                    <Typography
-                      sx={{
-                        fontSize: '0.68rem',
-                        color: linearTokens.colors.textTertiary,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      by {entry.uploaderName}
-                    </Typography>
-                  )}
-                </Box>
-
-                {/* Quick Row Actions */}
-                <Box
-                  onClick={(e) => e.stopPropagation()}
-                  className="row-actions"
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'flex-end',
-                    gap: 0.25,
-                    minWidth: 0,
-                  }}
-                >
-                  {/* Index for GodsEye (PDFs only) */}
-                  {isPdf && (
-                    <Tooltip
-                      title={
-                        aiStatus === 'indexed'
-                          ? `Indexed for GodsEye (${aiDocRecord?.total_pages || '?'} pages) — Click to re-index`
-                          : aiStatus === 'processing'
-                          ? 'Indexing for GodsEye...'
-                          : aiStatus === 'failed'
-                          ? `Indexing failed: ${aiDocRecord?.error_message || 'Retry'}`
-                          : 'Index for GodsEye (Not indexed)'
-                      }
-                    >
-                      <IconButton
-                        size="sm"
-                        variant="plain"
-                        disabled={indexingDocId === entry.id || aiStatus === 'processing'}
-                        onClick={() => handleIndexDrivePdf(entry)}
-                        sx={{
-                          color:
-                            aiStatus === 'indexed'
-                              ? '#10b981'
-                              : aiStatus === 'failed'
-                              ? '#eb5757'
-                              : '#ffffff',
-                          '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)' },
-                        }}
-                      >
-                        {indexingDocId === entry.id || aiStatus === 'processing' ? (
-                          <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />
-                        ) : aiStatus === 'indexed' ? (
-                          <CheckCircleRoundedIcon sx={{ fontSize: 16 }} />
-                        ) : aiStatus === 'failed' ? (
-                          <ErrorOutlineRoundedIcon sx={{ fontSize: 16 }} />
-                        ) : (
-                          <AutoAwesomeOutlinedIcon sx={{ fontSize: 16 }} />
-                        )}
-                      </IconButton>
-                    </Tooltip>
-                  )}
-
-                  {/* Access / Move / Categorize */}
-                  {entry.linkId && (
-                    <Tooltip title="Configure Access & Location">
-                      <IconButton
-                        size="sm"
-                        variant="plain"
-                        onClick={() => handleOpenMoveModal(entry)}
-                        sx={{
-                          color: '#ffffff',
-                          '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)', color: '#ffffff' },
-                        }}
-                      >
-                        <DriveFileMoveOutlinedIcon sx={{ fontSize: 16, color: '#ffffff' }} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-
-                  {!isFolder && (
-                    <Tooltip title="Preview file">
-                      <IconButton
-                        size="sm"
-                        variant="plain"
-                        onClick={() => {
-                          setIframeLoading(true);
-                          setPreviewItem(entry);
-                        }}
-                        sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)', color: '#ffffff' } }}
-                      >
-                        <VisibilityOutlinedIcon sx={{ fontSize: 16, color: '#ffffff' }} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-
-                  {entry.webViewLink && (
-                    <>
-                      <Tooltip title={copiedId === entry.id ? 'Copied link!' : 'Copy Drive link'}>
-                        <IconButton
-                          size="sm"
-                          variant="plain"
-                          onClick={() => handleCopyLink(entry)}
-                          sx={{
-                            color: copiedId === entry.id ? '#27a644' : '#ffffff',
-                            '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)' },
-                          }}
-                        >
-                          {copiedId === entry.id ? (
-                            <CheckRoundedIcon sx={{ fontSize: 16 }} />
-                          ) : (
-                            <ContentCopyRoundedIcon sx={{ fontSize: 15 }} />
-                          )}
-                        </IconButton>
-                      </Tooltip>
-
-                      <Tooltip title="Open in Google Drive">
-                        <IconButton
-                          size="sm"
-                          variant="plain"
-                          component="a"
-                          href={entry.webViewLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          sx={{ color: '#ffffff', '&:hover': { bgcolor: 'rgba(255, 255, 255, 0.15)' } }}
-                        >
-                          <OpenInNewRoundedIcon sx={{ fontSize: 16, color: '#ffffff' }} />
-                        </IconButton>
-                      </Tooltip>
-                    </>
-                  )}
-
-                  <Tooltip title={entry.linkId ? 'Unlink from workspace' : 'Delete from Drive'}>
-                    <IconButton
-                      size="sm"
-                      variant="plain"
-                      onClick={() => setDeleteTarget(entry)}
-                      sx={{
-                        color: '#ffffff',
-                        '&:hover': { color: '#eb5757', bgcolor: 'rgba(235, 87, 87, 0.15)' },
-                      }}
-                    >
-                      <DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  </Tooltip>
-                </Box>
-              </Box>
-            );
-          })
-        )}
-      </Box>
-
-      {/* New Folder Modal */}
-      <Modal open={newFolderOpen} onClose={() => setNewFolderOpen(false)}>
-        <ModalDialog
-          sx={{
-            outline: 'none',
-            bgcolor: linearTokens.colors.elevated,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            borderRadius: linearTokens.radii.lg,
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.95)',
-            maxWidth: 420,
-            width: '100%',
-            p: 2.5,
-            color: '#ffffff',
-          }}
-        >
-          <Typography level="title-md" sx={{ color: '#ffffff', mb: 0.5, fontWeight: 600 }}>
-            Create Google Drive Folder
-          </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 2 }}>
-            {activeFolderId
-              ? `Creating subfolder inside "${currentFolder.name}".`
-              : 'Creating a new folder in Google Drive linked to this workspace.'}
-          </Typography>
-          <Input
-            autoFocus
-            placeholder="Folder name (e.g. Q4 Financials, Design Specs)"
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleCreateFolder();
-            }}
-            sx={{
-              bgcolor: linearTokens.colors.subtle,
-              color: '#ffffff',
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              borderRadius: linearTokens.radii.sm,
-              mb: 2.5,
-              outline: 'none',
-              boxShadow: 'none',
-              '& input': { color: '#ffffff', outline: 'none', boxShadow: 'none' },
-              '& input::placeholder': { color: linearTokens.colors.textMuted },
-              '& input:focus': { outline: 'none', boxShadow: 'none' },
-              '&:focus-within': {
-                borderColor: linearTokens.colors.borderFocus,
-                outline: 'none',
-                boxShadow: 'none',
-              },
-            }}
-          />
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-            <Button
-              variant="outlined"
-              size="sm"
-              onClick={() => setNewFolderOpen(false)}
-              sx={{
-                color: '#ffffff',
-                borderColor: linearTokens.colors.borderSubtle,
-                bgcolor: 'transparent',
-                fontWeight: 500,
-                borderRadius: linearTokens.radii.sm,
-                '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' },
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              loading={creatingFolder}
-              onClick={handleCreateFolder}
-              sx={{
-                ...primaryButtonSx,
-              }}
-            >
-              Create Folder
-            </Button>
           </Box>
         </ModalDialog>
       </Modal>
 
-      {/* File Preview Modal */}
+      {/* Preview */}
       <Modal open={Boolean(previewItem)} onClose={() => setPreviewItem(null)}>
         <ModalDialog
-          sx={{
-            outline: 'none',
-            bgcolor: linearTokens.colors.elevated,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            borderRadius: linearTokens.radii.lg,
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.95)',
-            maxWidth: 900,
-            width: '94vw',
-            p: 2.5,
-            color: '#ffffff',
-          }}
+          aria-labelledby="doc-preview-title"
+          sx={{ width: 'min(960px, 94vw)', p: { xs: 2, md: 3 }, gap: 0 }}
         >
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 2,
-              mb: 2,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-              {previewItem && getFileTypeMeta(previewItem.mimeType).icon}
-              <Box sx={{ minWidth: 0 }}>
-                <Typography
-                  level="title-md"
-                  sx={{
-                    color: '#ffffff',
-                    fontWeight: 600,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {previewItem?.name}
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography
+                id="doc-preview-title"
+                component="h2"
+                sx={{
+                  fontSize: t.typography.fontSize.large,
+                  fontWeight: t.typography.weights.medium,
+                  color: t.colors.textPrimary,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {previewItem?.name}
+              </Typography>
+              {previewItem && (
+                <Typography sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                  {[
+                    TYPE_WORDS[getFileTypeMeta(previewItem.mimeType).label] || 'File',
+                    previewItem.size ? formatBytes(previewItem.size) : null,
+                    previewItem.modifiedTime ? `Added ${formatDate(previewItem.modifiedTime)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
                 </Typography>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary }}>
-                  {previewItem && getFileTypeMeta(previewItem.mimeType).label} · {formatBytes(previewItem?.size)} · Modified {formatDate(previewItem?.modifiedTime)}
-                </Typography>
-              </Box>
+              )}
             </Box>
-
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', mr: -1 }}>
               {previewItem?.webViewLink && (
                 <>
-                  <Button
-                    size="sm"
-                    onClick={() => previewItem && handleCopyLink(previewItem)}
-                    startDecorator={
-                      copiedId === previewItem?.id ? (
-                        <CheckRoundedIcon sx={{ fontSize: 14, color: '#000000' }} />
-                      ) : (
-                        <ContentCopyRoundedIcon sx={{ fontSize: 14, color: '#000000' }} />
-                      )
-                    }
-                    sx={{
-                      ...primaryButtonSx,
-                      fontSize: '0.74rem',
-                    }}
-                  >
-                    {copiedId === previewItem?.id ? 'Copied' : 'Copy Link'}
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    component="a"
-                    href={previewItem.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    startDecorator={<OpenInNewRoundedIcon sx={{ fontSize: 14, color: '#000000' }} />}
-                    sx={{
-                      ...primaryButtonSx,
-                      fontSize: '0.74rem',
-                    }}
-                  >
+                  <TextButton onClick={() => previewItem && handleCopyLink(previewItem)}>
+                    {copiedId === previewItem?.id ? 'Copied' : 'Copy link'}
+                  </TextButton>
+                  <TextButton href={previewItem.webViewLink} target="_blank" rel="noopener noreferrer">
                     Open in Drive
-                  </Button>
+                  </TextButton>
                 </>
               )}
-              <IconButton aria-label="Close preview"
-                size="sm"
-                variant="plain"
-                onClick={() => setPreviewItem(null)}
-                sx={{ color: linearTokens.colors.textTertiary, '&:hover': { bgcolor: linearTokens.colors.hover, color: '#ffffff' } }}
-              >
-                <CloseRoundedIcon sx={{ fontSize: 18 }} />
-              </IconButton>
+              <TextButton onClick={() => setPreviewItem(null)}>Close</TextButton>
             </Box>
           </Box>
 
           {previewItem && (
-            <Box sx={{ position: 'relative', width: '100%', height: { xs: 360, sm: 480, md: 540 } }}>
+            <Box sx={{ mt: 2, position: 'relative', width: '100%', height: { xs: 360, sm: 480, md: 600 } }}>
               {iframeLoading && (
-                <Box
+                <Typography
                   sx={{
                     position: 'absolute',
                     inset: 0,
                     display: 'flex',
-                    flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: 1.5,
-                    bgcolor: '#000000',
-                    borderRadius: linearTokens.radii.sm,
-                    zIndex: 1,
+                    fontSize: t.typography.fontSize.regular,
+                    color: t.colors.textTertiary,
                   }}
                 >
-                  <CircularProgress size="sm" />
-                  <Typography level="body-xs" sx={{ color: '#ffffff' }}>
-                    Loading preview from Google Drive...
-                  </Typography>
-                </Box>
+                  Loading the preview…
+                </Typography>
               )}
               <Box
                 component="iframe"
@@ -2681,11 +1188,14 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 title={previewItem.name}
                 onLoad={() => setIframeLoading(false)}
                 sx={{
+                  position: 'relative',
                   width: '100%',
                   height: '100%',
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  borderRadius: linearTokens.radii.sm,
-                  bgcolor: '#000000',
+                  border: 'none',
+                  borderRadius: t.radii.sm,
+                  bgcolor: 'transparent',
+                  opacity: iframeLoading ? 0 : 1,
+                  transition: `opacity ${t.motion.base} ease`,
                 }}
               />
             </Box>
@@ -2693,25 +1203,24 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         </ModalDialog>
       </Modal>
 
-      {/* Delete / Unlink Confirmation Modal */}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title={deleteTarget?.linkId ? 'Unlink from CEODesk?' : 'Delete from Google Drive?'}
-        confirmLabel={deleteTarget?.linkId ? 'Unlink' : 'Delete file'}
-        busyLabel={deleteTarget?.linkId ? 'Unlinking…' : 'Deleting…'}
+        title={deleteTarget?.linkId ? 'Remove from Docs?' : 'Delete from Google Drive?'}
+        confirmLabel={deleteTarget?.linkId ? 'Remove' : 'Delete file'}
+        busyLabel={deleteTarget?.linkId ? 'Removing…' : 'Deleting…'}
         busy={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
       >
         {deleteTarget?.linkId ? (
           <>
-            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will be removed from this workspace. The original
-            stays in Google Drive, untouched.
+            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will no longer be listed here. The original stays in
+            Google Drive, untouched.
           </>
         ) : (
           <>
             <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will be deleted from Google Drive for everyone. This
-            can't be undone.
+            can’t be undone.
           </>
         )}
       </ConfirmDialog>
@@ -2726,10 +1235,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         onCancel={() => setConfirmDisconnectOpen(false)}
       >
         CEODesk will stop using your Google account{googleEmail ? <> (<ConfirmTarget>{googleEmail}</ConfirmTarget>)</> : null}.
-        Documents already linked stay listed. To add or open Drive files again, connect again.
+        Documents already listed stay here. To add or open Drive files again, connect again.
       </ConfirmDialog>
 
-      {/* Access & Location (Move) Modal */}
       <MoveDocumentModal
         open={moveModalOpen}
         target={moveTarget}
@@ -2744,7 +1252,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         projectsList={projectsList}
       />
 
-      {/* Add Drive Link Modal */}
       <AddDriveLinkModal
         open={addLinkOpen}
         onClose={() => setAddLinkOpen(false)}
@@ -2758,6 +1265,461 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         myDepartments={myDepartments}
         myProjects={myProjects}
       />
+    </>
+  );
+
+  if (loading) {
+    return (
+      <Box sx={pageSx} aria-busy="true" aria-label="Loading documents">
+        {h1}
+        <Box sx={{ mt: 4, mx: -3 }}>
+          <ListRowsSkeleton rows={6} />
+        </Box>
+      </Box>
+    );
+  }
+
+  // Nothing linked and no Drive account: say what Docs is for, and offer the two ways in.
+  if (!connected && links.length === 0) {
+    return (
+      <Box sx={pageSx}>
+        {h1}
+        <Typography
+          sx={{ mt: 2, maxWidth: 560, fontSize: t.typography.fontSize.body, lineHeight: 1.6, color: t.colors.textSecondary }}
+        >
+          Keep the Google Drive files your company works from in one list. Each one can be open to everyone, a team, a
+          project, or only you, and GodsEye can read the ones you choose.
+        </Typography>
+        {errorMsg && notice(errorMsg, t.colors.risk, () => setErrorMsg(null), 'alert')}
+        <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+          {addLinkButton}
+          <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton>
+        </Box>
+        {modals}
+      </Box>
+    );
+  }
+
+  // A place with nothing in it isn't offered (unless you're looking at it).
+  const tabs = ([
+    { id: 'company', label: 'Company', count: companyTotalCount },
+    { id: 'teams', label: 'Your teams', count: teamsTotalCount },
+    { id: 'projects', label: 'Your projects', count: projectsTotalCount },
+  ] as { id: 'company' | 'teams' | 'projects'; label: string; count: number }[]).filter(
+    (tab) => tab.id === 'company' || tab.count > 0 || structureTab === tab.id
+  );
+
+  const narrowSelect =
+    structureTab === 'teams' && myDepartments.length > 1 ? (
+      <Select
+        variant="plain"
+        size="sm"
+        value={selectedTeamFilter}
+        aria-label="Team"
+        onChange={(_, val) => setSelectedTeamFilter((val as string) || 'all')}
+        sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: selectedTeamFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
+      >
+        <Option value="all">Every team</Option>
+        {myDepartments.map((d) => (
+          <Option key={d.id} value={d.id}>{d.name}</Option>
+        ))}
+      </Select>
+    ) : structureTab === 'projects' && myProjects.length > 1 ? (
+      <Select
+        variant="plain"
+        size="sm"
+        value={selectedProjectFilter}
+        aria-label="Project"
+        onChange={(_, val) => setSelectedProjectFilter((val as string) || 'all')}
+        sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: selectedProjectFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
+      >
+        <Option value="all">Every project</Option>
+        {myProjects.map((p) => (
+          <Option key={p.id} value={p.id}>{p.name}</Option>
+        ))}
+      </Select>
+    ) : null;
+
+  const emptyText = searchQuery
+    ? `Nothing here is called “${searchQuery.trim()}”.`
+    : activeFolderId
+    ? folderRestricted
+      ? 'This folder is private in Google Drive. Set its access to “Anyone with the link”, or choose it from Drive, to see what’s inside.'
+      : 'This folder is empty.'
+    : structureTab === 'teams'
+    ? myDepartments.length === 0
+      ? 'You’re not on a team yet. Team documents appear here once you join one.'
+      : 'No documents for your teams yet.'
+    : structureTab === 'projects'
+    ? myProjects.length === 0
+      ? 'You’re not on a project yet. Project documents appear here once you join one.'
+      : 'No documents for your projects yet.'
+    : 'No documents yet.';
+
+  const menuItems: React.ReactNode[] = [
+    connected ? (
+      <MenuItem key="upload" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+        {uploading ? 'Uploading…' : 'Upload a file to Drive'}
+      </MenuItem>
+    ) : null,
+    connected ? (
+      <MenuItem key="folder" onClick={() => setNewFolderOpen(true)}>
+        New folder
+      </MenuItem>
+    ) : null,
+    <MenuItem key="ai" onClick={() => aiPdfInputRef.current?.click()} disabled={uploadingAiPdf}>
+      {uploadingAiPdf ? 'Adding for GodsEye…' : 'Add a file for GodsEye only'}
+    </MenuItem>,
+    <ListDivider key="d1" />,
+    <MenuItem key="refresh" onClick={refresh}>
+      Refresh
+    </MenuItem>,
+    connected ? (
+      <MenuItem key="disconnect" onClick={() => setConfirmDisconnectOpen(true)}>
+        Disconnect Google Drive
+      </MenuItem>
+    ) : null,
+  ].filter(Boolean);
+
+  return (
+    <Box sx={pageSx}>
+      {hiddenInputs}
+
+      {/* Title, connection, and the actions */}
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
+        <Box>
+          {h1}
+          <Typography
+            sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
+          >
+            <Box
+              component="span"
+              aria-hidden
+              sx={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, bgcolor: connected ? t.colors.done : t.colors.textQuaternary }}
+            />
+            {connected
+              ? `Google Drive connected${googleEmail ? ` as ${googleEmail}` : ''}.`
+              : 'Google Drive isn’t connected. Links still work.'}
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          {connected ? (
+            <TextButton onClick={handleOpenPicker}>Choose from Drive</TextButton>
+          ) : (
+            <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton>
+          )}
+          <Dropdown>
+            <MenuButton slots={{ root: TextButton }} aria-label="More document actions">
+              More
+            </MenuButton>
+            <Menu placement="bottom-end" sx={{ minWidth: 240, zIndex: 1400 }}>
+              {menuItems}
+            </Menu>
+          </Dropdown>
+          <Box sx={{ ml: 1 }}>{addLinkButton}</Box>
+        </Box>
+      </Box>
+
+      {/* Where you're looking: the three places, or the folder path */}
+      <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
+        {activeFolderId ? (
+          <Box component="nav" aria-label="Folder path" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: -1 }}>
+            {breadcrumbs.map((crumb, idx) => {
+              const isLast = idx === breadcrumbs.length - 1;
+              return (
+                <React.Fragment key={`${crumb.id || 'root'}-${idx}`}>
+                  {idx > 0 && (
+                    <Box component="span" aria-hidden sx={{ color: t.colors.textQuaternary, fontSize: t.typography.fontSize.small }}>
+                      /
+                    </Box>
+                  )}
+                  {isLast ? (
+                    <Typography
+                      aria-current="location"
+                      sx={{ px: 1, fontSize: t.typography.fontSize.small, color: t.colors.textPrimary, fontWeight: t.typography.weights.medium }}
+                    >
+                      {crumb.name}
+                    </Typography>
+                  ) : (
+                    <TextButton onClick={() => setBreadcrumbs(breadcrumbs.slice(0, idx + 1))}>
+                      {idx === 0 ? 'All docs' : crumb.name}
+                    </TextButton>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </Box>
+        ) : (
+          <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: -1, columnGap: 1 }}>
+            {tabs.length > 1 && (
+            <Box role="group" aria-label="Whose documents" sx={{ display: 'flex' }}>
+              {tabs.map((tab) => {
+                const on = structureTab === tab.id;
+                return (
+                  <TextButton
+                    key={tab.id}
+                    aria-pressed={on}
+                    onClick={() => setStructureTab(tab.id)}
+                    sx={{
+                      gap: 0.75,
+                      color: on ? t.colors.textPrimary : t.colors.textTertiary,
+                      fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal,
+                    }}
+                  >
+                    {tab.label}
+                    <Box component="span" sx={{ color: t.colors.textTertiary, fontWeight: t.typography.weights.normal, fontVariantNumeric: 'tabular-nums' }}>
+                      {tab.count}
+                    </Box>
+                  </TextButton>
+                );
+              })}
+            </Box>
+            )}
+            {narrowSelect}
+          </Box>
+        )}
+
+        <Input
+          size="sm"
+          variant="plain"
+          placeholder="Search docs"
+          aria-label="Search docs by name"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setSearchQuery('');
+          }}
+          endDecorator={
+            searchQuery ? (
+              <TextButton onClick={() => setSearchQuery('')} sx={{ minHeight: 'auto', px: 0.5 }}>
+                Clear
+              </TextButton>
+            ) : null
+          }
+          sx={{
+            ...quietFieldSx,
+            ml: { xs: -1, sm: 'auto' },
+            mr: { sm: -1 },
+            width: { xs: 'calc(100% + 16px)', sm: 220 },
+            fontSize: t.typography.fontSize.small,
+            // Sits at the right edge, so its words do too, until you type.
+            '& input': { textAlign: { sm: searchQuery ? 'left' : 'right' } },
+            '&:focus-within input': { textAlign: 'left' },
+          }}
+        />
+      </Box>
+
+      {/* Messages, one line each */}
+      {linkingItems && notice('Adding the files you chose from Google Drive…', t.colors.textSecondary)}
+      {successMsg && notice(successMsg, t.colors.done, () => setSuccessMsg(null))}
+      {errorMsg && notice(errorMsg, t.colors.risk, () => setErrorMsg(null), 'alert')}
+      {structureTab === 'company' && !activeFolderId && companyDuplicatesCount > 0 && (
+        <Typography sx={{ mt: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+          {plural(companyDuplicatesCount, 'duplicate link')} {companyDuplicatesCount === 1 ? 'is' : 'are'} hidden. Each
+          file is listed once.
+        </Typography>
+      )}
+
+      {/* The documents */}
+      <Box sx={{ mt: 3 }}>
+        {folderLoading ? (
+          <Box sx={{ mx: -3 }}>
+            <ListRowsSkeleton rows={5} />
+          </Box>
+        ) : displayedEntries.length === 0 ? (
+          <EmptyState
+            actionLabel={searchQuery ? 'Clear search' : folderRestricted && activeFolderId ? undefined : 'Add a link'}
+            onAction={searchQuery ? () => setSearchQuery('') : () => setAddLinkOpen(true)}
+          >
+            {emptyText}
+          </EmptyState>
+        ) : (
+          <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+            {displayedEntries.map((entry) => {
+              const isFolder = entry.mimeType === 'application/vnd.google-apps.folder';
+              const indexable = canIndex(entry);
+              const aiDocRecord = aiDocsByRef[entry.linkId || entry.id] || aiDocsByRef[`name:${entry.name}`];
+              const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
+              const indexingNow = indexingDocId === entry.id || aiStatus === 'processing';
+              const typeWord = TYPE_WORDS[getFileTypeMeta(entry.mimeType).label] || 'File';
+              const visibility = (entry.visibility || 'company') as DocumentVisibility;
+              const highlighted = Boolean(
+                (highlightDocId && aiDocRecord?.id && aiDocRecord.id === highlightDocId) ||
+                  (highlightDocName && entry.name && entry.name.toLowerCase() === highlightDocName.toLowerCase())
+              );
+
+              const meta: { text: string; color?: string }[] = [
+                { text: typeWord },
+                // Team or project name; 'Company' would repeat on every row.
+                ...(activeFolderId || locationLabel(entry) === 'Company' ? [] : [{ text: locationLabel(entry) }]),
+                ...(entry.linkId ? [{ text: ACCESS_WORDS[visibility], color: visibility === 'private' ? t.colors.warn : undefined }] : []),
+                ...(!isFolder && entry.size ? [{ text: formatBytes(entry.size) }] : []),
+                ...(entry.modifiedTime ? [{ text: formatDate(entry.modifiedTime) }] : []),
+                ...(entry.uploaderName ? [{ text: `by ${entry.uploaderName}` }] : []),
+                ...(entry.duplicateCount
+                  ? [{ text: `also in ${plural(entry.duplicateCount, 'other place')}` }]
+                  : []),
+                ...(indexable && indexingNow
+                  ? [{ text: 'GodsEye is reading it…' }]
+                  : indexable && aiStatus === 'indexed'
+                  ? [{ text: 'GodsEye can read it', color: t.colors.done }]
+                  : indexable && aiStatus === 'failed'
+                  ? [{ text: 'GodsEye couldn’t read it', color: t.colors.risk }]
+                  : []),
+              ];
+
+              return (
+                <Box
+                  component="li"
+                  key={entry.id}
+                  ref={highlighted ? (highlightedDocRef as any) : undefined}
+                  onClick={() => openEntry(entry)}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 2,
+                    mx: -2,
+                    px: 2,
+                    py: 1.25,
+                    minHeight: 56,
+                    borderRadius: t.radii.sm,
+                    cursor: 'pointer',
+                    bgcolor: highlighted ? t.colors.active : 'transparent',
+                    transition: `background-color ${t.motion.fast} ease`,
+                    '@media (hover: hover)': {
+                      '&:hover': { bgcolor: highlighted ? t.colors.active : t.colors.hover },
+                      '& .doc-actions': { opacity: 0 },
+                      '&:hover .doc-actions, &:focus-within .doc-actions': { opacity: 1 },
+                    },
+                  }}
+                >
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Box
+                      component="button"
+                      type="button"
+                      onClick={(e: React.MouseEvent) => {
+                        e.stopPropagation();
+                        openEntry(entry);
+                      }}
+                      title={entry.name}
+                      sx={{
+                        display: 'block',
+                        maxWidth: '100%',
+                        p: 0,
+                        border: 'none',
+                        bgcolor: 'transparent',
+                        font: 'inherit',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        fontSize: t.typography.fontSize.regular,
+                        letterSpacing: t.typography.tracking.regular,
+                        color: t.colors.textPrimary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        borderRadius: t.radii.xs,
+                        '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+                      }}
+                    >
+                      {entry.name}
+                      {isFolder && (
+                        <Box component="span" aria-hidden sx={{ color: t.colors.textTertiary }}>
+                          {' /'}
+                        </Box>
+                      )}
+                    </Box>
+                    <Box
+                      sx={{
+                        mt: 0.25,
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        columnGap: 2,
+                        fontSize: t.typography.fontSize.small,
+                        letterSpacing: t.typography.tracking.small,
+                        color: t.colors.textTertiary,
+                      }}
+                    >
+                      {meta.map((m, i) => (
+                        <Box component="span" key={i} sx={{ color: m.color }}>
+                          {m.text}
+                        </Box>
+                      ))}
+                    </Box>
+                  </Box>
+
+                  <Box
+                    className="doc-actions"
+                    onClick={(e) => e.stopPropagation()}
+                    sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, transition: `opacity ${t.motion.fast} ease` }}
+                  >
+                    {entry.webViewLink && (
+                      <TextButton
+                        href={entry.webViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${entry.name} in Google Drive`}
+                        sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                      >
+                        Open in Drive
+                      </TextButton>
+                    )}
+                    <Dropdown>
+                      <MenuButton slots={{ root: TextButton }} aria-label={`More actions for ${entry.name}`}>
+                        More
+                      </MenuButton>
+                      <Menu placement="bottom-end" sx={{ minWidth: 220, zIndex: 1400 }}>
+                        {[
+                          !isFolder ? (
+                            <MenuItem key="preview" onClick={() => openEntry(entry)}>
+                              Preview
+                            </MenuItem>
+                          ) : (
+                            <MenuItem key="open" onClick={() => openEntry(entry)}>
+                              Open folder
+                            </MenuItem>
+                          ),
+                          entry.webViewLink ? (
+                            <MenuItem key="drive" component="a" href={entry.webViewLink} target="_blank" rel="noopener noreferrer" sx={{ display: { sm: 'none' } }}>
+                              Open in Drive
+                            </MenuItem>
+                          ) : null,
+                          entry.webViewLink ? (
+                            <MenuItem key="copy" onClick={() => handleCopyLink(entry)}>
+                              {copiedId === entry.id ? 'Link copied' : 'Copy link'}
+                            </MenuItem>
+                          ) : null,
+                          entry.linkId ? (
+                            <MenuItem key="access" onClick={() => handleOpenMoveModal(entry)}>
+                              Who can see it…
+                            </MenuItem>
+                          ) : null,
+                          indexable ? (
+                            <MenuItem key="index" disabled={indexingNow} onClick={() => handleIndexDrivePdf(entry)}>
+                              {indexingNow
+                                ? 'GodsEye is reading it…'
+                                : aiStatus === 'indexed'
+                                ? 'Let GodsEye read it again'
+                                : aiStatus === 'failed'
+                                ? 'Try GodsEye again'
+                                : 'Let GodsEye read it'}
+                            </MenuItem>
+                          ) : null,
+                          <ListDivider key="div" />,
+                          <MenuItem key="delete" onClick={() => setDeleteTarget(entry)} sx={{ color: t.colors.risk }}>
+                            {entry.linkId ? 'Remove from Docs' : 'Delete from Drive'}
+                          </MenuItem>,
+                        ].filter(Boolean)}
+                      </Menu>
+                    </Dropdown>
+                  </Box>
+                </Box>
+              );
+            })}
+          </Box>
+        )}
+      </Box>
+
+      {modals}
     </Box>
   );
 };

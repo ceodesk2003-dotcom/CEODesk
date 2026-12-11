@@ -1,24 +1,48 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  Box,
-  Typography,
-  Chip,
-  IconButton,
-  Button,
-  Avatar,
-  Input,
-  Textarea,
-} from '@mui/joy';
-import { linearTokens } from '../../theme/linearTheme';
-import TagIcon from '@mui/icons-material/Tag';
-import AttachFileIcon from '@mui/icons-material/AttachFile';
-import SendIcon from '@mui/icons-material/Send';
+import { Box, Typography, Select, Option } from '@mui/joy';
+import { linearTokens as t, quietFieldSx } from '../../theme/linearTheme';
 import Chat from '../Chat';
 import FileShare from '../FileShare';
 import { useAuth } from '../../contexts/AuthContext';
-import { pressable } from '@/lib/a11y';
+import TextButton from '../ui/TextButton';
+import EmptyState from '../ui/EmptyState';
+
+/** A channel name in the list: grey, bright when it's the one open. */
+function ChannelLink({ name, current, onClick }: { name: string; current: boolean; onClick: () => void }) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      aria-current={current ? 'page' : undefined}
+      onClick={onClick}
+      sx={{
+        display: 'block',
+        width: '100%',
+        px: 1.5,
+        py: 0.75,
+        border: 'none',
+        borderRadius: t.radii.sm,
+        bgcolor: current ? t.colors.active : 'transparent',
+        color: current ? t.colors.textPrimary : t.colors.textTertiary,
+        font: 'inherit',
+        fontSize: t.typography.fontSize.regular,
+        letterSpacing: t.typography.tracking.regular,
+        textAlign: 'left',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer',
+        transition: `color ${t.motion.fast} ease, background-color ${t.motion.fast} ease`,
+        '@media (hover: hover)': { '&:hover': { color: t.colors.textPrimary } },
+        '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+      }}
+    >
+      {name}
+    </Box>
+  );
+}
 
 export default function CompanyChannels({
   departments = [],
@@ -40,185 +64,162 @@ export default function CompanyChannels({
   onHighlightShown?: () => void;
 }) {
   const { currentWorkspace, currentUser } = useAuth();
-  const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'files'
+  const [activeTab, setActiveTab] = useState<'chat' | 'files'>('chat');
 
-  const channelList = departments || [];
   const activeMode = selectedProject ? 'project' : 'department';
-  const currentChannel = selectedProject || selectedDepartment || channelList[0] || null;
+  const currentChannel = selectedProject || selectedDepartment || departments[0] || null;
+  const showFiles = activeMode === 'department' && activeTab === 'files';
+
+  const openDepartment = (dept: any) => {
+    onSelectProject?.(null);
+    onSelectDepartment?.(dept);
+  };
+  const openProject = (proj: any) => {
+    onSelectProject?.(proj);
+    setActiveTab('chat');
+  };
+
+  if (!currentChannel) {
+    return (
+      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 } }}>
+        <EmptyState>Channels appear here once you’re in a team.</EmptyState>
+      </Box>
+    );
+  }
+
+  const groupLabelSx = {
+    px: 1.5,
+    mb: 0.5,
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    color: t.colors.textTertiary,
+  };
 
   return (
-    <Box sx={{ flex: 1, display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* Channels Mini-Sidebar */}
+    <Box sx={{ flex: 1, display: 'flex', height: '100%', overflow: 'hidden', minWidth: 0 }}>
+      {/* Channel list (wide screens) */}
       <Box
+        component="nav"
+        aria-label="Channels"
         sx={{
-          width: '240px',
-          bgcolor: linearTokens.colors.surface,
-          borderRight: `1px solid ${linearTokens.colors.borderSubtle}`,
-          display: 'flex',
-          flexDirection: 'column',
+          display: { xs: 'none', md: 'block' },
+          width: 220,
           flexShrink: 0,
           overflowY: 'auto',
+          px: 1.5,
+          pt: 6,
+          pb: 4,
         }}
       >
-        <Box sx={{ p: 2, borderBottom: `1px solid ${linearTokens.colors.borderSubtle}` }}>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, fontWeight: 600, letterSpacing: '0.04em' }}>
-            TEAM CHANNELS
-          </Typography>
-        </Box>
-
-        <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-          {channelList.map((dept) => {
-            const isSelected = activeMode === 'department' && currentChannel?.id === dept.id;
-            return (
-              <Box key={dept.id}
-                {...pressable({ current: isSelected })}
-                onClick={() => {
-                  if (onSelectProject) onSelectProject(null);
-                  if (onSelectDepartment) onSelectDepartment(dept);
-                }}
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  px: 1.2,
-                  py: 0.8,
-                  borderRadius: linearTokens.radii.sm,
-                  cursor: 'pointer',
-                  bgcolor: isSelected ? linearTokens.colors.active : 'transparent',
-                  color: isSelected ? linearTokens.colors.textPrimary : linearTokens.colors.textSecondary,
-                  transition: 'all 0.12s ease',
-                  '&:hover': {
-                    bgcolor: linearTokens.colors.hover,
-                    color: linearTokens.colors.textPrimary,
-                  },
-                }}
-              >
-                <TagIcon sx={{ fontSize: 16, color: isSelected ? linearTokens.colors.accent : linearTokens.colors.textTertiary }} />
-                <Typography level="body-sm" sx={{ fontWeight: isSelected ? 600 : 400, color: 'inherit' }}>
-                  {dept.name.toLowerCase()}
-                </Typography>
-              </Box>
-            );
-          })}
-        </Box>
-
+        <Typography component="h2" sx={groupLabelSx}>Teams</Typography>
+        {departments.map((dept) => (
+          <ChannelLink
+            key={dept.id}
+            name={dept.name}
+            current={activeMode === 'department' && currentChannel?.id === dept.id}
+            onClick={() => openDepartment(dept)}
+          />
+        ))}
         {projects.length > 0 && (
           <>
-            <Box sx={{ px: 2, py: 1.25, borderTop: `1px solid ${linearTokens.colors.borderSubtle}`, borderBottom: `1px solid ${linearTokens.colors.borderSubtle}` }}>
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, fontWeight: 600, letterSpacing: '0.04em' }}>
-                PROJECT CHANNELS
-              </Typography>
-            </Box>
-            <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-              {projects.map((proj) => {
-                const isSelected = activeMode === 'project' && selectedProject?.id === proj.id;
-                return (
-                  <Box key={proj.id}
-                    {...pressable({ current: isSelected })}
-                    onClick={() => {
-                      if (onSelectProject) onSelectProject(proj);
-                      setActiveTab('chat');
-                    }}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 1,
-                      px: 1.2,
-                      py: 0.8,
-                      borderRadius: linearTokens.radii.sm,
-                      cursor: 'pointer',
-                      bgcolor: isSelected ? linearTokens.colors.active : 'transparent',
-                      color: isSelected ? linearTokens.colors.textPrimary : linearTokens.colors.textSecondary,
-                      transition: 'all 0.12s ease',
-                      '&:hover': {
-                        bgcolor: linearTokens.colors.hover,
-                        color: linearTokens.colors.textPrimary,
-                      },
-                    }}
-                  >
-                    <TagIcon sx={{ fontSize: 16, color: isSelected ? linearTokens.colors.accent : linearTokens.colors.textTertiary }} />
-                    <Typography level="body-sm" sx={{ fontWeight: isSelected ? 600 : 400, color: 'inherit' }}>
-                      {proj.name.toLowerCase()}
-                    </Typography>
-                  </Box>
-                );
-              })}
-            </Box>
+            <Typography component="h2" sx={{ ...groupLabelSx, mt: 4 }}>Projects</Typography>
+            {projects.map((proj) => (
+              <ChannelLink
+                key={proj.id}
+                name={proj.name}
+                current={activeMode === 'project' && selectedProject?.id === proj.id}
+                onClick={() => openProject(proj)}
+              />
+            ))}
           </>
         )}
       </Box>
 
-      {/* Main Channel Communication Area */}
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', bgcolor: linearTokens.colors.canvas, overflow: 'hidden' }}>
-        {/* Channel Header */}
+      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
         <Box
           sx={{
-            height: '48px',
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-            bgcolor: linearTokens.colors.surface,
-            px: 2.5,
+            px: { xs: 2.5, md: 4 },
+            pt: { xs: 2, md: 6 },
+            pb: 1,
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'baseline',
             justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 1,
             flexShrink: 0,
           }}
         >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <TagIcon sx={{ fontSize: 18, color: linearTokens.colors.accent }} />
-            <Typography level="title-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
+          <Box sx={{ minWidth: 0 }}>
+            {/* Narrow screens pick the channel here */}
+            <Select
+              variant="plain"
+              size="sm"
+              aria-label="Channel"
+              value={activeMode === 'project' ? `p:${selectedProject?.id}` : `d:${currentChannel?.id}`}
+              onChange={(_, val) => {
+                const v = String(val || '');
+                if (v.startsWith('p:')) {
+                  const proj = projects.find((p) => p.id === v.slice(2));
+                  if (proj) openProject(proj);
+                } else {
+                  const dept = departments.find((d) => d.id === v.slice(2));
+                  if (dept) openDepartment(dept);
+                }
+              }}
+              sx={{ ...quietFieldSx, display: { xs: 'flex', md: 'none' }, fontSize: t.typography.fontSize.large }}
+            >
+              {departments.map((d) => (
+                <Option key={d.id} value={`d:${d.id}`}>{d.name}</Option>
+              ))}
+              {projects.map((p) => (
+                <Option key={p.id} value={`p:${p.id}`}>{p.name}</Option>
+              ))}
+            </Select>
+            <Typography
+              component="h1"
+              sx={{
+                display: { xs: 'none', md: 'block' },
+                fontSize: t.typography.fontSize.title2,
+                fontWeight: t.typography.weights.normal,
+                letterSpacing: t.typography.tracking.title,
+                color: t.colors.textPrimary,
+                overflowWrap: 'anywhere',
+              }}
+            >
               {currentChannel?.name}
             </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, ml: 1 }}>
-              {currentChannel?.description || 'Department channel'}
-            </Typography>
+            {currentChannel?.description && (
+              <Typography sx={{ mt: 0.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                {currentChannel.description}
+              </Typography>
+            )}
           </Box>
 
-          {/* Toggle between Chat & Shared Files */}
-          <Box
-            sx={{
-              display: 'flex',
-              bgcolor: linearTokens.colors.canvas,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              borderRadius: '4px',
-              p: '2px',
-            }}
-          >
-            <Button
-              size="sm"
-              variant="plain"
-              onClick={() => setActiveTab('chat')}
-              sx={{
-                fontSize: '11px',
-                minHeight: '24px',
-                px: 1.2,
-                borderRadius: '3px',
-                bgcolor: activeTab === 'chat' ? linearTokens.colors.subtle : 'transparent',
-                color: activeTab === 'chat' ? linearTokens.colors.textPrimary : linearTokens.colors.textTertiary,
-              }}
-            >
-              Messages
-            </Button>
-            <Button
-              size="sm"
-              variant="plain"
-              onClick={() => setActiveTab('files')}
-              sx={{
-                fontSize: '11px',
-                minHeight: '24px',
-                px: 1.2,
-                borderRadius: '3px',
-                bgcolor: activeTab === 'files' ? linearTokens.colors.subtle : 'transparent',
-                color: activeTab === 'files' ? linearTokens.colors.textPrimary : linearTokens.colors.textTertiary,
-              }}
-            >
-              Files
-            </Button>
-          </Box>
+          {activeMode === 'department' && (
+            <Box role="group" aria-label="Show" sx={{ display: 'flex', mr: -1 }}>
+              {(['chat', 'files'] as const).map((tab) => {
+                const on = activeTab === tab;
+                return (
+                  <TextButton
+                    key={tab}
+                    aria-pressed={on}
+                    onClick={() => setActiveTab(tab)}
+                    sx={{ color: on ? t.colors.textPrimary : t.colors.textTertiary, fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal }}
+                  >
+                    {tab === 'chat' ? 'Messages' : 'Files'}
+                  </TextButton>
+                );
+              })}
+            </Box>
+          )}
         </Box>
 
-        {/* Channel Feed */}
         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          {activeTab === 'chat' || activeMode === 'project' ? (
+          {showFiles ? (
+            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 4 }, py: 2 }}>
+              <FileShare department={currentChannel} workspaceId={currentWorkspace?.id} currentUser={currentUser} />
+            </Box>
+          ) : (
             <Chat
               department={activeMode === 'department' ? currentChannel : null}
               project={activeMode === 'project' ? selectedProject : null}
@@ -226,10 +227,6 @@ export default function CompanyChannels({
               highlightSnippet={highlightSnippet}
               onHighlightShown={onHighlightShown}
             />
-          ) : (
-            <Box sx={{ flex: 1, overflow: 'auto', p: 2.5 }}>
-              <FileShare department={currentChannel} workspaceId={currentWorkspace?.id} currentUser={currentUser} />
-            </Box>
           )}
         </Box>
       </Box>

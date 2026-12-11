@@ -1,15 +1,15 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { Box, Button, Typography, Card, Table, Modal, ModalDialog, ModalClose, Divider, Textarea, CircularProgress, IconButton } from '@mui/joy';
+import { Box, Button, Typography, Modal, ModalDialog, Textarea } from '@mui/joy';
 import { uploadDepartmentFile, deleteDepartmentFile, getFiles } from '../lib/supabaseService';
-import { linearTokens } from '../theme/linearTheme';
+import { linearTokens as t, primaryButtonSx } from '../theme/linearTheme';
 import { ListRowsSkeleton } from './linear/ShimmerSkeleton';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import DownloadIcon from '@mui/icons-material/Download';
-import DeleteIcon from '@mui/icons-material/Delete';
-
 import { useToast } from '../contexts/ToastContext';
-import Tooltip from '@mui/joy/Tooltip';
+import ConfirmDialog from './ConfirmDialog';
+import TextButton from './ui/TextButton';
+import EmptyState from './ui/EmptyState';
+
+const NO_DESCRIPTION = 'No description added';
 
 const FileShare = (props) => {
   // ...existing state
@@ -72,24 +72,13 @@ const FileShare = (props) => {
   const [descriptionModalOpen, setDescriptionModalOpen] = useState(false);
   const [fileDescription, setFileDescription] = useState('');
 
-  // For editing file descriptions (existing files)
-  const [editingFile, setEditingFile] = useState(null);
-  const [editedDescription, setEditedDescription] = useState('');
-
-  // Handler for saving file description (existing files)
-  const handleSaveDescription = () => {
-    // TODO: Implement saving logic for editing existing description
-    setEditingFile(null);
-    setEditedDescription('');
-  };
-
   // Handler for confirming upload from modal
   const handleConfirmUpload = async () => {
     if (!selectedFile) return;
     setUploading(true);
     try {
       const file = selectedFile;
-      const description = fileDescription || 'No description added';
+      const description = fileDescription.trim() || NO_DESCRIPTION;
       // Use today's date as documentId in YYYY-MM-DD format
       const today = new Date();
       const yyyy = today.getFullYear();
@@ -149,6 +138,8 @@ const FileShare = (props) => {
 
   const handleFileUpload = async (event) => {
     const file = event.target.files?.[0] || event.dataTransfer?.files?.[0];
+    // Let the same file be picked again later (onChange only fires on a change).
+    if (event.target instanceof HTMLInputElement) event.target.value = '';
     if (!file) {
       toast.warn('No file was selected. Choose a PDF to share.');
       return;
@@ -204,283 +195,207 @@ const FileShare = (props) => {
     });
   };
 
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  const closeUpload = () => {
+    if (uploading) return;
+    setDescriptionModalOpen(false);
+    setSelectedFile(null);
+    setFileDescription('');
+    if (inputRef.current) inputRef.current.value = '';
+  };
+
   if (filesLoading) {
     return <ListRowsSkeleton rows={5} />;
   }
 
+  const deletingThis = Boolean(fileToDelete && deletingFileId === fileToDelete.file_id);
+
   return (
-    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'background.surface', overflow: 'hidden', width: '100%' }}>
-      <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 2, bgcolor: 'background.surface', width: '100%' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', mb: 2 }}>
-          <Card
-            variant="soft"
-            color="primary"
-            size="sm"
-            sx={{ p: 1, gap: 0.5, '--Card-padding': '4px 8px' }}
-          >
-            <Typography level="body-sm">
-              {files.length} {files.length === 1 ? 'File' : 'Files'}
-            </Typography>
-          </Card>
-        </Box>
-        <Box
-          sx={{
-            position: 'relative',
-            width: '100%',
-            p: 3,
-            border: '2px dashed',
-            borderColor: dragActive ? 'primary.500' : 'divider',
-            borderRadius: 'lg',
-            bgcolor: dragActive ? 'background.level2' : 'transparent',
-            transition: 'all 0.2s ease',
-            cursor: 'pointer',
-            textAlign: 'center',
-          }}
-        >
-          <input
-            type="file"
-            accept=".pdf"
-            style={{ display: 'none' }}
-            id="file-upload"
-            onChange={handleFileUpload}
-          />
-          <label htmlFor="file-upload" style={{ cursor: 'pointer' }}>
-            <Typography
-              level="body-md"
-              sx={{ color: 'text.secondary', mb: 1 }}
-            >
-              Drag and drop your PDF files here, or
-            </Typography>
-            <Button
-              component="span"
-              startDecorator="📄"
-              sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: linearTokens.typography.weights.medium,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-              }}
-            >
-              Choose File
-            </Button>
-          </label>
-      </Box>
-    </Box>
     <Box
+      onDragOver={(e: React.DragEvent) => {
+        e.preventDefault();
+        if (!dragActive) setDragActive(true);
+      }}
+      onDragLeave={(e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragActive(false);
+      }}
+      onDrop={(e: React.DragEvent) => {
+        e.preventDefault();
+        handleFileUpload(e);
+      }}
       sx={{
-        flex: 1,
-        overflowY: 'auto',
-        p: 2,
+        maxWidth: 760,
+        minHeight: '100%',
+        borderRadius: '8px',
+        outline: dragActive ? `1px dashed ${t.colors.focusRing}` : '1px dashed transparent',
+        outlineOffset: 8,
+        transition: 'outline-color 120ms ease',
       }}
     >
-      {files.length > 0 ? (
-        <Table sx={{ width: '100%', tableLayout: 'fixed', mb: 2, '& th, & td, & span, & p, & div': { color: 'white' } }}>
-          <thead>
-            <tr>
-              <th>File</th>
-              <th>Description</th>
-              <th>Uploaded By</th>
-              <th>Time</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {files.map((file, idx) => (
-              <tr key={file.file_id || idx} style={{ height: 64 }}>
-                <td style={{ minHeight: 64 }}>
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <IconButton aria-label={`View ${file.file_name}`} size="sm" color="primary" onClick={() => handleViewFile(file)} title="View PDF">
-      <VisibilityIcon />
-    </IconButton>
-    <Tooltip title={file.file_name} variant="soft" arrow placement="top">
-      <span style={{
-        maxWidth: 180,
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        display: 'inline-block',
-        verticalAlign: 'middle',
-        cursor: 'pointer'
-      }}>{file.file_name}</span>
-    </Tooltip>
-  </Box>
-</td>
-                <td style={{
-  maxWidth: 220,
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  minHeight: 64
-}}>
-  <Tooltip title={file.file_description} variant="soft" arrow placement="top">
-    <span style={{
-      maxWidth: 200,
-      whiteSpace: 'nowrap',
-      overflow: 'hidden',
-      textOverflow: 'ellipsis',
-      display: 'inline-block',
-      verticalAlign: 'middle',
-      cursor: 'pointer'
-    }}>{file.file_description}</span>
-  </Tooltip>
-</td>
-                <td>{file.uploaded_by?.name}</td>
-                <td>{formatDate(file.time)}</td>
-                <td style={{ height: '100%' }}>
-  <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', justifyContent: 'center' }}>
-    <IconButton aria-label={`Download ${file.file_name}`} size="sm" variant="outlined" onClick={() => handleDownloadFile(file.file_id, file.file_name, file.documentId)} title="Download">
-      <DownloadIcon sx={{ color: 'text.primary' }} />
-    </IconButton>
-    <IconButton aria-label={`Delete ${file.file_name}`} size="sm" variant="outlined" color="danger" onClick={() => confirmDeleteFile(file)} title="Delete" disabled={deletingFileId === file.file_id}>
-      {deletingFileId === file.file_id ? <CircularProgress size="sm" /> : <DeleteIcon />}
-    </IconButton>
-  </Box>
-</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      ) : (
-        <Typography>No files uploaded yet.</Typography>
-      )}
-    </Box>
-    {/* Delete Confirmation Modal */}
-    <Modal open={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)}>
-      <ModalDialog>
-        <Typography level="title-md">Delete File</Typography>
-        <Typography sx={{ mt: 1, mb: 2 }}>
-          Are you sure you want to delete <b>{fileToDelete && fileToDelete.file_name}</b>? This action cannot be undone.
+      <input
+        ref={inputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        hidden
+        onChange={handleFileUpload}
+      />
+
+      <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, mb: 2 }}>
+        <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+          {dragActive
+            ? 'Drop the PDF to share it with the team.'
+            : 'PDFs up to 3 MB. Drop one anywhere here, or choose a file.'}
         </Typography>
-        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-          <Button variant="outlined" color="neutral" onClick={() => setDeleteDialogOpen(false)} disabled={deletingFileId === (fileToDelete && fileToDelete.file_id)}>
-            Cancel
-          </Button>
-          <Button color="danger"
-            onClick={() => handleDeleteFile(fileToDelete)}
-            loading={deletingFileId === (fileToDelete && fileToDelete.file_id)}
-            disabled={deletingFileId === (fileToDelete && fileToDelete.file_id)}
-          >
-            {deletingFileId === (fileToDelete && fileToDelete.file_id) ? <CircularProgress size="sm" /> : "Delete"}
-          </Button>
+        <TextButton onClick={() => inputRef.current?.click()} sx={{ mr: -1, flexShrink: 0 }}>
+          Share a PDF
+        </TextButton>
+      </Box>
+
+      {files.length === 0 ? (
+        <EmptyState actionLabel="Choose a file" onAction={() => inputRef.current?.click()}>
+          No files shared with this team yet.
+        </EmptyState>
+      ) : (
+        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          {files.map((file, idx) => {
+            const url = file.downloadURL || file.file_url || file.url;
+            const description = file.file_description && file.file_description !== NO_DESCRIPTION ? file.file_description : '';
+            const busy = deletingFileId === file.file_id;
+            return (
+              <Box
+                component="li"
+                key={file.file_id || idx}
+                sx={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                  py: 1.25,
+                  px: 1,
+                  mx: -1,
+                  borderRadius: '6px',
+                  '&:hover': { bgcolor: t.colors.hover },
+                  '@media (hover: hover)': {
+                    '& .file-actions': { opacity: 0 },
+                    '&:hover .file-actions, &:focus-within .file-actions': { opacity: 1 },
+                  },
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Box
+                    component="button"
+                    type="button"
+                    onClick={() => handleViewFile(file)}
+                    title={file.file_name}
+                    sx={{
+                      display: 'block',
+                      maxWidth: '100%',
+                      p: 0,
+                      border: 0,
+                      bgcolor: 'transparent',
+                      font: 'inherit',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      fontSize: t.typography.fontSize.body,
+                      letterSpacing: t.typography.tracking.body,
+                      color: t.colors.textPrimary,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      '&:hover': { textDecoration: 'underline', textUnderlineOffset: '3px' },
+                    }}
+                  >
+                    {file.file_name}
+                  </Box>
+                  {description && (
+                    <Typography sx={{ mt: 0.25, fontSize: t.typography.fontSize.regular, lineHeight: 1.5, color: t.colors.textSecondary }}>
+                      {description}
+                    </Typography>
+                  )}
+                  <Typography sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                    {file.uploaded_by?.name ? `${file.uploaded_by.name}, ` : ''}
+                    {file.time ? formatDate(file.time) : ''}
+                  </Typography>
+                </Box>
+                <Box className="file-actions" sx={{ display: 'flex', flexShrink: 0, transition: 'opacity 120ms ease' }}>
+                  <TextButton
+                    aria-label={`Download ${file.file_name}`}
+                    onClick={() => handleDownloadFile(file.file_id, file.file_name, file.documentId, url)}
+                  >
+                    Download
+                  </TextButton>
+                  <TextButton
+                    aria-label={`Delete ${file.file_name}`}
+                    disabled={busy}
+                    onClick={() => confirmDeleteFile(file)}
+                    sx={{ '&:hover': { color: t.colors.risk } }}
+                  >
+                    {busy ? 'Deleting…' : 'Delete'}
+                  </TextButton>
+                </Box>
+              </Box>
+            );
+          })}
         </Box>
-      </ModalDialog>
-    </Modal>
-    <Modal open={descriptionModalOpen} onClose={() => {
-      if (!uploading) {
-        setDescriptionModalOpen(false);
-        setSelectedFile(null);
-        setFileDescription('');
-      }
-    }}>
-      <ModalDialog>
-        <Typography level="title-md">Add a Description</Typography>
-        <Textarea
-          minRows={3}
-          value={fileDescription}
-          onChange={e => setFileDescription(e.target.value)}
-          placeholder="Enter a description for the file (optional)"
-          sx={{ mt: 1, mb: 2 }}
-          disabled={uploading}
-        />
-        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-          <Button variant="outlined" color="neutral" onClick={() => {
-            if (!uploading) {
-              setDescriptionModalOpen(false);
-              setSelectedFile(null);
-              setFileDescription('');
-            }
-          }} disabled={uploading}>
-            Cancel
-          </Button>
-          <Button onClick={handleConfirmUpload} loading={uploading} disabled={uploading}>
-            {uploading ? <CircularProgress size="sm" /> : 'Upload'}
-          </Button>
-        </Box>
-      </ModalDialog>
-    </Modal>
-    <Modal open={!!editingFile} onClose={() => setEditingFile(null)}>
-      <ModalDialog
-        sx={{
-          maxWidth: 500,
-          borderRadius: 'md',
-          p: 3,
-          boxShadow: 'lg',
+      )}
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        title={`Delete ${fileToDelete?.file_name || 'this file'}?`}
+        confirmLabel="Delete"
+        busyLabel="Deleting…"
+        busy={deletingThis}
+        onConfirm={() => handleDeleteFile(fileToDelete)}
+        onCancel={() => {
+          if (deletingThis) return;
+          setDeleteDialogOpen(false);
+          setFileToDelete(null);
         }}
       >
-        <Typography level="title-md">Add a Description</Typography>
-        <Textarea
-          minRows={3}
-          value={fileDescription}
-          onChange={e => setFileDescription(e.target.value)}
-          placeholder="Enter a description for the file (optional)"
-          sx={{ mt: 1, mb: 2 }}
-          disabled={uploading}
-        />
-        <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-          <Button variant="outlined" color="neutral" onClick={() => {
-            if (!uploading) {
-              setDescriptionModalOpen(false);
-              setSelectedFile(null);
-              setFileDescription('');
-            }
-          }} disabled={uploading}>
-            Cancel
-          </Button>
-          <Button onClick={handleConfirmUpload} loading={uploading} disabled={uploading}>
-            {uploading ? <CircularProgress size="sm" /> : 'Upload'}
-          </Button>
-        </Box>
-      </ModalDialog>
-    </Modal>
-      <Modal open={!!editingFile} onClose={() => setEditingFile(null)}>
+        The file is removed for everyone on the team. This can’t be undone.
+      </ConfirmDialog>
+
+      <Modal open={descriptionModalOpen} onClose={closeUpload}>
         <ModalDialog
-          sx={{
-            maxWidth: 500,
-            borderRadius: 'md',
-            p: 3,
-            boxShadow: 'lg',
-          }}
+          aria-labelledby="share-file-title"
+          sx={{ width: 'min(480px, 92vw)', p: 3, gap: 0 }}
         >
-          <ModalClose />
-          <Typography level="h4" component="h2" sx={{ mb: 2 }}>
-            Add File Description
+          <Typography
+            id="share-file-title"
+            component="h2"
+            sx={{
+              fontSize: t.typography.fontSize.large,
+              fontWeight: t.typography.weights.medium,
+              color: t.colors.textPrimary,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Share {selectedFile?.name || 'file'}
           </Typography>
-          <Divider sx={{ my: 2 }} />
-          {editingFile && (
-            <Box sx={{ mb: 2 }}>
-              <Typography level="body-sm" fontWeight="bold" sx={{ mb: 1 }}>
-                {editingFile.name}
-              </Typography>
-              <Typography level="body-xs" sx={{ color: 'text.primary', mb: 2 }}>
-                Please add a description for this file:
-              </Typography>
-              <Textarea
-                placeholder="Enter file description"
-                value={editedDescription}
-                onChange={(e) => setEditedDescription(e.target.value)}
-                minRows={4}
-                sx={{ mb: 2, width: '100%', color: 'white' }}
-              />
-              <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
-                <Button 
-                  variant="plain" 
-                  color="neutral" 
-                  onClick={() => {
-                    setEditingFile(null);
-                    // If it's a new file with no description yet, use the default text
-                    if (editingFile.description === 'No description added' && !editedDescription.trim()) {
-                      // No need to update anything, keep the default
-                    }
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button onClick={handleSaveDescription}>
-                  Save Description
-                </Button>
-              </Box>
-            </Box>
-          )}
+          <Typography sx={{ mt: 0.5, mb: 2, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
+            Everyone on the team can open it.
+          </Typography>
+          <Textarea
+            minRows={3}
+            autoFocus
+            value={fileDescription}
+            onChange={(e) => setFileDescription(e.target.value)}
+            placeholder="What is it? (optional)"
+            disabled={uploading}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleConfirmUpload();
+            }}
+          />
+          <Box sx={{ mt: 3, display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
+            <TextButton onClick={closeUpload} disabled={uploading}>
+              Cancel
+            </TextButton>
+            <Button onClick={handleConfirmUpload} loading={uploading} sx={{ ...primaryButtonSx, minHeight: 36, px: 2 }}>
+              Share
+            </Button>
+          </Box>
         </ModalDialog>
       </Modal>
     </Box>

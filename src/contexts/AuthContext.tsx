@@ -10,6 +10,7 @@ import {
   getUserProfile
 } from '../lib/supabaseService';
 import { resolveWorkspaceRole, getWorkspaceAccess, isWorkspaceOwner } from '../lib/permissions';
+import { resolveTimeZone } from '../lib/dates';
 import { clearSessionCache } from '../lib/sessionCache';
 
 // Create the auth context
@@ -100,7 +101,10 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
 
           const firstName = profile?.first_name || user.user_metadata?.first_name || '';
           const lastName = profile?.last_name || user.user_metadata?.last_name || '';
-          const fullName = profile?.name || user.user_metadata?.name || user.user_metadata?.full_name || ((firstName && lastName)
+          // The name people set in CEODesk wins over the one from their Google account,
+          // so the nav shows the same name teammates see.
+          const profileName = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim();
+          const fullName = profileName || profile?.name || user.user_metadata?.name || user.user_metadata?.full_name || ((firstName && lastName)
             ? `${firstName} ${lastName}`.trim()
             : (firstName || lastName || user.email?.split('@')[0] || 'User'));
           const jobTitle = profile?.job_title || user.user_metadata?.job_title || '';
@@ -316,6 +320,9 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     [workspaceRole, activeUid, currentWorkspace?.id, currentWorkspace?.masterAdminUid, currentWorkspace?.CeoUid, activeEntry?.masterAdminUid, leadIdsKey]
   );
 
+  // Calendar days (EOD reports, "yesterday") follow the person's own time zone.
+  const timeZone = useMemo(() => resolveTimeZone(userProfile?.timezone), [userProfile?.timezone]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -334,6 +341,7 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
         isCEO,
         workspaceRole,
         capabilities,
+        timeZone,
         setWorkspaces
       }}
     >

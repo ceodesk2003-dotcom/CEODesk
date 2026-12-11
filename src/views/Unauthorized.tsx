@@ -1,61 +1,26 @@
 'use client';
 
 import React from 'react';
-import { Box, Typography, Button, Card, CardContent, Container } from '@mui/joy';
+import { Button } from '@mui/joy';
 import { useNavigate } from '../utils/navigation';
+import AuthLayout from '../components/auth/AuthLayout';
+import { linearTokens as t, primaryButtonSx } from '../theme/linearTheme';
 
 const Unauthorized = () => {
   const navigate = useNavigate();
 
   return (
-    <Box
-      sx={{
-        height: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'radial-gradient(circle at center, #1E1E1E 0%, #121212 100%)',
-        backgroundSize: 'cover',
-        position: 'relative',
-        overflow: 'hidden',
-        p: 2,
-      }}
+    <AuthLayout
+      title="You don’t have access to this."
+      intro="Ask a workspace admin to change your role if you need it."
     >
-      <Container maxWidth="sm" sx={{ position: 'relative', zIndex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <Card
-          sx={{
-            backgroundColor: 'rgba(18, 18, 18, 0.8)',
-            backdropFilter: 'blur(10px)',
-            borderRadius: 'xl',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            boxShadow: '0 4px 30px rgba(0, 0, 0, 0.5)',
-            overflow: 'auto',
-            maxHeight: 'calc(100vh - 120px)',
-          }}
-        >
-          <CardContent sx={{ p: 3, textAlign: 'center' }}>
-            <Typography level="h1" sx={{ mb: 2, color: 'danger.500' }}>
-              401
-            </Typography>
-            <Typography level="h3" sx={{ mb: 3 }}>
-              Unauthorized Access
-            </Typography>
-            <Typography level="body-md" sx={{ mb: 4 }}>
-              You don't have permission to access this feature. Please contact your administrator if you believe this is an error.
-            </Typography>
-            <Button
-              variant="solid"
-              color="primary"
-              size="lg"
-              onClick={() => navigate('/')}
-            >
-              Return to Dashboard
-            </Button>
-          </CardContent>
-        </Card>
-      </Container>
-    </Box>
+      <Button
+        onClick={() => navigate('/')}
+        sx={{ ...primaryButtonSx, minHeight: 44, px: 2.5, fontSize: t.typography.fontSize.regular }}
+      >
+        Go to CEODesk
+      </Button>
+    </AuthLayout>
   );
 };
 

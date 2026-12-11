@@ -87,33 +87,33 @@ export const VISIBILITY_CONFIG: Record<
     label: 'Company Wide',
     description: 'Open to everyone in the company workspace',
     badgeText: 'Company Wide',
-    color: '#10b981',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    borderColor: 'rgba(16, 185, 129, 0.35)',
+    color: linearTokens.colors.done,
+    bg: 'rgba(93, 158, 124, 0.12)',
+    borderColor: 'rgba(93, 158, 124, 0.35)',
   },
   team: {
     label: 'Team Only',
     description: 'Restricted to members of your team / department',
     badgeText: 'Team Only',
-    color: '#a855f7',
-    bg: 'rgba(168, 85, 247, 0.12)',
-    borderColor: 'rgba(168, 85, 247, 0.35)',
+    color: linearTokens.colors.textSecondary,
+    bg: 'rgba(255, 255, 255, 0.06)',
+    borderColor: 'rgba(255, 255, 255, 0.10)',
   },
   project: {
     label: 'Project Team',
     description: 'Restricted to teams & members involved in this project',
     badgeText: 'Project Team',
-    color: '#38bdf8',
-    bg: 'rgba(56, 189, 248, 0.12)',
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+    color: linearTokens.colors.textSecondary,
+    bg: 'rgba(255, 255, 255, 0.06)',
+    borderColor: 'rgba(255, 255, 255, 0.10)',
   },
   private: {
     label: 'Private (Just Me)',
     description: 'Restricted to you only — hidden from all other teammates',
     badgeText: 'Private',
-    color: '#f59e0b',
-    bg: 'rgba(245, 158, 11, 0.12)',
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    color: linearTokens.colors.warn,
+    bg: 'rgba(216, 182, 74, 0.12)',
+    borderColor: 'rgba(216, 182, 74, 0.35)',
   },
 };
 
@@ -219,9 +219,9 @@ export function getFileTypeMeta(mimeType: string) {
   if (mimeType.startsWith('image/')) {
     return {
       label: 'Image',
-      icon: <ImageOutlinedIcon sx={{ fontSize: 18, color: '#8b5cf6' }} />,
-      color: '#8b5cf6',
-      bg: 'rgba(139, 92, 246, 0.12)',
+      icon: <ImageOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textSecondary }} />,
+      color: linearTokens.colors.textSecondary,
+      bg: 'rgba(255, 255, 255, 0.06)',
     };
   }
   return {

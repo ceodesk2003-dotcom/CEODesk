@@ -1,6 +1,7 @@
 'use client';
 
 import { supabase } from './supabaseClient';
+import { localDate, resolveTimeZone } from './dates';
 
 // Helper to format Date into YYYY-MM-DD
 export const getTodayDateKey = () => new Date().toISOString().split('T')[0];
@@ -548,171 +549,6 @@ export function subscribeToDepartmentChat(workspaceId, departmentId, callback) {
 }
 
 // ==============================================================================
-// DAILY TASKS
-// ==============================================================================
-export async function addDailyTask(workspaceId, departmentId, dateKey, taskData) {
-  const { error } = await supabase
-    .from('daily_tasks')
-    .insert({
-      id: taskData.id ? String(taskData.id).match(/^[0-9a-fA-F-]{36}$/) ? taskData.id : undefined : undefined,
-      workspace_id: workspaceId,
-      department_id: departmentId === 'personal' ? null : departmentId,
-      user_id: taskData.uid,
-      user_name: taskData.user || 'Member',
-      user_title: taskData.title || 'Member',
-      text: taskData.text,
-      completed: taskData.completed || false,
-      finish_date: taskData.finishDate || null,
-      date_key: dateKey || getTodayDateKey(),
-    });
-
-  if (error) throw error;
-  return true;
-}
-
-export async function addUserDailyTask(uid, workspaceId, departmentId, taskData) {
-  return addDailyTask(workspaceId, departmentId, getTodayDateKey(), { ...taskData, uid });
-}
-
-export async function updateDailyTaskCompletion(workspaceId, departmentId, dateKey, taskId, completed) {
-  const { error } = await supabase
-    .from('daily_tasks')
-    .update({ completed, updated_at: new Date().toISOString() })
-    .eq('id', taskId);
-
-  if (error) throw error;
-  return true;
-}
-
-export async function updateUserDailyTaskCompletion(uid, workspaceId, departmentId, dateKey, taskId, completed) {
-  return updateDailyTaskCompletion(workspaceId, departmentId, dateKey, taskId, completed);
-}
-
-export async function deleteDailyTask(workspaceId, departmentId, dateKey, taskId) {
-  const { error } = await supabase
-    .from('daily_tasks')
-    .delete()
-    .eq('id', taskId);
-
-  if (error) throw error;
-  return true;
-}
-
-export async function getUserDailyTasks(userId, workspaceId) {
-  const { data, error } = await supabase
-    .from('daily_tasks')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: true });
-
-  if (error) throw error;
-
-  const tasksData = {};
-  (data || []).forEach(row => {
-    const dKey = row.date_key || row.created_at.split('T')[0];
-    if (!tasksData[dKey]) tasksData[dKey] = [];
-    tasksData[dKey].push({
-      id: row.id,
-      text: row.text,
-      completed: row.completed,
-      user: row.user_name,
-      uid: row.user_id,
-      title: row.user_title,
-      finishDate: row.finish_date,
-      departmentId: row.department_id || 'personal',
-      timestamp: row.created_at,
-    });
-  });
-
-  return tasksData;
-}
-
-export function subscribeToDailyTasks(workspaceId, departmentId, callback) {
-  const channel = supabase
-    .channel(`daily-tasks-${workspaceId}-${departmentId || 'all'}`)
-    .on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table: 'daily_tasks',
-      filter: `workspace_id=eq.${workspaceId}`,
-    }, () => {
-      callback();
-    })
-    .subscribe();
-
-  return () => {
-    supabase.removeChannel(channel);
-  };
-}
-// ==============================================================================
-
-
-
-
-export function subscribeToUserDailyTasks(userId, workspaceId, callback) {
-  const loader = latestOnly(() => getUserDailyTasks(userId, workspaceId), callback, 'user daily tasks');
-  const fetchAll = loader.run;
-
-  fetchAll();
-
-  const channel = supabase
-    .channel(`user-daily-tasks-${userId}-${workspaceId}`)
-    .on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table: 'daily_tasks',
-      filter: `workspace_id=eq.${workspaceId}`,
-    }, () => {
-      fetchAll();
-    })
-    .subscribe();
-
-  return () => {
-    loader.stop();
-    supabase.removeChannel(channel);
-  };
-}
-// ==============================================================================
-
-
-
-
-export async function getDailyTasks(workspaceId, departmentId) {
-  let query = supabase
-    .from('daily_tasks')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: true });
-
-  if (departmentId && departmentId !== 'personal') {
-    query = query.eq('department_id', departmentId);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-
-  const tasksData = {};
-  (data || []).forEach(row => {
-    const dKey = row.date_key || row.created_at.split('T')[0];
-    if (!tasksData[dKey]) tasksData[dKey] = [];
-    tasksData[dKey].push({
-      id: row.id,
-      text: row.text,
-      completed: row.completed,
-      user: row.user_name,
-      uid: row.user_id,
-      title: row.user_title,
-      finishDate: row.finish_date,
-      departmentId: row.department_id || 'personal',
-      timestamp: row.created_at,
-    });
-  });
-
-  return tasksData;
-}
-
-// ==============================================================================
 // TEAM MANAGEMENT
 // ==============================================================================
 export async function getTeamMembers(workspaceId) {
@@ -953,6 +789,7 @@ export async function getAllUsersInWorkspace(workspaceId) {
     departmentNames: m.departmentNames || [],
     departmentId: m.departmentId || null,
     departmentName: m.departmentName || null,
+    leadDepartmentIds: m.leadDepartmentIds || [],
   }));
 }
 
@@ -1690,7 +1527,7 @@ export async function submitEodReport({
   blockers?: string;
   mood?: 'on_track' | 'at_risk' | 'blocked';
 }) {
-  const dateStr = reportDate || new Date().toISOString().slice(0, 10);
+  const dateStr = reportDate || localDate(resolveTimeZone());
   const { data, error } = await supabase
     .from('eod_reports')
     .upsert(
@@ -1735,6 +1572,54 @@ export async function getWorkspaceEodReports(workspaceId: string) {
 
   if (error) {
     console.error('Error fetching EOD reports:', error);
+    return [];
+  }
+  return data || [];
+}
+
+/** EOD reports with report_date between `from` and `to` (YYYY-MM-DD, inclusive). */
+export async function getEodReportsBetween(workspaceId: string, from: string, to: string) {
+  const { data, error } = await supabase
+    .from('eod_reports')
+    .select('*')
+    .eq('workspace_id', workspaceId)
+    .gte('report_date', from)
+    .lte('report_date', to)
+    .order('report_date', { ascending: false })
+    .order('updated_at', { ascending: false });
+
+  if (error) {
+    console.error('Error fetching EOD reports for date range:', error);
+    throw error;
+  }
+  return data || [];
+}
+
+/** The most recent report date before `beforeDate` (YYYY-MM-DD) that this person can see, or null. */
+export async function getLatestEodReportDate(workspaceId: string, beforeDate: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('eod_reports')
+    .select('report_date')
+    .eq('workspace_id', workspaceId)
+    .lt('report_date', beforeDate)
+    .order('report_date', { ascending: false })
+    .limit(1);
+  if (error) return null;
+  return data?.[0]?.report_date || null;
+}
+
+/** Status changes since `sinceIso`, newest first (needs migration 23). */
+export async function getIssueStatusEvents(workspaceId: string, sinceIso: string, untilIso?: string) {
+  let query = supabase
+    .from('issue_status_events')
+    .select('*')
+    .eq('workspace_id', workspaceId)
+    .gte('created_at', sinceIso);
+  if (untilIso) query = query.lt('created_at', untilIso);
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(1000);
+
+  if (error) {
+    console.error('Error fetching issue status history:', error);
     return [];
   }
   return data || [];
@@ -1870,6 +1755,22 @@ export async function getWorkspaceNotifications(workspaceId: string, userId: str
     return [];
   }
   return data || [];
+}
+
+/** Exact unread count (the list itself is capped at 60 rows). */
+export async function getUnreadNotificationCount(workspaceId: string, userId: string) {
+  const { count, error } = await supabase
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', userId)
+    .eq('is_read', false);
+
+  if (error) {
+    console.error('Error counting unread notifications:', error);
+    return null;
+  }
+  return count ?? 0;
 }
 
 export function subscribeToNotifications(

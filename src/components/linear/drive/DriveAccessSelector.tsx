@@ -1,13 +1,9 @@
 'use client';
 
-import { pressable } from '@/lib/a11y';
+import React from 'react';
 import { Box, Option, Select, Typography } from '@mui/joy';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import CorporateFareRoundedIcon from '@mui/icons-material/CorporateFareRounded';
-import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
-import TopicRoundedIcon from '@mui/icons-material/TopicRounded';
-import { linearTokens } from '../../../theme/linearTheme';
-import { VISIBILITY_CONFIG, type DocumentVisibility } from './driveShared';
+import { linearTokens as t } from '../../../theme/linearTheme';
+import { type DocumentVisibility } from './driveShared';
 
 type DriveAccessSelectorProps = {
   visibility: DocumentVisibility;
@@ -19,155 +15,124 @@ type DriveAccessSelectorProps = {
   /** Teams and projects the current user may share documents with. */
   myDepartments: any[];
   myProjects: any[];
-}
+};
 
-/** "Who can access this document?" picker: company, one team, one project, or only me. */
+const CHOICES: { id: DocumentVisibility; label: string; hint: string }[] = [
+  { id: 'company', label: 'Everyone', hint: 'Anyone in the company can open it.' },
+  { id: 'team', label: 'One team', hint: 'Only the people on a team you choose.' },
+  { id: 'project', label: 'One project', hint: 'Only the people on a project you choose.' },
+  { id: 'private', label: 'Only you', hint: 'Nobody else sees it here.' },
+];
+
+/** "Who can see it?": four plain choices, and the team or project right under the one picked. */
 export default function DriveAccessSelector({
-  visibility: currentVis,
-  onChangeVisibility: onChangeVis,
-  departmentId: selectedDeptId,
-  onChangeDepartment: onChangeDeptId,
-  projectId: selectedProjId,
-  onChangeProject: onChangeProjId,
+  visibility,
+  onChangeVisibility,
+  departmentId,
+  onChangeDepartment,
+  projectId,
+  onChangeProject,
   myDepartments,
   myProjects,
 }: DriveAccessSelectorProps) {
-    const tiers: DocumentVisibility[] = ['company', 'team', 'project', 'private'];
+  const groupId = React.useId();
 
-    return (
-      <Box sx={{ mb: 2 }}>
-        <Typography level="body-xs" sx={{ color: '#ffffff', mb: 0.75, fontWeight: 600 }}>
-          Who can access this document?
+  const picker = (kind: 'team' | 'project') => {
+    const items = kind === 'team' ? myDepartments : myProjects;
+    if (items.length === 0) {
+      return (
+        <Typography sx={{ mt: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.warn }}>
+          {kind === 'team' ? 'You’re not on a team yet.' : 'You’re not on a project yet.'}
         </Typography>
-
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1, mb: 1.5 }}>
-          {tiers.map((tier) => {
-            const cfg = VISIBILITY_CONFIG[tier];
-            const isSelected = currentVis === tier;
-
-            return (
-              <Box key={tier}
-                {...pressable({ pressed: isSelected })}
-                onClick={() => onChangeVis(tier)}
-                sx={{
-                  p: 1.25,
-                  borderRadius: linearTokens.radii.sm,
-                  cursor: 'pointer',
-                  bgcolor: isSelected ? cfg.bg : linearTokens.colors.subtle,
-                  border: `1px solid ${isSelected ? cfg.color : linearTokens.colors.borderSubtle}`,
-                  transition: 'all 120ms ease',
-                  '&:hover': {
-                    bgcolor: isSelected ? cfg.bg : 'rgba(255, 255, 255, 0.07)',
-                  },
-                }}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.35 }}>
-                  {tier === 'company' ? (
-                    <CorporateFareRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : tier === 'team' ? (
-                    <GroupsRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : tier === 'project' ? (
-                    <TopicRoundedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  ) : (
-                    <LockOutlinedIcon sx={{ fontSize: 16, color: cfg.color }} />
-                  )}
-                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: '#ffffff' }}>
-                    {cfg.label}
-                  </Typography>
-                </Box>
-                <Typography sx={{ fontSize: '0.67rem', color: linearTokens.colors.textSecondary, lineHeight: 1.35 }}>
-                  {cfg.description}
-                </Typography>
-              </Box>
-            );
-          })}
-        </Box>
-
-        {/* If Team Only selected, pick from user's teams */}
-        {currentVis === 'team' && (
-          <Box sx={{ mt: 1 }}>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
-              Select Team:
-            </Typography>
-            {myDepartments.length === 0 ? (
-              <Typography level="body-xs" sx={{ color: '#f0bf00' }}>
-                You are not currently assigned to any team.
-              </Typography>
-            ) : (
-              <Select
-                size="sm"
-                value={selectedDeptId || myDepartments[0]?.id}
-                onChange={(_, val) => onChangeDeptId(val || '')}
-                sx={{
-                  width: '100%',
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.8rem',
-                  borderRadius: linearTokens.radii.sm,
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                    },
-                  },
-                }}
-              >
-                {myDepartments.map((dept) => (
-                  <Option key={dept.id} value={dept.id} sx={{ color: '#ffffff', fontSize: '0.8rem' }}>
-                    {dept.name}
-                  </Option>
-                ))}
-              </Select>
-            )}
-          </Box>
-        )}
-
-        {/* If Project Team selected, pick from user's projects */}
-        {currentVis === 'project' && (
-          <Box sx={{ mt: 1 }}>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
-              Select Project:
-            </Typography>
-            {myProjects.length === 0 ? (
-              <Typography level="body-xs" sx={{ color: '#f0bf00' }}>
-                You are not currently involved in any project.
-              </Typography>
-            ) : (
-              <Select
-                size="sm"
-                value={selectedProjId || myProjects[0]?.id}
-                onChange={(_, val) => onChangeProjId(val || '')}
-                sx={{
-                  width: '100%',
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  color: '#ffffff',
-                  fontSize: '0.8rem',
-                  borderRadius: linearTokens.radii.sm,
-                }}
-                slotProps={{
-                  listbox: {
-                    sx: {
-                      bgcolor: linearTokens.colors.elevated,
-                      border: `1px solid ${linearTokens.colors.borderMedium}`,
-                      color: '#ffffff',
-                    },
-                  },
-                }}
-              >
-                {myProjects.map((proj) => (
-                  <Option key={proj.id} value={proj.id} sx={{ color: '#ffffff', fontSize: '0.8rem' }}>
-                    {proj.name}
-                  </Option>
-                ))}
-              </Select>
-            )}
-          </Box>
-        )}
-      </Box>
+      );
+    }
+    return (
+      <Select
+        size="sm"
+        value={(kind === 'team' ? departmentId : projectId) || items[0]?.id}
+        onChange={(_, val) => (kind === 'team' ? onChangeDepartment : onChangeProject)((val as string) || '')}
+        aria-label={kind === 'team' ? 'Team' : 'Project'}
+        sx={{ mt: 1, maxWidth: 320 }}
+      >
+        {items.map((item) => (
+          <Option key={item.id} value={item.id}>
+            {item.name}
+          </Option>
+        ))}
+      </Select>
     );
+  };
+
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Typography id={groupId} sx={{ mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+        Who can see it
+      </Typography>
+      <Box role="radiogroup" aria-labelledby={groupId} sx={{ display: 'flex', flexDirection: 'column' }}>
+        {CHOICES.map((choice) => {
+          const on = visibility === choice.id;
+          return (
+            <Box key={choice.id} sx={{ py: 0.25 }}>
+              <Box
+                component="button"
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => onChangeVisibility(choice.id)}
+                sx={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: 1.25,
+                  width: '100%',
+                  mx: -1,
+                  px: 1,
+                  py: 0.75,
+                  border: 'none',
+                  borderRadius: t.radii.sm,
+                  bgcolor: 'transparent',
+                  font: 'inherit',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  transition: `background-color ${t.motion.fast} ease`,
+                  '@media (hover: hover)': { '&:hover': { bgcolor: t.colors.hover } },
+                  '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 0 },
+                }}
+              >
+                {/* The radio mark: a ring, filled when chosen */}
+                <Box
+                  component="span"
+                  aria-hidden
+                  sx={{
+                    position: 'relative',
+                    top: 1,
+                    width: 10,
+                    height: 10,
+                    flexShrink: 0,
+                    borderRadius: '50%',
+                    border: `1px solid ${on ? t.colors.textPrimary : t.colors.textQuaternary}`,
+                    bgcolor: on ? t.colors.textPrimary : 'transparent',
+                    boxShadow: on ? `inset 0 0 0 2px ${t.colors.elevated}` : 'none',
+                  }}
+                />
+                <Box component="span" sx={{ minWidth: 0 }}>
+                  <Box
+                    component="span"
+                    sx={{ display: 'block', fontSize: t.typography.fontSize.regular, color: on ? t.colors.textPrimary : t.colors.textSecondary }}
+                  >
+                    {choice.label}
+                  </Box>
+                  <Box component="span" sx={{ display: 'block', mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                    {choice.hint}
+                  </Box>
+                </Box>
+              </Box>
+              {on && (choice.id === 'team' || choice.id === 'project') && (
+                <Box sx={{ pl: 2.75 }}>{picker(choice.id)}</Box>
+              )}
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
+  );
 }

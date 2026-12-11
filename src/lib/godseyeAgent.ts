@@ -15,6 +15,7 @@ import {
 } from './ai/retrieveMemory';
 import { logAiUsage } from './ai/memoryWorker';
 import { DEFAULT_TIMEZONE, formatTimestampInTimezone } from './ai/timezone';
+import { dateInTimeZone, isOnLocalDate } from './dates';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY2 || process.env.GEMINI_API_KEY;
 
@@ -114,29 +115,80 @@ async function retrieveChatsFromDB(
   }
 }
 
+const STATUS_WORDS: Record<string, string> = {
+  backlog: 'backlog',
+  todo: 'to do',
+  in_progress: 'in progress',
+  blocked: 'blocked',
+  in_review: 'in review',
+  done: 'done',
+  canceled: 'canceled',
+};
+
+/**
+ * Work for one team on one local calendar day: tasks finished that day, tasks
+ * still open, and the day's EOD reports. (Replaces the retired daily_tasks table.)
+ */
 async function retrieveTasksFromDB(
   departmentName: string,
   date: string,
   workspaceId: string,
-  userId?: string
+  userId?: string,
+  timeZone: string = DEFAULT_TIMEZONE
 ) {
   if (!workspaceId) return [];
   try {
     const dept: any = await findDepartmentByName(departmentName, workspaceId, userId);
     if (!dept) return [];
-    const { data, error } = await supabase
-      .from('daily_tasks')
-      .select('*')
-      .eq('workspace_id', workspaceId)
-      .eq('department_id', dept.id)
-      .eq('date_key', date)
-      .order('created_at', { ascending: true });
 
-    if (error) throw error;
+    const [issuesRes, reportsRes] = await Promise.all([
+      supabase
+        .from('issues')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .eq('department_id', dept.id)
+        .order('updated_at', { ascending: false })
+        .limit(300),
+      supabase
+        .from('eod_reports')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .eq('department_id', dept.id)
+        .eq('report_date', date),
+    ]);
+    if (issuesRes.error) throw issuesRes.error;
+    if (reportsRes.error) throw reportsRes.error;
 
-    return (data || []).map((task: any) => {
-      return `- ${task.text || 'Untitled task'}: (Status: ${task.completed === true ? 'task completed' : 'task not completed'}) (finish by Date: ${task.finish_date || 'No finish date added'}): User: ${task.user_name}: User Title: ${task.user_title}`;
-    });
+    const issues = issuesRes.data || [];
+    const reports = reportsRes.data || [];
+    const personIds = Array.from(
+      new Set([...issues.map((i: any) => i.assignee_id), ...reports.map((r: any) => r.user_id)].filter(Boolean))
+    );
+    const names: Record<string, string> = {};
+    if (personIds.length) {
+      const { data: people } = await supabase.from('profiles').select('id, name').in('id', personIds);
+      for (const p of people || []) names[p.id] = p.name || 'Someone';
+    }
+    const who = (id?: string | null) => (id ? names[id] || 'Someone' : 'No owner');
+
+    const lines: string[] = [];
+    for (const issue of issues) {
+      // completed_at exists after migration 23; before that, updated_at is the best guess.
+      const finishedAt = issue.completed_at || (issue.status === 'done' ? issue.updated_at : null);
+      const finishedThatDay = finishedAt && isOnLocalDate(finishedAt, date, timeZone);
+      const open = !['done', 'canceled'].includes(issue.status);
+      if (!finishedThatDay && !open) continue;
+      const due = issue.due_date ? ` (due ${issue.due_date})` : '';
+      lines.push(
+        `- Task ${issue.issue_key || ''} "${issue.title}": ${finishedThatDay ? `finished on ${date}` : STATUS_WORDS[issue.status] || issue.status}, priority ${issue.priority}${due}, owner ${who(issue.assignee_id)}`
+      );
+    }
+    for (const r of reports) {
+      lines.push(
+        `- EOD report from ${who(r.user_id)} for ${r.report_date} (${String(r.mood).replace('_', ' ')}): did "${r.done_summary}"${r.next_summary ? `; next "${r.next_summary}"` : ''}${r.blockers ? `; blockers "${r.blockers}"` : ''}`
+      );
+    }
+    return lines;
   } catch (error: any) {
     console.error('[retrieveTasksFromDB] Error:', error.message || error);
     return [];
@@ -423,11 +475,16 @@ async function retrieve_data_node(state: any) {
     const targetDate = retrieved_memory?.resolvedRange
       ? retrieved_memory.resolvedRange.startIso.slice(0, 10)
       : parsed_date;
+    // Tasks and EOD reports use the person's calendar day (startIso is that day's
+    // midnight expressed in UTC, so its UTC date can be the day before).
+    const localTarget = retrieved_memory?.resolvedRange
+      ? dateInTimeZone(new Date(retrieved_memory.resolvedRange.startIso), tz)
+      : parsed_date;
     const chatLogs: Record<string, any> = {};
     const taskData: Record<string, any> = {};
     for (const dept of parsed_departments) {
       chatLogs[dept] = await retrieveChatsFromDB(dept, targetDate, workspace_id, tz, user_id);
-      taskData[dept] = await retrieveTasksFromDB(dept, targetDate, workspace_id, user_id);
+      taskData[dept] = await retrieveTasksFromDB(dept, localTarget, workspace_id, user_id, tz);
     }
     return { chat_logs: chatLogs, task_data: taskData, error_message: null };
   } catch (error: any) {
@@ -454,8 +511,8 @@ Date: ${formatDate(parsed_date)}
 CHAT LOGS:
 ${logs.length ? logs.join('\n') : 'No chat activity recorded for this day.'}
 
-DAILY TASKS:
-${tasks.length ? tasks.join('\n') : 'No tasks recorded for this day.'}`;
+TASKS AND EOD REPORTS:
+${tasks.length ? tasks.join('\n') : 'No tasks or EOD reports recorded for this day.'}`;
 
       const llm = new ChatGoogleGenerativeAI({
         apiKey: GEMINI_API_KEY,

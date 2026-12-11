@@ -1,17 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import {
-  Box,
-  Typography,
-  Button,
-  FormControl,
-  FormLabel,
-  Input,
-  Alert,
-  CircularProgress,
-  Avatar,
-} from '@mui/joy';
+import { Box, Typography, Button, FormControl, FormLabel, Input, Avatar } from '@mui/joy';
 import { useNavigate } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -21,9 +11,9 @@ import {
   getUserWorkspaces,
 } from '../../lib/supabaseService';
 import { clearSessionCache } from '../../lib/sessionCache';
-import { linearTokens } from '../../theme/linearTheme';
-import ConfirmDialog from '../../components/ConfirmDialog';
-import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
+import AuthLayout from '../../components/auth/AuthLayout';
+import TextButton from '../../components/ui/TextButton';
 
 const WorkspaceCreation = () => {
   const navigate = useNavigate();
@@ -31,7 +21,6 @@ const WorkspaceCreation = () => {
 
   // Wizard step: 1 = "Set up your profile", 2 = "Create a workspace"
   const [step, setStep] = useState(1);
-  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   // Step 1: Profile state
@@ -46,10 +35,6 @@ const WorkspaceCreation = () => {
   const [slugEdited, setSlugEdited] = useState(false);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [error, setError] = useState('');
-
-  // Initialize profile data from currentUser or userProfile
-  useEffect(() => {
-  }, []);
 
   useEffect(() => {
     if (currentUser || userProfile) {
@@ -212,454 +197,171 @@ const WorkspaceCreation = () => {
     setSigningOut(true);
     try {
       await signOut();
-      navigate('/auth/signin');
     } catch (err) {
-      navigate('/auth/signin');
+      // Sign-in screen either way.
     } finally {
       setSigningOut(false);
-      setSignOutConfirmOpen(false);
+      navigate('/auth/signin');
     }
   };
 
   const userEmail = currentUser?.email || '';
+  const joiningExisting =
+    Object.keys(workspaces || {}).length > 0 ||
+    (typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('invitedWorkspaceId')));
+
+  const labelSx = {
+    mb: 1,
+    fontSize: t.typography.fontSize.small,
+    fontWeight: t.typography.weights.normal,
+    color: t.colors.textTertiary,
+  };
+  const fieldSx = { minHeight: 44, fontSize: t.typography.fontSize.regular };
+
+  const footer = (
+    <>
+      <span>Signed in as {userEmail}.</span>
+      <TextButton
+        onClick={handleSignOut}
+        disabled={signingOut}
+        sx={{ px: 0.5, minHeight: 'auto', fontSize: t.typography.fontSize.small }}
+      >
+        {signingOut ? 'Signing out…' : 'Use a different account'}
+      </TextButton>
+    </>
+  );
+
+  if (step === 1) {
+    const canContinue = Boolean(name.trim() && jobTitle.trim());
+    return (
+      <AuthLayout
+        title="Set up your profile"
+        intro="This is how your team will see you."
+        error={error}
+        footer={footer}
+      >
+        <Box
+          component="form"
+          onSubmit={(e: React.FormEvent) => {
+            e.preventDefault();
+            if (canContinue && !savingProfile) handleProfileContinue();
+          }}
+          sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}
+        >
+          <FormControl>
+            <FormLabel sx={labelSx}>Name</FormLabel>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your full name"
+              autoComplete="name"
+              autoFocus
+              startDecorator={
+                gmailAvatar ? (
+                  <Avatar
+                    src={gmailAvatar}
+                    alt=""
+                    slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
+                    sx={{ width: 22, height: 22 }}
+                  />
+                ) : undefined
+              }
+              sx={fieldSx}
+            />
+          </FormControl>
+
+          <FormControl>
+            <FormLabel sx={labelSx}>Title</FormLabel>
+            <Input
+              value={jobTitle}
+              onChange={(e) => {
+                if (!titleLocked) setJobTitle(e.target.value);
+              }}
+              readOnly={titleLocked}
+              placeholder="For example, Product designer"
+              autoComplete="organization-title"
+              sx={{ ...fieldSx, ...(titleLocked ? { color: t.colors.textSecondary } : null) }}
+            />
+            {titleLocked && (
+              <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                Set by your invitation.
+              </Typography>
+            )}
+          </FormControl>
+
+          <Button
+            type="submit"
+            fullWidth
+            loading={savingProfile}
+            disabled={!canContinue || savingProfile}
+            sx={{ ...primaryButtonSx, mt: 1, minHeight: 44, fontSize: t.typography.fontSize.regular }}
+          >
+            {joiningExisting ? 'Open workspace' : 'Continue'}
+          </Button>
+        </Box>
+      </AuthLayout>
+    );
+  }
 
   return (
-    <Box
-      sx={{
-        minHeight: '100vh',
-        width: '100vw',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        bgcolor: '#08090a',
-        position: 'relative',
-        p: { xs: 3, md: 5 },
-        fontFamily: linearTokens.typography.fontFamily,
-        boxSizing: 'border-box',
-        overflowY: 'auto'
-      }}
+    <AuthLayout
+      title="Create a workspace"
+      intro="One place for your company’s teams, tasks and daily updates."
+      error={error}
+      footer={footer}
+      onBack={
+        creatingWorkspace
+          ? undefined
+          : () => {
+              setError('');
+              setStep(1);
+            }
+      }
     >
-      {/* Top spacer */}
-      <Box sx={{ width: '100%', height: 40 }} />
-
-      {/* Main Form Center Area */}
       <Box
-        sx={{
-          width: '100%',
-          maxWidth: 400,
-          mx: 'auto',
-          zIndex: 1,
-        }}
+        component="form"
+        onSubmit={handleCreateWorkspace}
+        sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}
       >
-        {error && (
-          <Alert color="danger" sx={{ mb: 3, fontSize: '13px', borderRadius: '8px' }}>
-            {error}
-          </Alert>
-        )}
+        <FormControl>
+          <FormLabel sx={labelSx}>Company name</FormLabel>
+          <Input
+            value={workspaceName}
+            onChange={handleWorkspaceNameChange}
+            placeholder="Acme Inc."
+            autoComplete="organization"
+            required
+            autoFocus
+            sx={fieldSx}
+          />
+        </FormControl>
 
-        {/* STEP 1: Set up your profile (Matches Screenshot media_1795764159810_2c0fa00a.jpg) */}
-        {step === 1 && (
-          <Box sx={{ width: '100%' }}>
-            <Typography
-              sx={{
-                fontSize: '22px',
-                fontWeight: 600,
-                color: '#f7f8f8',
-                letterSpacing: '-0.02em',
-                mb: 0.8,
-              }}
-            >
-              Set up your profile
-            </Typography>
-            <Typography
-              sx={{
-                fontSize: '13px',
-                color: '#8a8f98',
-                mb: 3.5,
-              }}
-            >
-              Choose how you&apos;ll appear in CEODesk
-            </Typography>
-
-            {/* Name & picture section */}
-            <FormControl sx={{ mb: 2.5 }}>
-              <FormLabel
-                sx={{
-                  color: '#8a8f98',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  mb: 1,
-                }}
-              >
-                Name & picture
-              </FormLabel>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                {/* Circular Avatar (auto-populated from Gmail/Google if available) */}
-                <Avatar
-                  src={gmailAvatar || undefined}
-                  slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                  sx={{
-                    width: 38,
-                    height: 38,
-                    minWidth: 38,
-                    bgcolor: '#161719',
-                    border: '0.5px solid rgba(255, 255, 255, 0.14)',
-                    color: '#8a8f98',
-                  }}
-                >
-                  <PersonOutlineIcon sx={{ fontSize: 18, color: '#8a8f98' }} />
-                </Avatar>
-
-                {/* Name Input */}
-                <Input
-                  fullWidth
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your full name"
-                  sx={{
-                    bgcolor: 'rgba(255, 255, 255, 0.03)',
-                    color: '#f7f8f8',
-                    borderColor: 'rgba(255, 255, 255, 0.12)',
-                    borderRadius: '8px',
-                    fontSize: '13px',
-                    height: 40,
-                    '&:focus-within': {
-                      borderColor: 'rgba(255, 255, 255, 0.4)',
-                    },
-                  }}
-                />
-              </Box>
-            </FormControl>
-
-            {/* Title section */}
-            <FormControl sx={{ mb: 4 }}>
-              <FormLabel
-                sx={{
-                  color: '#8a8f98',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  mb: 1,
-                }}
-              >
-                {titleLocked ? 'Title (Assigned by invitation)' : 'Title'}
-              </FormLabel>
-              <Input
-                fullWidth
-                value={jobTitle}
-                onChange={(e) => {
-                  if (!titleLocked) setJobTitle(e.target.value);
-                }}
-                disabled={titleLocked}
-                readOnly={titleLocked}
-                required
-                placeholder="e.g. Frontend Engineer, Product Designer"
-                sx={{
-                  bgcolor: 'rgba(255, 255, 255, 0.03)',
-                  color: '#f7f8f8',
-                  borderColor: 'rgba(255, 255, 255, 0.12)',
-                  borderRadius: '8px',
-                  fontSize: '13px',
-                  height: 40,
-                  '&:focus-within': {
-                    borderColor: 'rgba(255, 255, 255, 0.4)',
-                  },
-                }}
-              />
-            </FormControl>
-
-            {/* Actions: Continue */}
-            <Box
-              sx={{
-                display: 'flex',
-                justifyContent: 'flex-end',
-                alignItems: 'center',
-                gap: 2,
-              }}
-            >
-              <Button
-                onClick={handleProfileContinue}
-                loading={savingProfile}
-                disabled={!name.trim() || !jobTitle.trim() || savingProfile}
-                sx={{
-                  bgcolor: name.trim().length > 0 && jobTitle.trim().length > 0 ? '#ffffff' : '#222326',
-                  color: name.trim().length > 0 && jobTitle.trim().length > 0 ? '#08090a' : '#8a8f98',
-                  fontWeight: 500,
-                  fontSize: '13px',
-                  borderRadius: '20px',
-                  px: 2.8,
-                  py: 1,
-                  height: 38,
-                  border: name.trim().length > 0 ? 'none' : '0.5px solid rgba(255, 255, 255, 0.08)',
-                  boxShadow: name.trim().length > 0 ? '0 1px 2px rgba(0,0,0,0.4)' : 'none',
-                  transition: 'all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
-                  '&:hover': {
-                    bgcolor: name.trim().length > 0 ? '#e6e6e6' : '#2a2c30',
-                    color: name.trim().length > 0 ? '#08090a' : '#ffffff',
-                  },
-                  '&:active': {
-                    transform: 'scale(0.97)',
-                  },
-                }}
-              >
-                {(() => {
-                  const hasExistingWs =
-                    Object.keys(workspaces || {}).length > 0 ||
-                    (typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('invitedWorkspaceId')));
-                  return hasExistingWs ? 'Enter Workspace' : 'Continue';
-                })()}
-              </Button>
-            </Box>
-          </Box>
-        )}
-
-        {/* STEP 2: Create a workspace (Matches Screenshot media_1795764085757_0f7053ac.png) */}
-        {step === 2 && (
-          <Box sx={{ width: '100%' }}>
-            <Typography
-              sx={{
-                fontSize: '22px',
-                fontWeight: 600,
-                color: '#f7f8f8',
-                letterSpacing: '-0.02em',
-                textAlign: 'center',
-                mb: 0.8,
-              }}
-            >
-              Create a workspace
-            </Typography>
-            <Typography
-              sx={{
-                fontSize: '13px',
-                color: '#8a8f98',
-                textAlign: 'center',
-                mb: 3.5,
-              }}
-            >
-              Move work forward across teams and agents
-            </Typography>
-
-            <form onSubmit={handleCreateWorkspace}>
-              {/* Name */}
-              <FormControl sx={{ mb: 2.5 }}>
-                <FormLabel
-                  sx={{
-                    color: '#8a8f98',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    mb: 1,
-                  }}
-                >
-                  Name
-                </FormLabel>
-                <Input
-                  fullWidth
-                  value={workspaceName}
-                  onChange={handleWorkspaceNameChange}
-                  placeholder=""
-                  required
-                  autoFocus
-                  sx={{
-                    bgcolor: 'rgba(255, 255, 255, 0.03)',
-                    color: '#f7f8f8',
-                    borderColor: 'rgba(255, 255, 255, 0.15)',
-                    borderRadius: '8px',
-                    fontSize: '13px',
-                    height: 42,
-                    '&:focus-within': {
-                      borderColor: 'rgba(255, 255, 255, 0.4)',
-                    },
-                  }}
-                />
-              </FormControl>
-
-              {/* URL */}
-              <FormControl sx={{ mb: 3.5 }}>
-                <FormLabel
-                  sx={{
-                    color: '#8a8f98',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    mb: 1,
-                  }}
-                >
-                  URL
-                </FormLabel>
-                <Input
-                  fullWidth
-                  value={slug}
-                  onChange={handleSlugChange}
-                  placeholder="workspace-name"
-                  startDecorator={
-                    <Typography
-                      sx={{
-                        color: '#6f6e77',
-                        fontSize: '13px',
-                        fontFamily: linearTokens.typography.monoFont,
-                        mr: 0.2,
-                        userSelect: 'none',
-                      }}
-                    >
-                      ceodesk.app/
-                    </Typography>
-                  }
-                  sx={{
-                    bgcolor: 'rgba(255, 255, 255, 0.03)',
-                    color: '#f7f8f8',
-                    borderColor: 'rgba(255, 255, 255, 0.15)',
-                    borderRadius: '8px',
-                    fontSize: '13px',
-                    height: 42,
-                    '&:focus-within': {
-                      borderColor: 'rgba(255, 255, 255, 0.4)',
-                    },
-                  }}
-                />
-              </FormControl>
-
-              {/* Actions: Back & Create workspace */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                <Button
-                  type="button"
-                  variant="plain"
-                  color="neutral"
-                  disabled={creatingWorkspace}
-                  onClick={() => {
-                    setError('');
-                    setStep(1);
-                  }}
-                  sx={{
-                    color: '#8a8f98',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    height: 42,
-                    px: 2.2,
-                    borderRadius: '20px',
-                    '&:hover': {
-                      color: '#ffffff',
-                      bgcolor: 'rgba(255, 255, 255, 0.05)',
-                    },
-                  }}
-                >
-                  Back
-                </Button>
-                <Button
-                  type="submit"
-                  fullWidth
-                  loading={creatingWorkspace}
-                  sx={{
-                    flex: 1,
-                    bgcolor: workspaceName.trim().length > 0 ? '#ffffff' : '#222326',
-                    color: workspaceName.trim().length > 0 ? '#08090a' : '#8a8f98',
-                    fontWeight: 600,
-                    fontSize: '13px',
-                    borderRadius: '20px',
-                    height: 42,
-                    border: workspaceName.trim().length > 0 ? 'none' : '0.5px solid rgba(255, 255, 255, 0.08)',
-                    boxShadow: workspaceName.trim().length > 0 ? '0 1px 2px rgba(0,0,0,0.4)' : 'none',
-                    transition: 'all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
-                    '&:hover': {
-                      bgcolor: workspaceName.trim().length > 0 ? '#e6e6e6' : '#2a2c30',
-                      color: workspaceName.trim().length > 0 ? '#08090a' : '#ffffff',
-                    },
-                    '&:active': {
-                      transform: 'scale(0.97)',
-                    },
-                  }}
-                >
-                  {creatingWorkspace ? 'Creating workspace…' : 'Create workspace'}
-                </Button>
-              </Box>
-            </form>
-
-            {/* Footer with current user email and switch link */}
-            <Box
-              sx={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 0.5,
-                mt: 6,
-              }}
-            >
-              <Typography sx={{ color: '#8a8f98', fontSize: '12px' }}>
-                Using {userEmail}
+        <FormControl>
+          <FormLabel sx={labelSx}>Address</FormLabel>
+          <Input
+            value={slug}
+            onChange={handleSlugChange}
+            placeholder="acme"
+            startDecorator={
+              <Typography sx={{ color: t.colors.textTertiary, fontSize: t.typography.fontSize.regular, userSelect: 'none' }}>
+                ceodesk.app/
               </Typography>
-              <Button
-                variant="plain"
-                onClick={() => setSignOutConfirmOpen(true)}
-                sx={{
-                  color: '#8a8f98',
-                  fontSize: '12px',
-                  p: 0,
-                  minHeight: 'auto',
-                  textDecoration: 'none',
-                  '&:hover': {
-                    color: '#ffffff',
-                    bgcolor: 'transparent',
-                    textDecoration: 'underline',
-                  },
-                }}
-              >
-                Use a different email
-              </Button>
-            </Box>
-          </Box>
-        )}
+            }
+            sx={{ ...fieldSx, '--Input-gap': '0px' }}
+          />
+        </FormControl>
+
+        <Button
+          type="submit"
+          fullWidth
+          loading={creatingWorkspace}
+          disabled={!workspaceName.trim() || creatingWorkspace}
+          sx={{ ...primaryButtonSx, mt: 1, minHeight: 44, fontSize: t.typography.fontSize.regular }}
+        >
+          Create workspace
+        </Button>
       </Box>
-
-      {/* Bottom Step Indicator (dynamic based on actual slides in the flow) */}
-      {(() => {
-        const hasExistingWs =
-          Object.keys(workspaces || {}).length > 0 ||
-          (typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('invitedWorkspaceId')));
-        const flowSteps = hasExistingWs ? [1] : [1, 2];
-
-        if (flowSteps.length <= 1) return <Box sx={{ pb: 2, pt: 4 }} />;
-
-        return (
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1.2,
-              pb: 2,
-              pt: 4,
-              zIndex: 1,
-            }}
-          >
-            {flowSteps.map((s) => {
-              const active = step === s;
-              return (
-                <Box
-                  key={s}
-                  sx={{
-                    width: active ? 22 : 5,
-                    height: active ? 4 : 5,
-                    borderRadius: active ? '2px' : '50%',
-                    bgcolor: active ? linearTokens.colors.textPrimary : linearTokens.colors.borderMedium,
-                    transition: 'all 0.25s ease',
-                  }}
-                />
-              );
-            })}
-          </Box>
-        );
-      })()}
-
-      <ConfirmDialog
-        open={signOutConfirmOpen}
-        title="Sign out?"
-        confirmLabel="Sign out"
-        busyLabel="Signing out…"
-        busy={signingOut}
-        onConfirm={handleSignOut}
-        onCancel={() => !signingOut && setSignOutConfirmOpen(false)}
-      >
-        Are you sure you want to sign out of CEODesk?
-      </ConfirmDialog>
-    </Box>
+    </AuthLayout>
   );
 };
 

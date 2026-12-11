@@ -1,24 +1,14 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import {
-  Modal,
-  ModalDialog,
-  Box,
-  Typography,
-  Input,
-  Textarea,
-  Select,
-  Option,
-  Button,
-  IconButton,
-} from '@mui/joy';
-import CloseIcon from '@mui/icons-material/Close';
-import { linearTokens } from '../../theme/linearTheme';
+import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button } from '@mui/joy';
+import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
+import TextButton from '../ui/TextButton';
+import { getModKeyLabel } from '../../lib/keyboardShortcuts';
 import { createIssue, createNotification } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import { personLabels } from '../../lib/people';
 import { useToast } from '../../contexts/ToastContext';
-import { pressable } from '@/lib/a11y';
 
 interface QuickIssueModalProps {
   open: boolean;
@@ -54,6 +44,7 @@ export default function QuickIssueModal({
   const [assigneeId, setAssigneeId] = useState<string>(currentUser?.uid || '');
   const [priority, setPriority] = useState<string>('medium');
   const [severity, setSeverity] = useState<string>('high');
+  const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -67,6 +58,7 @@ export default function QuickIssueModal({
       setErrorSnippet('');
       setPriority(defaultType === 'bug' ? 'high' : 'medium');
       setSeverity('high');
+      setDueDate('');
     }
   }, [open, defaultType, defaultProjectId, defaultDepartmentId, currentUser?.uid]);
 
@@ -89,6 +81,7 @@ export default function QuickIssueModal({
         errorSnippet: issueType === 'bug' ? errorSnippet.trim() : '',
         assigneeId: assigneeId || null,
         reporterId: currentUser?.uid || null,
+        dueDate: dueDate || null,
       });
       if (assigneeId && created?.id) {
         const actorName = currentUser?.name || currentUser?.email || 'Someone';
@@ -107,7 +100,7 @@ export default function QuickIssueModal({
       if (onCreated) onCreated(created);
       onClose();
     } catch (err) {
-      toast.error(err, "Couldn't create the issue. Your text is still here.");
+      toast.error(err, "Couldn't create it. Your text is still here.");
     } finally {
       setSubmitting(false);
     }
@@ -122,336 +115,212 @@ export default function QuickIssueModal({
       ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(departmentId))
       : members;
   const ownerOptions = availableOwners.length > 0 ? availableOwners : members;
+  // Labels come from the whole workspace, so two people with one name stay apart.
+  const ownerLabels = personLabels(members.length ? members : ownerOptions);
+
+  const KINDS = [
+    { id: 'feature' as const, label: 'Task' },
+    { id: 'bug' as const, label: 'Error' },
+    { id: 'todo' as const, label: 'Todo' },
+  ];
+  const labelSx = {
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    color: t.colors.textTertiary,
+    lineHeight: '32px',
+  };
+  const fieldSx = { ...quietFieldSx, ml: 0, width: '100%' };
 
   return (
-    <Modal open={open} onClose={onClose}>
+    <Modal open={open} onClose={() => !submitting && onClose()}>
       <ModalDialog
-        sx={{
-          width: '540px',
-          maxWidth: '94vw',
-          bgcolor: linearTokens.colors.elevated,
-          border: `1px solid ${linearTokens.colors.borderMedium}`,
-          borderRadius: linearTokens.radii.lg,
-          boxShadow: linearTokens.shadows.commandMenu,
-          p: 2.5,
-          gap: 1.5,
-        }}
+        aria-labelledby="quick-issue-heading"
+        sx={{ width: 600, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0, overflowY: 'auto' }}
       >
-        {/* Header */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            {(['feature', 'bug', 'todo'] as const).map((t) => {
-              const token = linearTokens.colors.issueType[t];
-              const active = issueType === t;
-              const selectedProjectObj = projects.find((p) => p.id === projectId);
-  const projectMemberIds: string[] = selectedProjectObj?.memberIds || [];
-  const availableOwners =
-    projectMemberIds.length > 0
-      ? members.filter((m) => projectMemberIds.includes(m.uid))
-      : departmentId
-      ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(departmentId))
-      : members;
-  const ownerOptions = availableOwners.length > 0 ? availableOwners : members;
-
-  return (
-                <Box key={t}
-                  {...pressable({ pressed: issueType === t })}
-                  onClick={() => setIssueType(t)}
-                  sx={{
-                    px: 1.25,
-                    py: 0.4,
-                    borderRadius: linearTokens.radii.sm,
-                    cursor: 'pointer',
-                    fontSize: linearTokens.typography.fontSize.mini,
-                    fontWeight: active ? 600 : 400,
-                    bgcolor: active ? token.bg : 'transparent',
-                    color: active ? token.color : linearTokens.colors.textTertiary,
-                    border: `1px solid ${active ? linearTokens.colors.borderMedium : linearTokens.colors.borderSubtle}`,
-                    transition: 'all 0.12s ease',
-                    '&:hover': {
-                      color: linearTokens.colors.textPrimary,
-                      bgcolor: active ? token.bg : linearTokens.colors.hover,
-                    },
-                  }}
-                >
-                  {token.label}
-                </Box>
-              );
-            })}
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault();
+              handleSubmit();
+            }
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mx: -1 }}>
+            <Typography id="quick-issue-heading" component="h2" sx={{ position: 'absolute', width: '1px', height: '1px', m: '-1px', p: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }}>
+              {issueType === 'bug' ? 'Report an error' : 'New task'}
+            </Typography>
+            <Box role="group" aria-label="Kind" sx={{ display: 'flex' }}>
+              {KINDS.map((k) => {
+                const on = issueType === k.id;
+                return (
+                  <TextButton
+                    key={k.id}
+                    aria-pressed={on}
+                    onClick={() => setIssueType(k.id)}
+                    sx={{ color: on ? t.colors.textPrimary : t.colors.textTertiary, fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal }}
+                  >
+                    {k.label}
+                  </TextButton>
+                );
+              })}
+            </Box>
+            <TextButton onClick={onClose} disabled={submitting}>Close</TextButton>
           </Box>
 
-          <IconButton aria-label="Close"
-            size="sm"
+          <Input
+            autoFocus
+            aria-label="Title"
+            placeholder={issueType === 'bug' ? 'What broke?' : issueType === 'todo' ? 'What needs doing?' : 'Task title'}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
             variant="plain"
-            onClick={onClose}
-            sx={{ color: linearTokens.colors.textTertiary, '&:hover': { color: linearTokens.colors.textPrimary } }}
+            sx={{
+              mt: 2,
+              px: 0,
+              bgcolor: 'transparent',
+              fontSize: t.typography.fontSize.title3,
+              fontWeight: t.typography.weights.medium,
+              letterSpacing: t.typography.tracking.title,
+              color: t.colors.textPrimary,
+              '--Input-focusedThickness': '0px',
+              '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+              '& input::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+            }}
+          />
+
+          <Textarea
+            aria-label="Description"
+            minRows={2}
+            maxRows={8}
+            placeholder={issueType === 'bug' ? 'Steps to reproduce, what you expected' : 'Add details'}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            variant="plain"
+            sx={{
+              mt: 0.5,
+              px: 0,
+              bgcolor: 'transparent',
+              fontSize: t.typography.fontSize.regular,
+              letterSpacing: t.typography.tracking.regular,
+              lineHeight: t.typography.lineHeight.body,
+              color: t.colors.textSecondary,
+              '--Textarea-focusedThickness': '0px',
+              '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+              '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+            }}
+          />
+
+          {issueType === 'bug' && (
+            <Textarea
+              aria-label="Error message or log"
+              minRows={2}
+              maxRows={6}
+              placeholder="Error message or log (optional)"
+              value={errorSnippet}
+              onChange={(e) => setErrorSnippet(e.target.value)}
+              variant="plain"
+              sx={{
+                mt: 1.5,
+                fontFamily: t.typography.monoFont,
+                fontSize: t.typography.fontSize.mini,
+                color: t.colors.textSecondary,
+                bgcolor: t.colors.subtle,
+                p: 1.5,
+                '--Textarea-focusedThickness': '0px',
+                '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+              }}
+            />
+          )}
+
+          {/* Properties */}
+          <Box
+            sx={{
+              mt: 3,
+              display: 'grid',
+              gridTemplateColumns: { xs: '80px minmax(0, 1fr)', sm: '72px minmax(0, 1fr) 72px minmax(0, 1fr)' },
+              columnGap: 2,
+              rowGap: 0.25,
+              alignItems: 'center',
+            }}
           >
-            <CloseIcon sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
+            <Typography component="span" sx={labelSx}>Owner</Typography>
+            <Select variant="plain" size="sm" aria-label="Owner" value={assigneeId} onChange={(_, val) => setAssigneeId((val as string) || '')} sx={fieldSx}>
+              <Option value="">No owner</Option>
+              {ownerOptions.map((m) => (
+                <Option key={m.uid} value={m.uid}>
+                  {m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
+                </Option>
+              ))}
+            </Select>
 
-        <form onSubmit={handleSubmit}>
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                Title
-              </Typography>
-              <Input
-                autoFocus
-                placeholder={
-                  issueType === 'bug'
-                    ? 'Describe the error or broken behavior...'
-                    : issueType === 'todo'
-                    ? 'What needs to get done?'
-                    : 'Feature title...'
-                }
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    handleSubmit();
-                  }
-                }}
-                variant="plain"
-                sx={{
-                  fontSize: linearTokens.typography.fontSize.regular,
-                  fontWeight: 600,
-                  color: linearTokens.colors.textPrimary,
-                  bgcolor: 'transparent',
-                  px: 0,
-                  '--Input-focusedThickness': '0px',
-                  '& input::placeholder': { color: linearTokens.colors.textMuted },
-                }}
-              />
-            </Box>
+            <Typography component="label" htmlFor="quick-issue-due" sx={labelSx}>Due</Typography>
+            <Input
+              variant="plain"
+              size="sm"
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              slotProps={{ input: { id: 'quick-issue-due' } }}
+              sx={{ ...fieldSx, colorScheme: 'dark', color: dueDate ? t.colors.textPrimary : t.colors.textTertiary }}
+            />
 
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                Description
-              </Typography>
-              <Textarea
-                minRows={2}
-                maxRows={5}
-                placeholder="Add context, steps to reproduce, or acceptance notes..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                variant="plain"
-                sx={{
-                  fontSize: linearTokens.typography.fontSize.small,
-                  color: linearTokens.colors.textSecondary,
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  borderRadius: linearTokens.radii.sm,
-                  p: 1.25,
-                  '--Textarea-focusedThickness': '0px',
-                  '& textarea::placeholder': { color: linearTokens.colors.textMuted },
-                }}
-              />
-            </Box>
+            <Typography component="span" sx={labelSx}>Team</Typography>
+            <Select variant="plain" size="sm" aria-label="Team" value={departmentId} onChange={(_, val) => setDepartmentId((val as string) || '')} sx={fieldSx}>
+              <Option value="">No team</Option>
+              {departments.map((d) => (
+                <Option key={d.id} value={d.id}>{d.name}</Option>
+              ))}
+            </Select>
+
+            <Typography component="span" sx={labelSx}>Project</Typography>
+            <Select
+              variant="plain"
+              size="sm"
+              aria-label="Project"
+              value={projectId}
+              onChange={(_, val) => {
+                const next = (val as string) || '';
+                setProjectId(next);
+                const proj = projects.find((p) => p.id === next);
+                if (proj?.department_id) setDepartmentId(proj.department_id);
+              }}
+              sx={fieldSx}
+            >
+              <Option value="">No project</Option>
+              {projects.map((p) => (
+                <Option key={p.id} value={p.id}>{p.name}</Option>
+              ))}
+            </Select>
+
+            <Typography component="span" sx={labelSx}>Priority</Typography>
+            <Select variant="plain" size="sm" aria-label="Priority" value={priority} onChange={(_, val) => setPriority((val as string) || 'medium')} sx={fieldSx}>
+              {Object.values(t.colors.priority).map((p) => (
+                <Option key={p.id} value={p.id}>{p.label}</Option>
+              ))}
+            </Select>
 
             {issueType === 'bug' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Error Snippet
-                </Typography>
-                <Textarea
-                  minRows={2}
-                  maxRows={4}
-                  placeholder="Optional error log / stack snippet..."
-                  value={errorSnippet}
-                  onChange={(e) => setErrorSnippet(e.target.value)}
-                  variant="plain"
-                  sx={{
-                    fontFamily: linearTokens.typography.monoFont,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                    color: linearTokens.colors.severity.critical.color,
-                    bgcolor: linearTokens.colors.canvas,
-                    border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                    borderRadius: linearTokens.radii.sm,
-                    p: 1.25,
-                    '--Textarea-focusedThickness': '0px',
-                    '& textarea::placeholder': { color: linearTokens.colors.textMuted },
-                  }}
-                />
-              </Box>
+              <>
+                <Typography component="span" sx={labelSx}>Severity</Typography>
+                <Select variant="plain" size="sm" aria-label="Severity" value={severity} onChange={(_, val) => setSeverity((val as string) || 'high')} sx={fieldSx}>
+                  {Object.values(t.colors.severity).map((s) => (
+                    <Option key={s.id} value={s.id}>{s.label}</Option>
+                  ))}
+                </Select>
+              </>
             )}
+          </Box>
 
-            {/* Metadata selectors */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.25 }}>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Team
-                </Typography>
-                <Select
-                  size="sm"
-                  placeholder="Team"
-                  value={departmentId || null}
-                  onChange={(_, val) => setDepartmentId(val || '')}
-                  sx={{
-                    width: '100%',
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                  }}
-                >
-                  <Option value="">No Team</Option>
-                  {departments.map((d) => (
-                    <Option key={d.id} value={d.id}>{d.name}</Option>
-                  ))}
-                </Select>
-              </Box>
-
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Project
-                </Typography>
-                <Select
-                  size="sm"
-                  placeholder="Project"
-                  value={projectId || null}
-                  onChange={(_, val) => {
-                    const nextProjId = val || '';
-                    setProjectId(nextProjId);
-                    const proj = projects.find((p) => p.id === nextProjId);
-                    if (proj?.department_id) {
-                      setDepartmentId(proj.department_id);
-                    }
-                  }}
-                  sx={{
-                    width: '100%',
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                  }}
-                >
-                  <Option value="">No Project</Option>
-                  {projects.map((p) => (
-                    <Option key={p.id} value={p.id}>{p.name}</Option>
-                  ))}
-                </Select>
-              </Box>
-
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Assigned To
-                </Typography>
-                <Select
-                  size="sm"
-                  placeholder="Assigned To"
-                  value={assigneeId || null}
-                  onChange={(_, val) => setAssigneeId(val || '')}
-                  sx={{
-                    width: '100%',
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                  }}
-                >
-                  <Option value="">Unassigned</Option>
-                  {ownerOptions.map((m) => {
-                    const pos = m.jobTitle || m.job_title || m.UsersTitle;
-                    return (
-                      <Option key={m.uid} value={m.uid}>
-                        {m.name || m.email}{pos ? ` · ${pos}` : ''}
-                      </Option>
-                    );
-                  })}
-                </Select>
-              </Box>
-
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Priority
-                </Typography>
-                <Select
-                  size="sm"
-                  value={priority}
-                  onChange={(_, val) => setPriority(val || 'medium')}
-                  sx={{
-                    width: '100%',
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                  }}
-                >
-                  {Object.values(linearTokens.colors.priority).map((p) => (
-                    <Option key={p.id} value={p.id}>{p.label}</Option>
-                  ))}
-                </Select>
-              </Box>
-
-              {issueType === 'bug' && (
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                    Severity
-                  </Typography>
-                  <Select
-                    size="sm"
-                    value={severity}
-                    onChange={(_, val) => setSeverity(val || 'high')}
-                    sx={{
-                      width: '100%',
-                      bgcolor: linearTokens.colors.subtle,
-                      borderColor: linearTokens.colors.borderSubtle,
-                      color: linearTokens.colors.textSecondary,
-                      fontSize: linearTokens.typography.fontSize.mini,
-                    }}
-                  >
-                    {Object.values(linearTokens.colors.severity).map((s) => (
-                      <Option key={s.id} value={s.id}>{s.label}</Option>
-                    ))}
-                  </Select>
-                </Box>
-              )}
-            </Box>
-
-            {/* Footer */}
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                pt: 1.5,
-                borderTop: `1px solid ${linearTokens.colors.borderSubtle}`,
-              }}
-            >
-              <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                Cmd + Enter to save
-              </Typography>
-              <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button
-                  size="sm"
-                  variant="plain"
-                  onClick={onClose}
-                  sx={{
-                    color: linearTokens.colors.textTertiary,
-                    '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  type="submit"
-                  disabled={!title.trim() || submitting}
-                  sx={{
-                    bgcolor: linearTokens.colors.buttonPrimaryBg,
-                    color: linearTokens.colors.buttonPrimaryText,
-                    fontWeight: 600,
-                    '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-                    '&.Mui-disabled': {
-                      bgcolor: linearTokens.colors.buttonSecondaryBg,
-                      color: linearTokens.colors.textMuted,
-                    },
-                  }}
-                >
-                  {submitting ? 'Saving...' : issueType === 'bug' ? 'Log Error' : 'Create Issue'}
-                </Button>
-              </Box>
+          <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+            <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+              {getModKeyLabel()} Enter to save
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
+              <TextButton onClick={onClose} disabled={submitting}>Cancel</TextButton>
+              <Button type="submit" size="sm" disabled={!title.trim() || submitting} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                {submitting ? 'Saving' : issueType === 'bug' ? 'Report error' : issueType === 'todo' ? 'Add todo' : 'Create task'}
+              </Button>
             </Box>
           </Box>
         </form>

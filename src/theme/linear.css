@@ -1,36 +1,32 @@
 /* Linear Authentic Design System Global Stylesheet for CeoDesk */
 
 :root {
-  /* Canvas & Layout Backgrounds (Deep monochrome dark architecture) */
-  --ln-canvas: #08090a;
-  --ln-surface: #0f1011;
-  --ln-subtle: #151618;
-  --ln-elevated: #1a1b1e;
-  --ln-hover: rgba(255, 255, 255, 0.04);
-  --ln-active: rgba(255, 255, 255, 0.08);
+  /* Mirrors src/theme/linearTheme.ts */
+  --ln-canvas: #0e0e10;
+  --ln-surface: #0e0e10;
+  --ln-subtle: #141417;
+  --ln-elevated: #18181b;
+  --ln-hover: rgba(255, 255, 255, 0.035);
+  --ln-active: rgba(255, 255, 255, 0.06);
 
-  /* Borders & Hairlines (Zero color, subtle white alpha) */
-  --ln-border-hairline: 0.5px;
-  --ln-border: rgba(255, 255, 255, 0.08);
-  --ln-border-medium: rgba(255, 255, 255, 0.14);
-  --ln-border-accent: rgba(255, 255, 255, 0.25);
+  --ln-border-hairline: 1px;
+  --ln-border: #202023;
+  --ln-border-medium: #2a2a2e;
+  --ln-border-accent: rgba(255, 255, 255, 0.16);
 
-  /* Typography */
-  --ln-text-primary: #f7f8f8;
-  --ln-text-secondary: #d0d6e0;
-  --ln-text-tertiary: #8a8f98;
-  --ln-text-muted: #6f6e77;
+  --ln-text-primary: #e6e6e6;
+  --ln-text-secondary: #aaaaaa;
+  --ln-text-tertiary: #888888;
+  --ln-text-muted: #888888;
 
-  /* Accent (Linear Monochrome) */
-  --ln-accent: #ffffff;
-  --ln-accent-hover: #e6e6e6;
+  --ln-accent: #e6e6e6;
+  --ln-accent-hover: #ffffff;
   --ln-accent-subtle: rgba(255, 255, 255, 0.06);
 
-  /* Button Colors */
-  --ln-button-primary-bg: #ffffff;
-  --ln-button-primary-text: #08090a;
-  --ln-button-invert: #282a30;
-  --ln-button-invert-hover: #1f2024;
+  --ln-button-primary-bg: #e6e6e6;
+  --ln-button-primary-text: #0e0e10;
+  --ln-button-invert: #1c1c1f;
+  --ln-button-invert-hover: #232327;
 }
 
 /* Custom Minimalist Scrollbars (Linear style) */
@@ -49,87 +45,18 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Linear Card & Item Transitions */
-.linear-card {
-  background-color: var(--ln-subtle);
-  border: 0.5px solid var(--ln-border);
-  border-radius: 6px;
-  transition: all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-.linear-card:hover {
-  background-color: rgba(255, 255, 255, 0.04);
-  border-color: var(--ln-border-medium);
-}
-
-.linear-row {
-  border-bottom: 0.5px solid var(--ln-border);
-  transition: background-color 0.12s ease;
-}
-
-.linear-row:hover {
-  background-color: var(--ln-hover);
-}
-
-/* Linear Keyboard Shortcut Badge */
+/* Keyboard shortcut badge */
 .linear-kbd {
-  background: #282a30;
-  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  background: #1c1c1f;
+  border: none;
   border-radius: 4px;
   padding: 1px 5px;
-  font-family: "Berkeley Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: inherit;
   font-size: 11px;
-  color: #f7f8f8;
-  font-weight: 500;
+  color: #aaaaaa;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-/* Linear Signature Buttons */
-.linear-btn-primary {
-  background-color: #ffffff !important;
-  color: #08090a !important;
-  border: none !important;
-  border-radius: 6px !important;
-  font-weight: 510 !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4) !important;
-  transition: all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-.linear-btn-primary:hover {
-  background-color: #e6e6e6 !important;
-}
-.linear-btn-primary:active {
-  transform: scale(0.97) !important;
-}
-
-.linear-btn-invert {
-  background-color: #282a30 !important;
-  color: #f7f8f8 !important;
-  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 6px !important;
-  font-weight: 500 !important;
-  transition: all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-.linear-btn-invert:hover {
-  background-color: #1f2024 !important;
-}
-.linear-btn-invert:active {
-  transform: scale(0.97) !important;
-}
-
-.linear-btn-secondary {
-  background-color: rgba(255, 255, 255, 0.05) !important;
-  color: #f7f8f8 !important;
-  border: 0.5px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 6px !important;
-  font-weight: 500 !important;
-  transition: all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94) !important;
-}
-.linear-btn-secondary:hover {
-  background-color: rgba(255, 255, 255, 0.09) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
-}
-.linear-btn-secondary:active {
-  transform: scale(0.97) !important;
 }

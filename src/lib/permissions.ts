@@ -11,7 +11,7 @@ export interface RoleCapabilities {
   canComment: boolean;
   canUseGodsEye: boolean;
   canManageWorkspace: boolean;
-  defaultView: 'projects' | 'issues';
+  defaultView: 'home' | 'projects' | 'issues';
   defaultIssueScope: 'all' | 'mine';
 }
 
@@ -27,7 +27,7 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
     canComment: true,
     canUseGodsEye: true,
     canManageWorkspace: true,
-    defaultView: 'projects',
+    defaultView: 'home',
     defaultIssueScope: 'all',
   },
   admin: {
@@ -41,7 +41,7 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
     canComment: true,
     canUseGodsEye: true,
     canManageWorkspace: true,
-    defaultView: 'projects',
+    defaultView: 'home',
     defaultIssueScope: 'all',
   },
   member: {
@@ -55,7 +55,7 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
     canComment: true,
     canUseGodsEye: false,
     canManageWorkspace: false,
-    defaultView: 'issues',
+    defaultView: 'home',
     defaultIssueScope: 'mine',
   },
 };
@@ -135,7 +135,7 @@ export function getWorkspaceAccess(
     canEditProject: base.canEditProject || isLead,
     canUseGodsEye: base.canUseGodsEye || isLead,
     canManageWorkspace: isManager,
-    defaultView: isManager || isLead ? 'projects' : base.defaultView,
+    defaultView: 'home',
     defaultIssueScope: isManager || isLead ? 'all' : base.defaultIssueScope,
     isMasterAdmin,
     isTopLevel,

@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Modal,
   ModalDialog,
-  ModalClose,
+  Box,
   Typography,
   Stack,
   FormControl,
@@ -22,6 +22,7 @@ import { getDepartments } from '../lib/supabaseService';
 import { getWorkspaceCache, setWorkspaceCacheField } from '../lib/sessionCache';
 import { inviteRoleOptions, useBulkInvite } from './invite/useBulkInvite';
 import { InviteLinksList, InviteRowsEditor, InviteSummaryMessage } from './invite/InviteRows';
+import TextButton from './ui/TextButton';
 
 // {name}, {Position} and {workspace} are filled in for each person by the server.
 const DEFAULT_BODY =
@@ -121,25 +122,25 @@ export default function AddTeammateModal({ open, onClose }: Props) {
           width: '94vw',
           maxHeight: '90vh',
           overflowY: 'auto',
-          bgcolor: linearTokens.colors.elevated,
-          border: `1px solid ${linearTokens.colors.borderMedium}`,
-          borderRadius: linearTokens.radii.lg,
-          boxShadow: linearTokens.shadows.commandMenu,
-          p: 2.5,
+          overscrollBehavior: 'contain',
+          p: { xs: 2.5, sm: 3.5 },
+          gap: 0,
         }}
       >
-        <ModalClose
-          disabled={invite.sending}
-          sx={{
-            color: linearTokens.colors.textTertiary,
-            '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-          }}
-        />
-        <Typography id="invite-teammates-title" level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-          Invite teammates
-        </Typography>
-        <Typography level="body-xs" sx={{ mb: 2, color: linearTokens.colors.textTertiary }}>
-          Each person gets their own email with a link to join {workspaceName || 'your workspace'}.
+        <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2 }}>
+          <Typography
+            id="invite-teammates-title"
+            component="h2"
+            sx={{ fontSize: linearTokens.typography.fontSize.large, fontWeight: linearTokens.typography.weights.medium, letterSpacing: linearTokens.typography.tracking.title, color: linearTokens.colors.textPrimary }}
+          >
+            Invite people
+          </Typography>
+          <TextButton onClick={onClose} disabled={invite.sending} sx={{ mr: -1 }}>
+            Close
+          </TextButton>
+        </Box>
+        <Typography sx={{ mt: 0.5, mb: 3, fontSize: linearTokens.typography.fontSize.regular, color: linearTokens.colors.textTertiary }}>
+          Each person gets an email with a link to join {workspaceName || 'your workspace'}.
         </Typography>
 
         <form onSubmit={handleSubmit} noValidate>
@@ -158,16 +159,9 @@ export default function AddTeammateModal({ open, onClose }: Props) {
               onRemove={invite.removeRow}
               onPasteEmails={invite.pasteEmails}
               footerExtra={
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="plain"
-                  aria-expanded={showCustomMessage}
-                  onClick={() => setShowCustomMessage((v) => !v)}
-                  sx={{ color: linearTokens.colors.textTertiary, fontWeight: 400, '&:hover': { color: linearTokens.colors.textPrimary } }}
-                >
-                  {showCustomMessage ? 'Hide email message' : 'Customize email message'}
-                </Button>
+                <TextButton aria-expanded={showCustomMessage} onClick={() => setShowCustomMessage((v) => !v)}>
+                  {showCustomMessage ? 'Hide the email' : 'Edit the email'}
+                </TextButton>
               }
             />
 
@@ -202,17 +196,11 @@ export default function AddTeammateModal({ open, onClose }: Props) {
               </>
             )}
 
-            <Button
-              type="submit"
-              loading={invite.sending}
-              disabled={count === 0}
-              sx={{
-                ...primaryButtonSx,
-                mt: 0.5,
-              }}
-            >
-              {count > 1 ? `Send ${count} invitations` : 'Send invitation'}
-            </Button>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', pt: 1 }}>
+              <Button type="submit" size="sm" loading={invite.sending} disabled={count === 0} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                {count > 1 ? `Send ${count} invites` : 'Send invite'}
+              </Button>
+            </Box>
           </Stack>
         </form>
       </ModalDialog>

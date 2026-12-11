@@ -10,6 +10,18 @@ Sentry.init({
     Sentry.replayIntegration(),
     Sentry.feedbackIntegration({
       colorScheme: 'dark',
+      triggerLabel: 'Report a bug',
+      // Same colours as the app (src/theme/linearTheme.ts).
+      themeDark: {
+        foreground: '#e6e6e6',
+        background: '#18181b',
+        accentForeground: '#0e0e10',
+        accentBackground: '#e6e6e6',
+        successColor: '#5d9e7c',
+        errorColor: '#e0574f',
+        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
+        outline: '1px solid rgba(255, 255, 255, 0.55)',
+      },
     }),
   ],
 

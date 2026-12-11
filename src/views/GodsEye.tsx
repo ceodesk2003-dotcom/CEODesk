@@ -1,29 +1,15 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import {
-  Box,
-  Typography,
-  Textarea,
-  IconButton,
-  Avatar,
-  CircularProgress,
-  Chip,
-} from '@mui/joy';
+import { Box, Typography, Textarea, IconButton, CircularProgress } from '@mui/joy';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
-import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
-import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
-import AssignmentOutlinedIcon from '@mui/icons-material/AssignmentOutlined';
-import SummarizeOutlinedIcon from '@mui/icons-material/SummarizeOutlined';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import ReactMarkdown from 'react-markdown';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
 import { addGodsEyeChatMessage, subscribeToGodsEyeChat } from '../lib/supabaseService';
 import { linearTokens } from '../theme/linearTheme';
 import { MessageThreadSkeleton, ShimmerBox } from '../components/linear/ShimmerSkeleton';
-import { pressable } from '@/lib/a11y';
+import TextButton from '../components/ui/TextButton';
 import { readJson } from '@/lib/utils';
 
 export interface GodsEyeSourceTarget {
@@ -136,13 +122,12 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         sx={{
           height: '100%',
           display: 'flex',
-          justifyContent: 'center',
-          bgcolor: '#000000',
-          px: { xs: 2, md: 4 },
-          py: 4,
+          bgcolor: linearTokens.colors.canvas,
+          px: { xs: 2.5, md: 6, lg: 10 },
+          pt: { xs: 3, md: 6 },
         }}
       >
-        <Box sx={{ width: '100%', maxWidth: 780 }}>
+        <Box sx={{ width: '100%', maxWidth: 760 }}>
           <MessageThreadSkeleton count={3} />
         </Box>
       </Box>
@@ -242,474 +227,194 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     }
   };
 
+  const t = linearTokens;
+  const KIND_LABEL: Record<string, string> = {
+    issue_comment: 'Task',
+    eod_report: 'Report',
+    document: 'Doc',
+    chat_message: 'Message',
+  };
+  const column = { width: '100%', maxWidth: 760 };
+  const pagePx = { xs: 2.5, md: 6, lg: 10 };
+
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        height: '100%',
-        bgcolor: '#000000',
-        color: '#ffffff',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Scrollable Chat / Empty State Area */}
+    <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', bgcolor: t.colors.canvas, color: t.colors.textPrimary, overflow: 'hidden' }}>
       <Box
         ref={scrollBoxRef}
         onScroll={handleChatScroll}
-        sx={{
-          flex: 1,
-          overflowY: 'auto',
-          px: { xs: 2, md: 4 },
-          py: 3,
-          display: 'flex',
-          flexDirection: 'column',
-        }}
+        sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: pagePx, pt: { xs: 3, md: 6 }, pb: 3, display: 'flex', flexDirection: 'column' }}
       >
         {historyLoading && !chatStarted ? (
-          <Box sx={{ width: '100%', maxWidth: 780, mx: 'auto', pt: 1 }}>
+          <Box sx={column}>
             <MessageThreadSkeleton count={3} />
           </Box>
         ) : !chatStarted ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              alignItems: 'center',
-              maxWidth: 640,
-              mx: 'auto',
-              textAlign: 'center',
-            }}
-          >
-            <Box
-              sx={{
-                width: 44,
-                height: 44,
-                borderRadius: linearTokens.radii.md,
-                bgcolor: linearTokens.colors.subtle,
-                border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                mb: 2,
-              }}
-            >
-              <AutoAwesomeOutlinedIcon sx={{ fontSize: 22, color: '#ffffff' }} />
-            </Box>
-
+          <Box sx={column}>
             <Typography
-              level="h2"
+              component="h2"
               sx={{
-                color: '#ffffff',
-                fontWeight: 600,
-                letterSpacing: '-0.025em',
-                fontSize: { xs: '1.65rem', md: '2rem' },
-                mb: 0.75,
+                fontSize: { xs: '1.375rem', md: t.typography.fontSize.lead },
+                fontWeight: t.typography.weights.normal,
+                letterSpacing: t.typography.tracking.lead,
+                lineHeight: t.typography.lineHeight.lead,
+                color: t.colors.textPrimary,
               }}
             >
-              GodsEye AI
+              Ask about your company.
             </Typography>
-            <Typography
-              level="body-sm"
-              sx={{
-                color: linearTokens.colors.textTertiary,
-                fontSize: '0.875rem',
-                maxWidth: 480,
-                lineHeight: 1.6,
-                mb: 3,
-              }}
-            >
-              Ask questions across your indexed documents, team updates, tasks, and EOD reports.
+            <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.regular, lineHeight: 1.55, color: t.colors.textTertiary, maxWidth: '34em' }}>
+              GodsEye answers from your team channels, tasks, daily reports and docs, and shows where each answer came from.
             </Typography>
-
-            {/* Quick Suggestion Chips */}
-            <Box
-              sx={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'center',
-                gap: 0.75,
-              }}
-            >
+            <Box sx={{ mt: 4, ml: -1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
               {SUGGESTED_PROMPTS.map((prompt) => (
-                <Chip
-                  key={prompt}
-                  size="sm"
-                  variant="plain"
-                  onClick={() => sendQuery(prompt)}
-                  sx={{
-                    cursor: 'pointer',
-                    bgcolor: linearTokens.colors.subtle,
-                    border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                    color: linearTokens.colors.textSecondary,
-                    fontSize: '0.75rem',
-                    fontWeight: 500,
-                    px: 1.25,
-                    py: 0.5,
-                    borderRadius: linearTokens.radii.sm,
-                    transition: 'all 120ms ease',
-                    '&:hover': {
-                      bgcolor: linearTokens.colors.hover,
-                      color: '#ffffff',
-                    },
-                  }}
-                >
+                <TextButton key={prompt} onClick={() => sendQuery(prompt)} sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textSecondary }}>
                   {prompt}
-                </Chip>
+                </TextButton>
               ))}
             </Box>
           </Box>
         ) : (
-          <Box
-            sx={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2.5,
-              width: '100%',
-              maxWidth: 780,
-              mx: 'auto',
-              pb: 2,
-            }}
-          >
+          <Box sx={{ ...column, display: 'flex', flexDirection: 'column', gap: 5, pb: 2 }}>
             {messages.map((message) => {
               const isUser = message.sender === 'user';
+              if (isUser) {
+                return (
+                  <Box key={message.id} component="article" aria-label="Your question" sx={{ pt: 1 }}>
+                    <Typography sx={{ fontSize: t.typography.fontSize.body, letterSpacing: t.typography.tracking.body, lineHeight: 1.45, color: t.colors.textPrimary, fontWeight: t.typography.weights.medium, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {message.text}
+                    </Typography>
+                    <Typography component="time" dateTime={message.timestamp} sx={{ mt: 0.5, display: 'block', fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                      {formatTime(message.timestamp)}
+                    </Typography>
+                  </Box>
+                );
+              }
               return (
-                <Box
-                  key={message.id}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 1.5,
-                    width: '100%',
-                    px: 2,
-                    py: 1.5,
-                    borderRadius: linearTokens.radii.md,
-                    bgcolor: isUser ? 'rgba(255, 255, 255, 0.04)' : 'transparent',
-                    border: isUser
-                      ? `1px solid ${linearTokens.colors.borderSubtle}`
-                      : message.isError
-                      ? '1px solid rgba(235, 87, 87, 0.4)'
-                      : '1px solid transparent',
-                  }}
-                >
-                  <Avatar
-                    size="sm"
+                <Box key={message.id} component="article" aria-label="GodsEye’s answer" sx={{ mt: -3 }}>
+                  <Box
                     sx={{
-                      width: 26,
-                      height: 26,
-                      fontSize: '10px',
-                      fontWeight: 600,
-                      bgcolor: isUser
-                        ? '#ffffff'
-                        : message.isError
-                        ? 'rgba(235, 87, 87, 0.2)'
-                        : linearTokens.colors.elevated,
-                      color: isUser ? '#000000' : '#ffffff',
-                      border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                      mt: 0.15,
-                      flexShrink: 0,
+                      color: message.isError ? t.colors.risk : t.colors.textSecondary,
+                      fontSize: t.typography.fontSize.regular,
+                      letterSpacing: t.typography.tracking.regular,
+                      lineHeight: 1.65,
+                      overflowWrap: 'anywhere',
+                      '& p': { margin: 0, '& + p': { mt: 1.25 } },
+                      '& strong': { fontWeight: t.typography.weights.medium, color: t.colors.textPrimary },
+                      '& em': { fontStyle: 'italic' },
+                      '& h1, & h2, & h3, & h4': { fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary, mt: 2, mb: 0.5 },
+                      '& code': { fontFamily: t.typography.monoFont, fontSize: '0.8125rem', bgcolor: t.colors.subtle, px: 0.6, py: 0.15, borderRadius: t.radii.xs },
+                      '& pre': { bgcolor: t.colors.subtle, borderRadius: t.radii.sm, p: 1.5, overflowX: 'auto', my: 1.25 },
+                      '& ul, & ol': { pl: 2.5, my: 1 },
+                      '& li': { mb: 0.5 },
+                      '& a': { color: t.colors.textPrimary, textDecoration: 'underline', textUnderlineOffset: '2px' },
                     }}
                   >
-                    {isUser ? 'YOU' : 'AI'}
-                  </Avatar>
+                    <ReactMarkdown disallowedElements={['img']}>{message.text}</ReactMarkdown>
+                  </Box>
 
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        mb: 0.4,
-                      }}
-                    >
-                      <Typography
-                        level="body-xs"
-                        sx={{
-                          fontWeight: 600,
-                          fontSize: '11px',
-                          color: isUser ? '#ffffff' : linearTokens.colors.textSecondary,
-                        }}
-                      >
-                        {isUser ? 'You' : 'GodsEye AI'}
-                      </Typography>
-                      <Typography
-                        level="body-xs"
-                        sx={{
-                          fontSize: '10px',
-                          color: linearTokens.colors.textMuted,
-                        }}
-                      >
-                        {formatTime(message.timestamp)}
-                      </Typography>
-                    </Box>
-
-                    <Box
-                      sx={{
-                        color: '#ffffff',
-                        lineHeight: 1.65,
-                        fontSize: '0.875rem',
-                        textAlign: 'left',
-                        '& p': { margin: 0, '& + p': { mt: 1 } },
-                        '& strong': { fontWeight: 600, color: '#ffffff' },
-                        '& em': { fontStyle: 'italic', color: linearTokens.colors.textSecondary },
-                        '& code': {
-                          fontFamily: linearTokens.typography.monoFont,
-                          fontSize: '0.8rem',
-                          bgcolor: 'rgba(255, 255, 255, 0.08)',
-                          px: 0.6,
-                          py: 0.15,
-                          borderRadius: '4px',
-                        },
-                        '& pre': {
-                          bgcolor: '#08090a',
-                          border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                          borderRadius: linearTokens.radii.sm,
-                          p: 1.25,
-                          overflowX: 'auto',
-                          my: 1,
-                        },
-                        '& ul, & ol': { pl: 2.5, my: 0.75 },
-                        '& li': { mb: 0.35 },
-                        '& a': { color: '#38bdf8', textDecoration: 'underline' },
-                      }}
-                    >
-                      <ReactMarkdown>{message.text}</ReactMarkdown>
-                    </Box>
-
-                    {!isUser && Array.isArray(message.sources) && message.sources.length > 0 && (() => {
-                      const msgKey = String(message.id || message.timestamp || '');
-                      const isExpanded = Boolean(expandedSourcesMap[msgKey]);
-                      const defaultVisible = message.sources.length <= 3 ? message.sources.length : 2;
-                      const visibleSources: GodsEyeSource[] = isExpanded
-                        ? message.sources
-                        : message.sources.slice(0, defaultVisible);
-                      const hiddenCount = message.sources.length - visibleSources.length;
-
-                      const getKindMeta = (kind: GodsEyeSource['kind']) => {
-                        switch (kind) {
-                          case 'issue_comment':
-                            return { label: 'Task / Issue', Icon: AssignmentOutlinedIcon, accent: '#f59e0b' };
-                          case 'eod_report':
-                            return { label: 'Daily Report', Icon: SummarizeOutlinedIcon, accent: '#10b981' };
-                          case 'document':
-                            return { label: 'Document', Icon: DescriptionOutlinedIcon, accent: '#38bdf8' };
-                          default:
-                            return { label: 'Conversation', Icon: ForumOutlinedIcon, accent: '#a78bfa' };
-                        }
-                      };
-
-                      return (
-                        <Box sx={{ mt: 1.5, pt: 1, borderTop: `1px solid ${linearTokens.colors.borderSubtle}` }}>
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              mb: 0.75,
-                            }}
-                          >
-                            <Typography
-                              level="body-xs"
+                  {Array.isArray(message.sources) && message.sources.length > 0 && (() => {
+                    const msgKey = String(message.id || message.timestamp || '');
+                    const isExpanded = Boolean(expandedSourcesMap[msgKey]);
+                    const defaultVisible = message.sources.length <= 3 ? message.sources.length : 2;
+                    const visibleSources: GodsEyeSource[] = isExpanded ? message.sources : message.sources.slice(0, defaultVisible);
+                    const hiddenCount = message.sources.length - visibleSources.length;
+                    return (
+                      <Box component="section" aria-label="Sources" sx={{ mt: 2.5 }}>
+                        <Typography component="h3" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, mb: 0.5 }}>
+                          Sources
+                        </Typography>
+                        {visibleSources.map((src, sIdx) => {
+                          const canNavigate = Boolean(src.target && onNavigateSource);
+                          const facts = [KIND_LABEL[src.kind] || 'Source', src.authorName, src.timestampLocal].filter(Boolean);
+                          return (
+                            <Box
+                              key={`${src.id}-${sIdx}`}
+                              component={canNavigate ? 'button' : 'div'}
+                              type={canNavigate ? 'button' : undefined}
+                              onClick={canNavigate && src.target ? () => onNavigateSource?.(src.target as GodsEyeSourceTarget, src) : undefined}
                               sx={{
-                                fontSize: '11px',
-                                fontWeight: 500,
-                                color: linearTokens.colors.textMuted,
+                                display: 'block',
+                                width: 'calc(100% + 32px)',
+                                mx: -2,
+                                px: 2,
+                                py: 1,
+                                border: 'none',
+                                bgcolor: 'transparent',
+                                font: 'inherit',
+                                color: 'inherit',
+                                textAlign: 'left',
+                                borderRadius: t.radii.sm,
+                                cursor: canNavigate ? 'pointer' : 'default',
+                                '@media (hover: hover)': canNavigate ? { '&:hover': { bgcolor: t.colors.subtle } } : {},
+                                '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
                               }}
                             >
-                              Sources · {message.sources.length}
-                            </Typography>
-                            {message.sources.length > defaultVisible && (
-                              <Typography {...pressable({ expanded: !!expandedSourcesMap[msgKey] })}
-                                level="body-xs"
-                                onClick={() =>
-                                  setExpandedSourcesMap((prev) => ({
-                                    ...prev,
-                                    [msgKey]: !prev[msgKey],
-                                  }))
-                                }
-                                sx={{
-                                  fontSize: '11px',
-                                  color: linearTokens.colors.textMuted,
-                                  cursor: 'pointer',
-                                  '&:hover': { color: '#ffffff' },
-                                }}
-                              >
-                                {isExpanded ? 'Show less' : `Show all (${hiddenCount} more)`}
+                              <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {src.title || KIND_LABEL[src.kind] || 'Source'}
                               </Typography>
-                            )}
-                          </Box>
-
-                          <Box
-                            sx={{
-                              display: 'grid',
-                              gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' },
-                              gap: 0.85,
-                            }}
-                          >
-                            {visibleSources.map((src, sIdx) => {
-                              const { label, Icon, accent } = getKindMeta(src.kind);
-                              const canNavigate = Boolean(src.target && onNavigateSource);
-                              return (
-                                <Box key={`${src.id}-${sIdx}`}
-                                  {...(canNavigate ? pressable({ role: 'link' }) : {})}
-                                  onClick={() => {
-                                    if (canNavigate && src.target) {
-                                      onNavigateSource?.(src.target, src);
-                                    }
-                                  }}
+                              <Box sx={{ mt: 0.25, display: 'flex', flexWrap: 'wrap', columnGap: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                                {facts.map((f, i) => (
+                                  <span key={i}>{f}</span>
+                                ))}
+                              </Box>
+                              {src.snippet && (
+                                <Typography
                                   sx={{
-                                    px: 1.15,
-                                    py: 0.9,
-                                    borderRadius: linearTokens.radii.sm,
-                                    bgcolor: 'rgba(255, 255, 255, 0.02)',
-                                    border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                                    cursor: canNavigate ? 'pointer' : 'default',
-                                    transition: 'border-color 0.15s ease, background-color 0.15s ease',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 0.35,
-                                    '&:hover': canNavigate
-                                      ? {
-                                          bgcolor: 'rgba(255, 255, 255, 0.04)',
-                                          borderColor: 'rgba(255, 255, 255, 0.18)',
-                                        }
-                                      : undefined,
+                                    mt: 0.5,
+                                    fontSize: t.typography.fontSize.small,
+                                    lineHeight: 1.5,
+                                    color: t.colors.textSecondary,
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                    overflow: 'hidden',
                                   }}
                                 >
-                                  <Box
-                                    sx={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: 0.75,
-                                    }}
-                                  >
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.65, minWidth: 0 }}>
-                                      <Icon sx={{ fontSize: 13, color: accent, flexShrink: 0 }} />
-                                      <Typography
-                                        level="body-xs"
-                                        sx={{
-                                          fontWeight: 500,
-                                          fontSize: '11.5px',
-                                          color: '#e4e4e7',
-                                          overflow: 'hidden',
-                                          textOverflow: 'ellipsis',
-                                          whiteSpace: 'nowrap',
-                                        }}
-                                      >
-                                        {src.title || label}
-                                      </Typography>
-                                    </Box>
-                                    {canNavigate && (
-                                      <OpenInNewRoundedIcon
-                                        sx={{ fontSize: 11, color: linearTokens.colors.textMuted, flexShrink: 0 }}
-                                      />
-                                    )}
-                                  </Box>
-
-                                  <Typography
-                                    level="body-xs"
-                                    sx={{
-                                      fontSize: '10.5px',
-                                      color: linearTokens.colors.textMuted,
-                                    }}
-                                  >
-                                    {[src.authorName, src.timestampLocal].filter(Boolean).join(' · ')}
-                                  </Typography>
-
-                                  {src.snippet && (
-                                    <Typography
-                                      level="body-xs"
-                                      sx={{
-                                        fontSize: '11.5px',
-                                        color: '#a1a1aa',
-                                        lineHeight: 1.4,
-                                        mt: 0.15,
-                                        display: '-webkit-box',
-                                        WebkitLineClamp: 2,
-                                        WebkitBoxOrient: 'vertical',
-                                        overflow: 'hidden',
-                                      }}
-                                    >
-                                      “{src.snippet}”
-                                    </Typography>
-                                  )}
-                                </Box>
-                              );
-                            })}
-                          </Box>
-                        </Box>
-                      );
-                    })()}
-                  </Box>
+                                  “{src.snippet}”
+                                </Typography>
+                              )}
+                            </Box>
+                          );
+                        })}
+                        {message.sources.length > defaultVisible && (
+                          <TextButton
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedSourcesMap((prev) => ({ ...prev, [msgKey]: !prev[msgKey] }))}
+                            sx={{ ml: -1 }}
+                          >
+                            {isExpanded ? 'Show fewer' : `and ${hiddenCount} more`}
+                          </TextButton>
+                        )}
+                      </Box>
+                    );
+                  })()}
                 </Box>
               );
             })}
 
             {loading && (
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 1.5,
-                  width: '100%',
-                  px: 2,
-                  py: 1.75,
-                  borderRadius: linearTokens.radii.md,
-                  bgcolor: 'transparent',
-                  border: '1px solid transparent',
-                }}
-              >
-                <Avatar
-                  size="sm"
-                  sx={{
-                    width: 26,
-                    height: 26,
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    bgcolor: linearTokens.colors.elevated,
-                    color: '#ffffff',
-                    border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                    mt: 0.15,
-                    flexShrink: 0,
-                  }}
-                >
-                  AI
-                </Avatar>
-                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.9 }}>
-                    <Box
-                      sx={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        bgcolor: '#818cf8',
-                        animation: 'godseyePulse 1.4s ease-in-out infinite',
-                        '@keyframes godseyePulse': {
-                          '0%, 100%': { opacity: 0.35, transform: 'scale(0.9)' },
-                          '50%': { opacity: 1, transform: 'scale(1.15)' },
-                        },
-                      }}
-                    />
-                    <Typography
-                      level="body-xs"
-                      sx={{
-                        fontSize: '11.5px',
-                        fontWeight: 500,
-                        color: linearTokens.colors.textSecondary,
-                      }}
-                    >
-                      {THINKING_STEPS[thinkingStepIdx]}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, maxWidth: 520 }}>
-                    <ShimmerBox width="88%" height={11} />
-                    <ShimmerBox width="72%" height={11} />
-                    <ShimmerBox width="48%" height={11} />
-                  </Box>
+              <Box role="status" aria-live="polite" sx={{ mt: -3 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                  <Box
+                    aria-hidden
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      bgcolor: t.colors.textTertiary,
+                      animation: 'godseyePulse 1.4s ease-in-out infinite',
+                      '@keyframes godseyePulse': { '0%, 100%': { opacity: 0.3 }, '50%': { opacity: 1 } },
+                      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+                    }}
+                  />
+                  <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                    {THINKING_STEPS[thinkingStepIdx]}
+                  </Typography>
+                </Box>
+                <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1, maxWidth: 520 }}>
+                  <ShimmerBox width="88%" height={11} />
+                  <ShimmerBox width="72%" height={11} />
+                  <ShimmerBox width="48%" height={11} />
                 </Box>
               </Box>
             )}
@@ -718,44 +423,30 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         )}
       </Box>
 
-      {/* Linear Obsidian Bottom Composer */}
-      <Box
-        sx={{
-          flexShrink: 0,
-          px: { xs: 2, md: 4 },
-          pt: 1,
-          pb: 2.5,
-          bgcolor: '#000000',
-        }}
-      >
+      {/* Ask */}
+      <Box sx={{ flexShrink: 0, px: pagePx, pt: 1, pb: 2.5 }}>
         <Box
           component="form"
           onSubmit={handleSubmit}
           sx={{
-            maxWidth: 780,
-            mx: 'auto',
+            ...column,
             display: 'flex',
             alignItems: 'flex-end',
             gap: 1,
             p: 1,
             pl: 1.75,
-            bgcolor: linearTokens.colors.subtle,
-            border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            borderRadius: linearTokens.radii.lg,
-            transition: 'border-color 120ms ease',
-            '&:focus-within': {
-              borderColor: linearTokens.colors.borderMedium,
-            },
+            bgcolor: t.colors.subtle,
+            border: '1px solid transparent',
+            borderRadius: t.radii.md,
+            transition: `border-color ${t.motion.fast} ease`,
+            '&:focus-within': { borderColor: t.colors.borderMedium },
           }}
         >
           <Textarea
             minRows={1}
-            maxRows={5}
-            placeholder={
-              chatStarted
-                ? 'Ask a follow-up question...'
-                : 'Ask GodsEye about your indexed documents, teams, or tasks...'
-            }
+            maxRows={6}
+            aria-label="Ask GodsEye"
+            placeholder={chatStarted ? 'Ask a follow-up' : 'Ask anything about your teams, tasks or docs'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             disabled={loading}
@@ -765,35 +456,26 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                 sendQuery(query);
               }
             }}
+            variant="plain"
             sx={{
               flex: 1,
               bgcolor: 'transparent',
               border: 'none',
               boxShadow: 'none',
-              outline: 'none',
               p: 0,
               py: 0.5,
-              color: '#ffffff',
-              fontSize: '0.875rem',
+              color: t.colors.textPrimary,
+              fontSize: t.typography.fontSize.regular,
               lineHeight: 1.5,
               '--Textarea-focusedThickness': '0px',
               '--Textarea-focusedHighlight': 'transparent',
-              '& textarea': {
-                color: '#ffffff',
-                outline: 'none',
-                boxShadow: 'none',
-              },
-              '& textarea::placeholder': {
-                color: linearTokens.colors.textMuted,
-              },
-              '&:focus-within': {
-                outline: 'none',
-                boxShadow: 'none',
-              },
+              '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+              '& textarea': { color: t.colors.textPrimary },
+              '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
             }}
           />
-
-          <IconButton aria-label="Send question"
+          <IconButton
+            aria-label="Ask"
             type="submit"
             size="sm"
             disabled={loading || !query.trim()}
@@ -802,38 +484,19 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
               height: 32,
               minWidth: 32,
               minHeight: 32,
-              borderRadius: linearTokens.radii.md,
-              bgcolor: query.trim() && !loading ? '#ffffff' : 'rgba(255, 255, 255, 0.08)',
-              color: query.trim() && !loading ? '#000000' : linearTokens.colors.textMuted,
-              border: 'none',
+              borderRadius: t.radii.sm,
+              bgcolor: t.colors.buttonPrimaryBg,
+              color: t.colors.buttonPrimaryText,
               flexShrink: 0,
-              transition: 'all 140ms ease',
-              '&:hover': {
-                bgcolor: query.trim() && !loading ? '#e6e6e6' : 'rgba(255, 255, 255, 0.12)',
-              },
-              '&.Mui-disabled': {
-                bgcolor: 'rgba(255, 255, 255, 0.06)',
-                color: linearTokens.colors.textMuted,
-              },
+              '&:hover': { bgcolor: t.colors.buttonPrimaryHover },
+              '&.Mui-disabled': { bgcolor: t.colors.active, color: t.colors.textTertiary },
             }}
           >
-            {loading ? (
-              <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} />
-            ) : (
-              <ArrowUpwardRoundedIcon sx={{ fontSize: 17 }} />
-            )}
+            {loading ? <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} /> : <ArrowUpwardRoundedIcon sx={{ fontSize: 17 }} />}
           </IconButton>
         </Box>
-        <Typography
-          level="body-xs"
-          sx={{
-            textAlign: 'center',
-            color: linearTokens.colors.textMuted,
-            fontSize: '10.5px',
-            mt: 0.85,
-          }}
-        >
-          Press Enter to send · Shift + Enter for new line
+        <Typography sx={{ ...column, display: { xs: 'none', md: 'block' }, mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+          Enter to send, Shift Enter for a new line
         </Typography>
       </Box>
     </Box>

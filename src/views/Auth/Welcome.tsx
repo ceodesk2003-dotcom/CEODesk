@@ -156,7 +156,7 @@ export default function Welcome() {
               height: '52px',
               borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
               backdropFilter: 'blur(14px)',
-              bgcolor: 'rgba(8, 9, 10, 0.82)',
+              bgcolor: 'rgba(14, 14, 16, 0.82)',
             }}
           >
             <Container
@@ -656,21 +656,21 @@ export default function Welcome() {
                     p: { xs: 3.5, md: 5 },
                     borderRadius: linearTokens.radii.lg,
                     background: 'linear-gradient(135deg, #b8c2ff 0%, #8f9eff 100%)',
-                    color: '#08090a',
+                    color: '#0e0e10',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
                     minHeight: 240,
                   }}
                 >
-                  <Typography sx={{ fontSize: { xs: '1.25rem', md: '1.5rem' }, fontWeight: 600, lineHeight: 1.35, color: '#08090a' }}>
+                  <Typography sx={{ fontSize: { xs: '1.25rem', md: '1.5rem' }, fontWeight: 600, lineHeight: 1.35, color: '#0e0e10' }}>
                     “You stop waking up wondering what’s broken—and start waking up knowing your team has it handled.”
                   </Typography>
                   <Box sx={{ mt: 4 }}>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#08090a' }}>
+                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#0e0e10' }}>
                       For Founders & CEOs
                     </Typography>
-                    <Typography sx={{ fontSize: '12px', color: 'rgba(8, 9, 10, 0.7)' }}>
+                    <Typography sx={{ fontSize: '12px', color: 'rgba(14, 14, 16, 0.7)' }}>
                       Clarity without interrupting the people doing the work
                     </Typography>
                   </Box>
@@ -681,21 +681,21 @@ export default function Welcome() {
                     p: { xs: 3.5, md: 5 },
                     borderRadius: linearTokens.radii.lg,
                     bgcolor: '#e4f248',
-                    color: '#08090a',
+                    color: '#0e0e10',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
                     minHeight: 240,
                   }}
                 >
-                  <Typography sx={{ fontSize: { xs: '1.25rem', md: '1.5rem' }, fontWeight: 600, lineHeight: 1.35, color: '#08090a' }}>
+                  <Typography sx={{ fontSize: { xs: '1.25rem', md: '1.5rem' }, fontWeight: 600, lineHeight: 1.35, color: '#0e0e10' }}>
                     “When your work speaks for itself in one calm place, you spend your day building instead of proving progress.”
                   </Typography>
                   <Box sx={{ mt: 4 }}>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#08090a' }}>
+                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#0e0e10' }}>
                       For Builders & Team Leads
                     </Typography>
-                    <Typography sx={{ fontSize: '12px', color: 'rgba(8, 9, 10, 0.7)' }}>
+                    <Typography sx={{ fontSize: '12px', color: 'rgba(14, 14, 16, 0.7)' }}>
                       Fewer status meetings, faster decisions, visible ownership
                     </Typography>
                   </Box>

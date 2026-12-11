@@ -1,13 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, memo } from 'react';
-import {
-  Box,
-  Typography,
-  Button,
-  Link,
-  Alert,
-} from '@mui/joy';
 import { useNavigate, useLocation } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -19,8 +12,9 @@ import {
   type InvitationPreview,
 } from '../../lib/supabaseService';
 import { clearSessionCache } from '../../lib/sessionCache';
-import { linearTokens, primaryButtonSx, neumorphicRecessedSocketSx } from '../../theme/linearTheme';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { linearTokens } from '../../theme/linearTheme';
+import AuthLayout, { GoogleButton } from '../../components/auth/AuthLayout';
+import TextButton from '../../components/ui/TextButton';
 import RedirectIfAuthenticated from '../../components/RedirectIfAuthenticated';
 
 const SignUp = () => {
@@ -100,189 +94,61 @@ const SignUp = () => {
       await signInWithGoogle();
     } catch (err: any) {
       console.error('Google sign-up error:', err);
-      setError(err?.message || 'Google sign-up failed. Please try again.');
+      setError(err?.message || 'Google sign-up didn’t work. Try again.');
+      setLoading(false);
+    }
+  };
+
+  const declineInvite = async () => {
+    if (!tokenParam) return;
+    try {
+      setLoading(true);
+      await respondToInvitation(tokenParam, 'rejected');
+      setInviteDeclined(true);
+      setError('You declined this invitation.');
+    } catch (err) {
+      console.error('Failed to decline invitation:', err);
+      setError('Couldn’t decline the invitation. Try again.');
+    } finally {
       setLoading(false);
     }
   };
 
   return (
     <RedirectIfAuthenticated>
-      <Box
-        sx={{
-          minHeight: '100vh',
-          width: '100vw',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          bgcolor: '#08090a',
-          position: 'relative',
-          overflow: 'hidden',
-          p: { xs: 2.5, md: 4 },
-          fontFamily: linearTokens.typography.fontFamily,
-        }}
+      <AuthLayout
+        title={tokenParam ? (invite ? `Join ${invite.workspaceName}` : 'Join a workspace') : 'Create your account'}
+        intro={
+          tokenParam && invite
+            ? `Continue with Google as ${invite.email}. You’ll join as ${invite.jobTitle || 'a team member'}.`
+            : tokenParam
+            ? 'Checking your invitation…'
+            : 'Sign up with Google. You can start a workspace or join one next.'
+        }
+        error={error}
+        onBack={() => navigate('/')}
+        footer={
+          <>
+            Already have an account?
+            <TextButton onClick={() => navigate('/auth/signin')} sx={{ px: 0.5, color: linearTokens.colors.textPrimary }}>
+              Sign in
+            </TextButton>
+          </>
+        }
       >
-        <Box sx={{ width: '100%', maxWidth: 360, mx: 'auto', position: 'relative', zIndex: 1 }}>
-          {/* Back button */}
-          <Box sx={{ mb: 3 }}>
-            <Button
-              variant="plain"
-              size="sm"
-              startDecorator={<ArrowBackIcon sx={{ fontSize: 15 }} />}
-              onClick={() => navigate('/')}
-              sx={{
-                color: linearTokens.colors.textTertiary,
-                fontSize: '12px',
-                p: 0,
-                minHeight: 'auto',
-                '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: 'transparent' },
-              }}
-            >
-              Back to welcome
-            </Button>
-          </Box>
-
-          <Box sx={{ width: '100%' }}>
-            {/* Logo Monogram */}
-            <Box sx={{ textAlign: 'center', mb: 3.5 }}>
-              <Box
-                sx={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: '7px',
-                  bgcolor: '#141517',
-                  border: '0.5px solid rgba(255, 255, 255, 0.12)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  mx: 'auto',
-                  mb: 1.5,
-                }}
-              >
-                <Typography
-                  sx={{
-                    color: '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    fontFamily: linearTokens.typography.monoFont,
-                  }}
-                >
-                  CEO
-                </Typography>
-              </Box>
-
-              <Typography
-                sx={{
-                  fontSize: '22px',
-                  fontWeight: 600,
-                  letterSpacing: '-0.02em',
-                  color: '#f7f8f8',
-                  mb: 0.5,
-                }}
-              >
-                {tokenParam ? 'Accept Workspace Invite' : 'Create your account'}
-              </Typography>
-              <Typography sx={{ color: '#8a8f98', fontSize: '13px' }}>
-                {tokenParam && invite
-                  ? `Sign in with Google as ${invite.email} to join ${invite.workspaceName} as ${invite.jobTitle || 'Team Member'}`
-                  : 'Continue with your Google account to get started with CEODesk'}
-              </Typography>
-            </Box>
-
-            {error && (
-              <Alert color="danger" sx={{ mb: 2.5, fontSize: '13px', borderRadius: '8px' }}>
-                {error}
-              </Alert>
-            )}
-
-            <Button
-              type="button"
-              loading={loading}
-              disabled={loading || inviteDeclined || (Boolean(tokenParam) && !invite)}
-              fullWidth
-              onClick={handleGoogleSignUp}
-              startDecorator={
-                !loading ? (
-                  <Box
-                    sx={{
-                      ...neumorphicRecessedSocketSx,
-                      width: 26,
-                      height: 26,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <img style={{ width: '16px', height: '16px' }} src="/google.png" alt="Google" />
-                  </Box>
-                ) : undefined
-              }
-              sx={{
-                ...primaryButtonSx,
-                fontSize: '13px',
-                height: 44,
-              }}
-            >
-              {tokenParam ? 'Accept & Continue with Google' : 'Continue with Google'}
-            </Button>
-
-            {tokenParam && invite && !inviteDeclined && (
-              <Button
-                type="button"
-                variant="plain"
-                fullWidth
-                disabled={loading}
-                onClick={async () => {
-                  try {
-                    setLoading(true);
-                    await respondToInvitation(tokenParam, 'rejected');
-                    setInviteDeclined(true);
-                    setError('You have declined this workspace invitation.');
-                  } catch (err) {
-                    console.error('Failed to decline invitation:', err);
-                    setError('Could not decline invitation. Please try again.');
-                  } finally {
-                    setLoading(false);
-                  }
-                }}
-                sx={{
-                  mt: 1.5,
-                  color: '#8a8f98',
-                  fontSize: '12px',
-                  '&:hover': { color: '#f7f8f8', bgcolor: 'rgba(255,255,255,0.04)' },
-                }}
-              >
-                Decline invitation
-              </Button>
-            )}
-
-            <Box sx={{ textAlign: 'center', mt: 3 }}>
-              <Typography sx={{ color: '#8a8f98', fontSize: '12px' }}>
-                Already have an account?{' '}
-                <Link
-                  component="button"
-                  type="button"
-                  onClick={() => navigate('/auth/signin')}
-                  sx={{
-                    color: '#f7f8f8',
-                    fontWeight: 500,
-                    textDecoration: 'none',
-                    '&:hover': { textDecoration: 'underline' },
-                  }}
-                >
-                  Sign in
-                </Link>
-              </Typography>
-            </Box>
-          </Box>
-
-          <Typography
-            sx={{ textAlign: 'center', mt: 5, color: '#6f6e77', fontSize: '11px' }}
-          >
-            © {new Date().getFullYear()} CEODesk. All rights reserved.
-          </Typography>
-        </Box>
-      </Box>
+        <GoogleButton
+          loading={loading}
+          disabled={loading || inviteDeclined || (Boolean(tokenParam) && !invite)}
+          onClick={handleGoogleSignUp}
+        >
+          {tokenParam ? 'Accept and continue with Google' : 'Continue with Google'}
+        </GoogleButton>
+        {tokenParam && invite && !inviteDeclined && (
+          <TextButton onClick={declineInvite} disabled={loading} sx={{ mt: 1.5, ml: -1 }}>
+            Decline the invitation
+          </TextButton>
+        )}
+      </AuthLayout>
     </RedirectIfAuthenticated>
   );
 };

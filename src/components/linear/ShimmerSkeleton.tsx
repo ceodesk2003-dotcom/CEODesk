@@ -46,10 +46,7 @@ export function MessageThreadSkeleton({ count = 3 }: { count?: number }) {
         <Box
           key={idx}
           sx={{
-            p: 1.25,
-            bgcolor: linearTokens.colors.canvas,
-            border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            borderRadius: linearTokens.radii.sm,
+            py: 1.25,
             display: 'flex',
             flexDirection: 'column',
             gap: 1,
@@ -57,7 +54,6 @@ export function MessageThreadSkeleton({ count = 3 }: { count?: number }) {
         >
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <ShimmerBox width={20} height={20} borderRadius="50%" />
               <ShimmerBox width={110} height={12} />
               <ShimmerBox width={70} height={10} />
             </Box>
@@ -108,43 +104,33 @@ export function ListRowsSkeleton({ rows = 5 }: { rows?: number }) {
 }
 
 export function WorkspaceSelectionSkeleton() {
+  // Same frame as the workspace list, so nothing jumps when it loads.
   return (
     <Box
+      aria-busy="true"
+      aria-label="Loading your workspaces"
       sx={{
-        minHeight: '100vh',
-        bgcolor: linearTokens.colors.canvas,
+        minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        p: 3,
+        bgcolor: linearTokens.colors.canvas,
+        px: { xs: 2.5, md: 6, lg: 10 },
+        py: { xs: 2.5, md: 4 },
       }}
     >
-      <Box sx={{ width: '100%', maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <ShimmerBox width={180} height={24} sx={{ mx: 'auto', mb: 1 }} />
-        {Array.from({ length: 3 }).map((_, idx) => (
-          <Box
-            key={idx}
-            sx={{
-              p: 2,
-              bgcolor: linearTokens.colors.surface,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-              borderRadius: linearTokens.radii.md,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <ShimmerBox width={36} height={36} borderRadius={linearTokens.radii.sm} />
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6 }}>
-                <ShimmerBox width={140} height={14} />
-                <ShimmerBox width={90} height={10} />
-              </Box>
+      <Box sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>
+        <ShimmerBox width={72} height={14} />
+      </Box>
+      <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', py: 6 }}>
+        <Box sx={{ width: '100%', maxWidth: 560, mx: { xs: 0, sm: 'auto' }, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <ShimmerBox width={240} height={26} />
+          {[0, 1].map((i) => (
+            <Box key={i} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+              <ShimmerBox width="45%" height={15} />
+              <ShimmerBox width="30%" height={11} />
             </Box>
-            <ShimmerBox width={24} height={24} borderRadius="50%" />
-          </Box>
-        ))}
+          ))}
+        </Box>
       </Box>
     </Box>
   );

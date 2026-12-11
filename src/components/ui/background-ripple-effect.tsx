@@ -75,7 +75,7 @@ export const BackgroundRippleEffect: React.FC<BackgroundRippleEffectProps> = ({
         position: 'relative',
         width: '100%',
         minHeight: '100%',
-        backgroundColor: '#08090a',
+        backgroundColor: '#0e0e10',
       }}
     >
       <style>{`
@@ -168,7 +168,7 @@ export const BackgroundRippleEffect: React.FC<BackgroundRippleEffectProps> = ({
           inset: 0,
           pointerEvents: 'none',
           background:
-            'radial-gradient(ellipse at center, transparent 35%, #08090a 85%)',
+            'radial-gradient(ellipse at center, transparent 35%, #0e0e10 85%)',
           zIndex: 1,
         }}
       />

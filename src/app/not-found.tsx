@@ -1,78 +1,57 @@
 import React from 'react';
 import Link from 'next/link';
+import { linearTokens as t } from '../theme/linearTheme';
 
+// A server component on purpose: Next sends the root not-found with every page.
 export default function NotFound() {
   return (
-    <div
+    <main
       style={{
-        minHeight: '100vh',
-        width: '100vw',
+        minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#08090a',
-        color: '#f7f8f8',
-        fontFamily: 'var(--font-inter), "SF Pro Display", -apple-system, sans-serif',
-        textAlign: 'center',
-        padding: '24px',
+        backgroundColor: t.colors.canvas,
+        color: t.colors.textPrimary,
+        padding: 'clamp(20px, 5vw, 80px)',
         boxSizing: 'border-box',
       }}
     >
-      <div
-        style={{
-          width: '36px',
-          height: '36px',
-          borderRadius: '8px',
-          backgroundColor: '#141517',
-          border: '0.5px solid rgba(255, 255, 255, 0.12)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          marginBottom: '20px',
-          fontSize: '13px',
-          fontWeight: 700,
-          fontFamily: 'monospace',
-          color: '#ffffff',
-        }}
-      >
-        404
+      <p style={{ margin: 0, fontSize: t.typography.fontSize.regular, fontWeight: 500 }}>CEODesk</p>
+      <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
+        <div style={{ width: '100%', maxWidth: 400, margin: '0 auto' }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: t.typography.fontSize.lead,
+              fontWeight: 400,
+              letterSpacing: t.typography.tracking.lead,
+              lineHeight: 1.2,
+            }}
+          >
+            This page doesn’t exist.
+          </h1>
+          <p style={{ margin: '8px 0 32px', fontSize: t.typography.fontSize.regular, lineHeight: 1.55, color: t.colors.textTertiary }}>
+            The link may be old, or the page may have moved.
+          </p>
+          <Link
+            href="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              minHeight: 44,
+              padding: '0 20px',
+              borderRadius: 6,
+              backgroundColor: t.colors.buttonPrimaryBg,
+              color: t.colors.canvas,
+              fontSize: t.typography.fontSize.regular,
+              fontWeight: 500,
+              textDecoration: 'none',
+            }}
+          >
+            Go to CEODesk
+          </Link>
+        </div>
       </div>
-      <h1
-        style={{
-          fontSize: '22px',
-          fontWeight: 600,
-          margin: '0 0 8px 0',
-          letterSpacing: '-0.02em',
-        }}
-      >
-        Page not found
-      </h1>
-      <p
-        style={{
-          fontSize: '13px',
-          color: '#8a8f98',
-          margin: '0 0 24px 0',
-        }}
-      >
-        The page you are looking for does not exist or has been moved.
-      </p>
-      <Link
-        href="/"
-        style={{
-          display: 'inline-block',
-          backgroundColor: '#ffffff',
-          color: '#08090a',
-          fontSize: '13px',
-          fontWeight: 600,
-          padding: '8px 20px',
-          borderRadius: '20px',
-          textDecoration: 'none',
-          transition: 'all 0.16s ease',
-        }}
-      >
-        Return home
-      </Link>
-    </div>
+    </main>
   );
 }

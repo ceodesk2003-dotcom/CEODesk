@@ -7,7 +7,6 @@ import {
   IconButton,
   Avatar,
   Button,
-  Tooltip,
 } from '@mui/joy';
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
@@ -24,8 +23,8 @@ import {
   subscribeToWorkspaceInvitations,
   subscribeToNotifications,
   markNotificationRead,
+  getUnreadNotificationCount,
 } from '../../lib/supabaseService';
-import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import { Modal, ModalDialog, Input } from '@mui/joy';
 import { setWorkspaceCacheField } from '../../lib/sessionCache';
@@ -45,45 +44,47 @@ import AddTeammateModal from '../AddTeammateModal';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspaceData } from './shell/useWorkspaceData';
-import SidebarItem from './shell/SidebarItem';
+import AppNav from './shell/AppNav';
+import IssueDetailDrawer from './IssueDetailDrawer';
+import HomeView from '../home/HomeView';
 import { DriveDocumentManager } from './DriveDocumentManager';
 
-// Icons
-import SearchIcon from '@mui/icons-material/Search';
-import EditNoteIcon from '@mui/icons-material/EditNote';
-import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
-import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
-import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined';
-import PersonAddOutlinedIcon from '@mui/icons-material/PersonAddOutlined';
-import LogoutIcon from '@mui/icons-material/Logout';
-import TagIcon from '@mui/icons-material/Tag';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import AssignmentTurnedInOutlinedIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
-import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
-import MenuIcon from '@mui/icons-material/Menu';
 import { pressable } from '@/lib/a11y';
 
-type ActiveView = 'notifications' | 'issues' | 'bugs' | 'projects' | 'teamview' | 'channels' | 'eod' | 'godseye' | 'documents' | 'team';
+type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'teamview' | 'channels' | 'eod' | 'godseye' | 'documents' | 'team';
 
 const VIEW_TITLES: Record<ActiveView, string> = {
+  home: 'Home',
   notifications: 'Notifications',
-  issues: 'Issues',
-  bugs: 'Errors & Bugs',
+  teams: 'Teams',
+  issues: 'Tasks',
+  bugs: 'Errors',
   projects: 'Projects',
   teamview: 'Team',
   channels: 'Channels',
-  eod: 'EOD Reports',
-  godseye: 'GodsEye AI',
-  documents: 'Documents',
-  team: 'Teams & People',
+  eod: 'Reports',
+  godseye: 'GodsEye',
+  documents: 'Docs',
+  team: 'People',
 };
+
+const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'teamview', 'channels', 'eod', 'godseye', 'documents', 'team'];
+const TEAM_TABS = ['tasks', 'projects', 'channel', 'people'] as const;
+type TeamTab = (typeof TEAM_TABS)[number];
+
+/** The view, team and team tab named in the address bar, if any. */
+function readLocation() {
+  if (typeof window === 'undefined') return { view: null as ActiveView | null, team: null as string | null, tab: null as TeamTab | null };
+  const params = new URLSearchParams(window.location.search);
+  const rawView = params.get('view') as ActiveView | null;
+  const rawTab = params.get('tab') as TeamTab | null;
+  return {
+    view: rawView && VALID_VIEWS.includes(rawView) ? rawView : params.get('drive') === 'connected' ? 'documents' : null,
+    team: params.get('team'),
+    // Old links said "overview"; that page is now the team's tasks.
+    tab: (rawTab as string) === 'overview' ? 'tasks' : rawTab && (TEAM_TABS as readonly string[]).includes(rawTab) ? rawTab : null,
+  };
+}
 
 export default function LinearShell() {
   const { currentWorkspace, currentUser, capabilities, signOut } = useAuth();
@@ -100,27 +101,15 @@ export default function LinearShell() {
   }, []);
 
   // Role-based initial view from centralized capabilities or URL parameters
-  const [activeView, setActiveView] = useState<ActiveView>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const urlView = params.get('view') as ActiveView;
-      const validViews: ActiveView[] = ['notifications', 'issues', 'bugs', 'projects', 'teamview', 'channels', 'eod', 'godseye', 'documents', 'team'];
-      if (urlView && validViews.includes(urlView)) {
-        return urlView;
-      }
-      if (params.get('drive') === 'connected') {
-        return 'documents';
-      }
-    }
-    return capabilities?.defaultView || 'issues';
-  });
+  const [activeView, setActiveView] = useState<ActiveView>(
+    () => readLocation().view || 'home'
+  );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [showTeammateModal, setShowTeammateModal] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [creatingTeam, setCreatingTeam] = useState(false);
-  const [expandedTeamIds, setExpandedTeamIds] = useState<Record<string, boolean>>({});
-  const [teamTab, setTeamTab] = useState<'overview' | 'projects' | 'channel' | 'tasks'>('overview');
+  const [teamTab, setTeamTab] = useState<TeamTab>(() => readLocation().tab || 'tasks');
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [highlightedSource, setHighlightedSource] = useState<{
@@ -154,33 +143,11 @@ export default function LinearShell() {
     };
   }, [highlightedSource]);
 
-  // Sync initial view when role resolves unless overridden by URL
+  // Once the role is known, start on its default view unless the address names one.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const urlView = params.get('view') as ActiveView;
-      if (urlView || params.get('drive') === 'connected') {
-        return;
-      }
-    }
-    if (capabilities?.defaultView) {
-      setActiveView(capabilities.defaultView);
-    }
-  }, [capabilities?.defaultView]);
-
-  // Handle URL view navigation
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const urlView = params.get('view') as ActiveView;
-      const validViews: ActiveView[] = ['notifications', 'issues', 'bugs', 'projects', 'teamview', 'channels', 'eod', 'godseye', 'documents', 'team'];
-      if (urlView && validViews.includes(urlView)) {
-        setActiveView(urlView);
-      } else if (params.get('drive') === 'connected') {
-        setActiveView('documents');
-      }
-    }
-  }, []);
+    if (readLocation().view) return;
+    setActiveView('home');
+  }, [currentWorkspace?.id]);
 
   const {
     departments,
@@ -191,6 +158,8 @@ export default function LinearShell() {
     loadingMembers,
     projects,
     issues,
+    loadingIssues,
+    issuesFresh,
     invitations,
     removeIssue,
     refreshMembers,
@@ -198,23 +167,9 @@ export default function LinearShell() {
   const [selectedDepartment, setSelectedDepartment] = useState<any>(null);
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
-  const [selectedIssueFromNotification, setSelectedIssueFromNotification] = useState<string | null>(null);
   const [issueScope, setIssueScope] = useState<'all' | 'mine'>('all');
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-
-  // Escape closes the mobile menu.
-  useEffect(() => {
-    if (!mobileSidebarOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileSidebarOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mobileSidebarOpen]);
-
-  useEffect(() => {
-    setMobileSidebarOpen(false);
-  }, [activeView, selectedDepartment?.id]);
+  // One issue panel for the whole app: open any task from anywhere.
+  const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [loadingNotifications, setLoadingNotifications] = useState(true);
   const [bannerNotification, setBannerNotification] = useState<any | null>(null);
@@ -233,16 +188,6 @@ export default function LinearShell() {
     type: 'feature' | 'bug' | 'todo';
     nonce: number;
   } | null>(null);
-
-  const sidebarShimmerSx = {
-    background: 'linear-gradient(90deg, rgba(255, 255, 255, 0.03) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 75%)',
-    backgroundSize: '200% 100%',
-    animation: 'sidebarShimmer 1.6s ease-in-out infinite',
-    '@keyframes sidebarShimmer': {
-      '0%': { backgroundPosition: '200% 0' },
-      '100%': { backgroundPosition: '-200% 0' },
-    },
-  };
 
   // A deleted issue disappears from lists and its unread notifications go with it.
   const handleIssueDeleted = (deletedId: string) => {
@@ -302,10 +247,24 @@ export default function LinearShell() {
     return () => clearTimeout(timer);
   }, [bannerNotification]);
 
-  const unreadNotificationsCount = notifications.filter((n) => !n.is_read).length;
+  // The list holds the latest 60; the count comes from the database so it's exact.
+  const unreadInList = notifications.filter((n) => !n.is_read).length;
+  const [unreadExact, setUnreadExact] = useState<number | null>(null);
+  useEffect(() => {
+    const wsId = currentWorkspace?.id;
+    const uid = currentUser?.uid || currentUser?.id;
+    if (!wsId || !uid) return;
+    let cancelled = false;
+    getUnreadNotificationCount(wsId, uid).then((count) => {
+      if (!cancelled) setUnreadExact(count);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [notifications, currentWorkspace?.id, currentUser?.uid, currentUser?.id]);
+  const unreadNotificationsCount = unreadExact === null ? unreadInList : Math.max(unreadExact, unreadInList);
 
   const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || 'CEODesk';
-  const workspaceInitials = workspaceName.substring(0, 2).toUpperCase();
   const currentUid = currentUser?.uid || currentUser?.id;
   const currentMemberRecord = members.find((m) => m.uid === currentUid);
   const myTeamNames: string[] = currentMemberRecord?.departmentNames || (currentMemberRecord?.departmentName ? [currentMemberRecord.departmentName] : []);
@@ -398,42 +357,6 @@ export default function LinearShell() {
   const [teamToRename, setTeamToRename] = useState<{ id: string; name?: string } | null>(null);
   const [renameTeamValue, setRenameTeamValue] = useState('');
   const [renamingTeam, setRenamingTeam] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = Number(window.localStorage.getItem('ceodesk_sidebar_width'));
-      if (Number.isFinite(saved) && saved >= 200 && saved <= 440) return saved;
-    }
-    return 240;
-  });
-  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
-
-  const handleStartSidebarResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsResizingSidebar(true);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const clamped = Math.min(440, Math.max(200, moveEvent.clientX));
-      setSidebarWidth(clamped);
-    };
-
-    const onMouseUp = (upEvent: MouseEvent) => {
-      const finalWidth = Math.min(440, Math.max(200, upEvent.clientX));
-      setSidebarWidth(finalWidth);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('ceodesk_sidebar_width', String(finalWidth));
-      }
-      setIsResizingSidebar(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  };
 
   const handleRenameTeam = (dept: { id: string; name?: string }) => {
     if (!currentWorkspace?.id || !dept?.id) return;
@@ -504,621 +427,198 @@ export default function LinearShell() {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // Navigation
+  // ---------------------------------------------------------------------------
+  const openView = useCallback(
+    (view: ActiveView, opts: { team?: any; tab?: TeamTab } = {}) => {
+      const target: ActiveView = view;
+      if (target !== 'issues' && target !== 'bugs') setSelectedProjectFilter(null);
+      if (opts.team) setSelectedDepartment(opts.team);
+      if (opts.tab) setTeamTab(opts.tab);
+      setActiveView(target);
+    },
+    []
+  );
+
+  const openIssue = useCallback((issueId: string | null) => {
+    if (issueId) setOpenIssueId(issueId);
+  }, []);
+
+  const openTeam = (dept: any, tab: TeamTab = 'tasks') => openView('teamview', { team: dept, tab });
+
+  // There is no Teams page any more (teams are a list in the nav). Old links,
+  // the palette's "Teams" and G T land on your current team instead.
+  useEffect(() => {
+    if (activeView === 'teams') setActiveView('teamview');
+  }, [activeView]);
+
+  /** Where a notification (in the list or the live banner) leads. */
+  const routeNotification = (n: any) => {
+    if (n.target_view === 'issues') {
+      if (n.target_id) openIssue(n.target_id);
+      else openView('issues');
+    } else if (n.target_view === 'channels') {
+      if (n.target_id) {
+        const dept = departments.find((d) => d.id === n.target_id);
+        const proj = projects.find((p) => p.id === n.target_id);
+        if (dept) setSelectedDepartment(dept);
+        if (proj) setSelectedProject(proj);
+      }
+      openView('channels');
+    } else if (n.target_view === 'teamview') {
+      const dept = n.target_id ? departments.find((d) => d.id === n.target_id) : null;
+      openView('teamview', { team: dept || undefined, tab: 'tasks' });
+    } else if (n.target_view === 'projects') {
+      openView('projects');
+    } else if (n.target_view === 'eod') {
+      openView('eod');
+    } else {
+      openView('notifications');
+    }
+  };
+
+  // Keep the address bar in step with what's on screen, so Back, refresh and
+  // shared links all work.
+  const pendingTeamFromUrl = useRef<string | null>(readLocation().team);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('drive');
+    params.set('view', activeView);
+    const teamId = activeView === 'teamview' ? selectedDepartment?.id || pendingTeamFromUrl.current : null;
+    if (teamId) params.set('team', teamId);
+    else params.delete('team');
+    if (activeView === 'teamview') params.set('tab', teamTab);
+    else params.delete('tab');
+    const next = `${window.location.pathname}?${params.toString()}`;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (next === current) return;
+    const firstWrite = !window.location.search.includes('view=');
+    window.history[firstWrite ? 'replaceState' : 'pushState'](window.history.state, '', next);
+  }, [activeView, selectedDepartment?.id, teamTab]);
+
+  // Back and Forward
+  useEffect(() => {
+    const onPop = () => {
+      const loc = readLocation();
+      if (loc.team) {
+        const dept = departments.find((d) => d.id === loc.team);
+        if (dept) setSelectedDepartment(dept);
+      }
+      if (loc.tab) setTeamTab(loc.tab);
+      setActiveView(loc.view || 'home');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [departments]);
+
+  // A team named in the address opens once the teams have loaded.
+  useEffect(() => {
+    const wanted = pendingTeamFromUrl.current;
+    if (!wanted || departments.length === 0) return;
+    const dept = departments.find((d) => d.id === wanted);
+    if (dept) setSelectedDepartment(dept);
+    pendingTeamFromUrl.current = null;
+  }, [departments]);
+
+  const openIssueRecord = openIssueId ? issues.find((i) => i.id === openIssueId) || null : null;
+
   return (
     <Box
       sx={{
         display: 'flex',
-        height: '100vh',
-        width: '100vw',
+        flexDirection: { xs: 'column', md: 'row' },
+        height: '100dvh',
+        // 100% rather than 100vw: vw counts a visible scrollbar and overflows.
+        width: '100%',
         bgcolor: linearTokens.colors.canvas,
         color: linearTokens.colors.textPrimary,
         overflow: 'hidden',
         fontFamily: linearTokens.typography.fontFamily,
       }}
     >
-      {/* Mobile Sidebar Backdrop */}
-      {mobileSidebarOpen && (
-        <Box
-          onClick={() => setMobileSidebarOpen(false)}
-          sx={{
-            display: { xs: 'block', md: 'none' },
-            position: 'fixed',
-            inset: 0,
-            bgcolor: 'rgba(0, 0, 0, 0.5)',
-            zIndex: 1399,
-          }}
-        />
-      )}
-
-      {/* Left Sidebar */}
-      <Box
-        sx={{
-          position: { xs: 'fixed', md: 'relative' },
-          top: { xs: 0, md: 'auto' },
-          left: { xs: 0, md: 'auto' },
-          bottom: { xs: 0, md: 'auto' },
-          zIndex: { xs: 1400, md: 'auto' },
-          width: { xs: 268, md: sidebarWidth },
-          minWidth: { xs: 268, md: 200 },
-          maxWidth: { xs: 268, md: 440 },
-          bgcolor: linearTokens.colors.surface,
-          borderRight: `1px solid ${linearTokens.colors.borderSubtle}`,
-          display: { xs: mobileSidebarOpen ? 'flex' : 'none', md: 'flex' },
-          flexDirection: 'column',
-          flexShrink: 0,
-          userSelect: 'none',
-        }}
-      >
-        {/* Drag-to-resize handle */}
-        <Box
-          onMouseDown={handleStartSidebarResize}
-          sx={{
-            display: { xs: 'none', md: 'block' },
-            position: 'absolute',
-            top: 0,
-            right: -2,
-            bottom: 0,
-            width: 5,
-            cursor: 'col-resize',
-            zIndex: 20,
-            bgcolor: isResizingSidebar ? linearTokens.colors.borderMedium : 'transparent',
-            transition: 'background-color 0.12s ease',
-            '&:hover': {
-              bgcolor: linearTokens.colors.borderMedium,
+      <AppNav
+        activeView={activeView}
+        onNavigate={(view) => openView(view as ActiveView)}
+        userName={currentUser?.name || currentUser?.email || 'You'}
+        workspaceName={workspaceName}
+        accessLabel={
+          capabilities?.accessLabel
+            ? myTeamLabel && !isManager
+              ? `${capabilities.accessLabel}, ${myTeamLabel}`
+              : capabilities.accessLabel
+            : null
+        }
+        groups={[
+          [
+            { view: 'home', label: 'Home' },
+            { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount },
+            { view: 'issues', label: 'Tasks', match: ['bugs'] },
+          ],
+          [
+            {
+              view: 'teams',
+              label: 'Teams',
+              match: ['teamview', 'channels'],
+              // A list in the nav, not a page: pick a team and it opens.
+              items: visibleDepartments.map((d: any) => ({
+                id: d.id,
+                label: d.name,
+                active: activeView === 'teamview' && selectedDepartment?.id === d.id,
+              })),
+              onSelectItem: (id: string) => {
+                const dept = visibleDepartments.find((d: any) => d.id === id);
+                if (dept) openTeam(dept);
+              },
+              emptyText: loadingDepartments ? 'Loading…' : isManager ? 'No teams yet.' : 'You’re not in a team yet.',
+              itemAction: isManager ? { label: 'New team', run: () => setShowCreateTeamModal(true) } : undefined,
             },
-          }}
-        />
-        {/* Workspace Header */}
-        <Box
-          sx={{
-            height: linearTokens.dimensions.headerHeight,
-            px: 1.5,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-            flexShrink: 0,
-          }}
-        >
-          <Box {...pressable()}
-            onClick={() => {
-              setSelectedProjectFilter(null);
-              setActiveView('projects');
-            }}
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              cursor: 'pointer',
-              px: 0.75,
-              py: 0.5,
-              borderRadius: linearTokens.radii.sm,
-              minWidth: 0,
-              '&:hover': { bgcolor: linearTokens.colors.hover },
-            }}
-          >
-            <Avatar
-              size="sm"
-              sx={{
-                width: 22,
-                height: 22,
-                bgcolor: linearTokens.colors.buttonInvertBg,
-                color: linearTokens.colors.textPrimary,
-                fontSize: linearTokens.typography.fontSize.micro,
-                fontWeight: linearTokens.typography.weights.semibold,
-                borderRadius: linearTokens.radii.xs,
-              }}
-            >
-              {workspaceInitials}
-            </Avatar>
-            <Typography
-              level="body-sm"
-              sx={{
-                color: linearTokens.colors.textPrimary,
-                fontWeight: linearTokens.typography.weights.semibold,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {workspaceName}
-            </Typography>
-          </Box>
-
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
-            <Tooltip title="Command Palette (Cmd+K)">
-              <IconButton
-                size="sm"
-                variant="plain"
-                onClick={() => setCommandPaletteOpen(true)}
-                sx={{
-                  color: linearTokens.colors.textTertiary,
-                  minHeight: 26,
-                  minWidth: 26,
-                  '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-                }}
-              >
-                <SearchIcon sx={{ fontSize: 16 }} />
-              </IconButton>
-            </Tooltip>
-            {capabilities?.canCreateIssue && (
-              <Tooltip title="New Issue">
-                <IconButton
-                  size="sm"
-                  variant="plain"
-                  onClick={() => {
-                    setActiveView('issues');
-                    setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
-                  }}
-                  sx={{
-                    color: linearTokens.colors.textTertiary,
-                    minHeight: 26,
-                    minWidth: 26,
-                    '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-                  }}
-                >
-                  <EditNoteIcon sx={{ fontSize: 17 }} />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
-        </Box>
-
-        {/* Primary Navigation */}
-        <Box sx={{ flex: 1, overflowY: 'auto', p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.35 }}>
-          <SidebarItem
-            icon={<NotificationsNoneOutlinedIcon sx={{ fontSize: 16 }} />}
-            label="Notifications"
-            shortcut={`${modLabel}+U`}
-            badgeCount={unreadNotificationsCount}
-            active={activeView === 'notifications'}
-            onClick={() => setActiveView('notifications')}
-          />
-
-          {/* Rollup: workspace-wide for managers, their own teams for leads */}
-          {runsTeams && (
-            <SidebarItem
-              icon={<FolderOutlinedIcon sx={{ fontSize: 16 }} />}
-              label={isManager ? 'Projects & Rollup' : 'Team dashboard'}
-              shortcut={`${modLabel}+P`}
-              active={activeView === 'projects'}
-              onClick={() => setActiveView('projects')}
-            />
-          )}
-
-          <SidebarItem
-            icon={<ViewKanbanOutlinedIcon sx={{ fontSize: 16 }} />}
-            label={runsTeams ? 'Issues & Tasks' : 'My issues & tasks'}
-            shortcut={`${modLabel}+I`}
-            active={activeView === 'issues' || activeView === 'bugs'}
-            onClick={() => {
-              setSelectedProjectFilter(null);
-              setIssueScope(runsTeams ? 'all' : 'mine');
-              setActiveView('issues');
-            }}
-          />
-
-          <SidebarItem
-            icon={<AssignmentTurnedInOutlinedIcon sx={{ fontSize: 16 }} />}
-            label="EOD Reports"
-            shortcut={`${modLabel}+J`}
-            active={activeView === 'eod'}
-            onClick={() => setActiveView('eod')}
-          />
-
-          {capabilities?.canUseGodsEye && (
-            <SidebarItem
-              icon={<VisibilityOutlinedIcon sx={{ fontSize: 16, transform: 'rotate(90deg)' }} />}
-              label={isManager ? 'GodsEye (CEO AI)' : 'GodsEye AI'}
-              active={activeView === 'godseye'}
-              onClick={() => setActiveView('godseye')}
-            />
-          )}
-
-          {/* Teams Section */}
-          <Box sx={{ mt: 2 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.5 }}>
-              <Typography
-                level="body-xs"
-                sx={{
-                  color: linearTokens.colors.textMuted,
-                  fontSize: linearTokens.typography.fontSize.micro,
-                  fontWeight: linearTokens.typography.weights.semibold,
-                  letterSpacing: '0.04em',
-                }}
-              >
-                TEAMS
-              </Typography>
-              {isManager && (
-                <Tooltip title="Create Team">
-                  <IconButton
-                    size="sm"
-                    variant="plain"
-                    onClick={() => setShowCreateTeamModal(true)}
-                    sx={{
-                      color: linearTokens.colors.textMuted,
-                      minHeight: 18,
-                      minWidth: 18,
-                      p: 0,
-                      '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-                    }}
-                  >
-                    <AddIcon sx={{ fontSize: 14 }} />
-                  </IconButton>
-                </Tooltip>
-              )}
-            </Box>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-              {loadingDepartments && departments.length === 0 ? (
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, px: 1, py: 0.5 }}>
-                  {[72, 85, 60].map((w, idx) => (
-                    <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.4 }}>
-                      <Box sx={{ width: 14, height: 14, borderRadius: linearTokens.radii.xs, flexShrink: 0, ...sidebarShimmerSx }} />
-                      <Box sx={{ width: `${w}%`, height: 11, borderRadius: linearTokens.radii.xs, ...sidebarShimmerSx }} />
-                    </Box>
-                  ))}
-                </Box>
-              ) : visibleDepartments.length === 0 ? (
-                <Typography {...(isManager ? pressable() : {})}
-                  level="body-xs"
-                  onClick={() => isManager && setShowCreateTeamModal(true)}
-                  sx={{
-                    px: 1,
-                    py: 0.5,
-                    color: linearTokens.colors.textMuted,
-                    fontSize: linearTokens.typography.fontSize.mini,
-                    cursor: isManager ? 'pointer' : 'default',
-                    '&:hover': isManager ? { color: linearTokens.colors.textSecondary } : {},
-                  }}
-                >
-                  {isManager ? '+ Create first team' : 'No teams assigned yet'}
-                </Typography>
-              ) : (
-                visibleDepartments.map((dept) => {
-                  const isExpanded = !!expandedTeamIds[dept.id];
-                  const isMemberOfTeam = (currentMemberRecord?.departmentIds || []).includes(dept.id);
-                  const isCurrentTeam = selectedDepartment?.id === dept.id && activeView === 'teamview';
-                  return (
-                    <Box key={dept.id} sx={{ display: 'flex', flexDirection: 'column' }}>
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 0.25,
-                          '&:hover .team-delete-btn, &:hover .team-rename-btn, &:focus-within .team-delete-btn, &:focus-within .team-rename-btn': { opacity: 1 },
-                        }}
-                      >
-                        <IconButton aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${dept.name}`} aria-expanded={isExpanded}
-                          size="sm"
-                          variant="plain"
-                          onClick={() =>
-                            setExpandedTeamIds((prev) => ({ ...prev, [dept.id]: !prev[dept.id] }))
-                          }
-                          sx={{
-                            minHeight: 20,
-                            minWidth: 18,
-                            p: 0,
-                            color: linearTokens.colors.textMuted,
-                            '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: 'transparent' },
-                          }}
-                        >
-                          {isExpanded ? (
-                            <KeyboardArrowDownIcon sx={{ fontSize: 14 }} />
-                          ) : (
-                            <KeyboardArrowRightIcon sx={{ fontSize: 14 }} />
-                          )}
-                        </IconButton>
-
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <SidebarItem
-                            icon={<TagIcon sx={{ fontSize: 14 }} />}
-                            label={isMemberOfTeam ? `${dept.name} •` : dept.name}
-                            active={false}
-                            onClick={() => {
-                              setSelectedDepartment(dept);
-                              setTeamTab('overview');
-                              setExpandedTeamIds((prev) => ({ ...prev, [dept.id]: true }));
-                              setActiveView('teamview');
-                            }}
-                          />
-                        </Box>
-
-                        {isManager && (
-                          <>
-                            <Tooltip title="Rename Team">
-                              <IconButton
-                                className="team-rename-btn"
-                                size="sm"
-                                variant="plain"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleRenameTeam(dept);
-                                }}
-                                sx={{
-                                  opacity: 0,
-                                  transition: 'opacity 0.12s ease',
-                                  minHeight: 20,
-                                  minWidth: 20,
-                                  p: 0,
-                                  color: linearTokens.colors.textMuted,
-                                  '&:hover': {
-                                    color: linearTokens.colors.textPrimary,
-                                    bgcolor: linearTokens.colors.hover,
-                                  },
-                                }}
-                              >
-                                <EditOutlinedIcon sx={{ fontSize: 13 }} />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title="Delete Team">
-                              <IconButton
-                                className="team-delete-btn"
-                                size="sm"
-                                variant="plain"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteTeam(dept.id);
-                                }}
-                                sx={{
-                                  opacity: 0,
-                                  transition: 'opacity 0.12s ease',
-                                  minHeight: 20,
-                                  minWidth: 20,
-                                  p: 0,
-                                  color: linearTokens.colors.textMuted,
-                                  '&:hover': {
-                                    color: linearTokens.colors.severity.critical.color,
-                                    bgcolor: linearTokens.colors.hover,
-                                  },
-                                }}
-                              >
-                                <DeleteOutlineIcon sx={{ fontSize: 13 }} />
-                              </IconButton>
-                            </Tooltip>
-                          </>
-                        )}
-                      </Box>
-
-                      {isExpanded && (
-                        <Box sx={{ pl: 2.75, display: 'flex', flexDirection: 'column', gap: 0.2, my: 0.25 }}>
-                          <SidebarItem
-                            icon={<GroupOutlinedIcon sx={{ fontSize: 14 }} />}
-                            label="Members & Roles"
-                            active={isCurrentTeam && teamTab === 'overview'}
-                            onClick={() => {
-                              setSelectedDepartment(dept);
-                              setTeamTab('overview');
-                              setActiveView('teamview');
-                            }}
-                          />
-                          <SidebarItem
-                            icon={<FolderOutlinedIcon sx={{ fontSize: 14 }} />}
-                            label="Projects"
-                            active={isCurrentTeam && teamTab === 'projects'}
-                            onClick={() => {
-                              setSelectedDepartment(dept);
-                              setTeamTab('projects');
-                              setActiveView('teamview');
-                            }}
-                          />
-                          <SidebarItem
-                            icon={<ViewKanbanOutlinedIcon sx={{ fontSize: 14 }} />}
-                            label="Tasks & Status"
-                            active={isCurrentTeam && teamTab === 'tasks'}
-                            onClick={() => {
-                              setSelectedDepartment(dept);
-                              setTeamTab('tasks');
-                              setActiveView('teamview');
-                            }}
-                          />
-                          <SidebarItem
-                            icon={<ChatBubbleOutlineIcon sx={{ fontSize: 14 }} />}
-                            label="Channel"
-                            active={isCurrentTeam && teamTab === 'channel'}
-                            onClick={() => {
-                              setSelectedDepartment(dept);
-                              setTeamTab('channel');
-                              setActiveView('teamview');
-                            }}
-                          />
-                        </Box>
-                      )}
-                    </Box>
-                  );
-                })
-              )}
-            </Box>
-          </Box>
-
-          {/* Workspace Management */}
-          <Box sx={{ mt: 2 }}>
-            <Typography
-              level="body-xs"
-              sx={{
-                px: 1,
-                py: 0.5,
-                color: linearTokens.colors.textMuted,
-                fontSize: linearTokens.typography.fontSize.micro,
-                fontWeight: linearTokens.typography.weights.semibold,
-                letterSpacing: '0.04em',
-              }}
-            >
-              WORKSPACE
-            </Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-              <SidebarItem
-                icon={<DescriptionOutlinedIcon sx={{ fontSize: 16 }} />}
-                label="Documents"
-                shortcut={`${modLabel}+D`}
-                active={activeView === 'documents'}
-                onClick={() => setActiveView('documents')}
-              />
-              {capabilities?.canManageWorkspace && (
-                <>
-                  <SidebarItem
-                    icon={<GroupOutlinedIcon sx={{ fontSize: 16 }} />}
-                    label="Teams & People"
-                    active={activeView === 'team'}
-                    onClick={() => setActiveView('team')}
-                  />
-                  <SidebarItem
-                    icon={<PersonAddOutlinedIcon sx={{ fontSize: 16 }} />}
-                    label="Invite people"
-                    active={showTeammateModal}
-                    onClick={() => setShowTeammateModal(true)}
-                  />
-                </>
-              )}
-            </Box>
-          </Box>
-        </Box>
-
-        {/* Sidebar Footer */}
-        <Box
-          sx={{
-            p: 1.25,
-            borderTop: `1px solid ${linearTokens.colors.borderSubtle}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          {!currentUser || (loadingMembers && members.length === 0) ? (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: 1 }}>
-              <Box sx={{ width: 24, height: 24, borderRadius: '50%', flexShrink: 0, ...sidebarShimmerSx }} />
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, flex: 1 }}>
-                <Box sx={{ width: '65%', height: 10, borderRadius: linearTokens.radii.xs, ...sidebarShimmerSx }} />
-                <Box sx={{ width: '45%', height: 8, borderRadius: linearTokens.radii.xs, ...sidebarShimmerSx }} />
-              </Box>
-            </Box>
-          ) : (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-            <Avatar
-              size="sm"
-              src={currentUser?.avatarUrl || undefined}
-              slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-              sx={{
-                width: 24,
-                height: 24,
-                fontSize: linearTokens.typography.fontSize.micro,
-                bgcolor: linearTokens.colors.buttonInvertBg,
-                color: linearTokens.colors.textPrimary,
-                fontWeight: 600,
-              }}
-            >
-              {(currentUser?.name || currentUser?.email || 'U').substring(0, 2).toUpperCase()}
-            </Avatar>
-            <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <Typography
-                level="body-xs"
-                sx={{
-                  color: linearTokens.colors.textSecondary,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  fontWeight: 500,
-                }}
-              >
-                {currentUser?.name || currentUser?.email || 'Member'}
-              </Typography>
-              <Typography
-                level="body-xs"
-                sx={{
-                  color: linearTokens.colors.textTertiary,
-                  fontSize: linearTokens.typography.fontSize.micro,
-                  fontWeight: 500,
-                }}
-              >
-                {(() => {
-                  const access = capabilities?.accessLabel || 'Member';
-                  if (isManager) return access;
-                  return myTeamLabel ? `${access}, ${myTeamLabel}` : access;
-                })()}
-              </Typography>
-            </Box>
-          </Box>
-          )}
-          <Tooltip title="Sign out">
-            <IconButton
-              size="sm"
-              variant="plain"
-              aria-label="Sign out"
-              onClick={() => setSignOutConfirmOpen(true)}
-              sx={{
-                color: linearTokens.colors.textMuted,
-                minHeight: 24,
-                minWidth: 24,
-                '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-              }}
-            >
-              <LogoutIcon sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
-        </Box>
-      </Box>
+            { view: 'projects', label: 'Projects', show: runsTeams },
+            { view: 'eod', label: 'Reports' },
+            { view: 'documents', label: 'Docs' },
+          ],
+          [{ view: 'godseye', label: 'Ask GodsEye', show: Boolean(capabilities?.canUseGodsEye) }],
+        ]}
+        menu={[
+          { id: 'team', label: 'People', run: () => openView('team'), show: Boolean(capabilities?.canManageWorkspace) },
+          { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace) },
+          'divider',
+          { id: 'palette', label: 'Go to…', hint: `${modLabel === 'Cmd' ? '⌘' : 'Ctrl+'}K`, run: () => setCommandPaletteOpen(true) },
+          { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection') },
+          'divider',
+          { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
+        ]}
+      />
 
       {/* Main Content Canvas */}
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-        {/* Clean Top Header Bar */}
-        <Box
-          sx={{
-            height: linearTokens.dimensions.headerHeight,
-            px: { xs: 1.5, md: 3 },
-            borderBottom: `1px solid ${linearTokens.colors.borderSubtle}`,
-            bgcolor: linearTokens.colors.canvas,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexShrink: 0,
-          }}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <IconButton aria-label="Open sidebar"
-              size="sm"
-              variant="plain"
-              onClick={() => setMobileSidebarOpen(true)}
-              sx={{
-                display: { xs: 'inline-flex', md: 'none' },
-                color: linearTokens.colors.textSecondary,
-                minWidth: 28,
-                minHeight: 28,
-                p: 0,
-              }}
-            >
-              <MenuIcon sx={{ fontSize: 18 }} />
-            </IconButton>
+        {/* Where you are, quietly. Hidden on small screens, where the top bar says it. */}
+        {!['home', 'teams', 'teamview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'channels', 'documents', 'team'].includes(activeView) && (
+          <Box
+            sx={{
+              display: { xs: 'none', md: 'flex' },
+              alignItems: 'center',
+              minHeight: 48,
+              pt: 2,
+              px: 3,
+              flexShrink: 0,
+            }}
+          >
             <Typography
-              level="title-sm"
+              component="h1"
               sx={{
-                color: linearTokens.colors.textPrimary,
-                fontWeight: linearTokens.typography.weights.semibold,
+                fontSize: linearTokens.typography.fontSize.regular,
+                letterSpacing: linearTokens.typography.tracking.regular,
+                fontWeight: linearTokens.typography.weights.normal,
+                color: linearTokens.colors.textTertiary,
               }}
             >
               {VIEW_TITLES[activeView]}
             </Typography>
           </Box>
+        )}
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Tooltip title="Quick Find (Shift + Space)" placement="bottom">
-              <Button
-                size="sm"
-                variant="plain"
-                onClick={() => setCommandPaletteOpen(true)}
-                sx={{
-                  color: linearTokens.colors.textTertiary,
-                  bgcolor: linearTokens.colors.subtle,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  fontSize: linearTokens.typography.fontSize.micro,
-                  px: 1.25,
-                  minHeight: 26,
-                  '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
-                }}
-              >
-                Shift + Space
-              </Button>
-            </Tooltip>
-          </Box>
-        </Box>
 
         {/* Active View Viewport (Full-bleed, no nested padding clutter) */}
         <Box
@@ -1146,39 +646,32 @@ export default function LinearShell() {
               onMarkAllReadLocal={() =>
                 setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
               }
-              onNavigateTarget={(n) => {
-                if (n.target_view === 'issues') {
-                  setSelectedIssueFromNotification(n.target_id || null);
-                  setActiveView('issues');
-                } else if (n.target_view === 'channels') {
-                  if (n.target_id) {
-                    const dept = departments.find((d) => d.id === n.target_id);
-                    const proj = projects.find((p) => p.id === n.target_id);
-                    if (dept) setSelectedDepartment(dept);
-                    if (proj) setSelectedProject(proj);
-                  }
-                  setActiveView('channels');
-                } else if (n.target_view === 'teamview') {
-                  if (n.target_id) {
-                    const dept = departments.find((d) => d.id === n.target_id);
-                    if (dept) setSelectedDepartment(dept);
-                  }
-                  setTeamTab('overview');
-                  setActiveView('teamview');
-                } else if (n.target_view === 'projects') {
-                  setActiveView('projects');
-                } else if (n.target_view === 'eod') {
-                  setActiveView('eod');
-                }
-              }}
+              onNavigateTarget={routeNotification}
+            />
+          )}
+
+          {activeView === 'home' && (
+            <HomeView
+              issues={visibleIssues}
+              loadingIssues={loadingIssues}
+              issuesFresh={issuesFresh}
+              members={members}
+              departments={departments}
+              role={isManager ? 'manager' : capabilities?.isLead ? 'lead' : 'member'}
+              teamIds={myDepartmentIds}
+              ledTeamIds={capabilities?.leadDepartmentIds || []}
+              canUseGodsEye={Boolean(capabilities?.canUseGodsEye)}
+              onOpenIssue={openIssue}
+              onOpenView={(view) => openView(view)}
             />
           )}
 
           {activeView === 'issues' && (
             <IssuesWorkspace
+              title="Tasks"
+              loading={loadingIssues}
               initialTypeFilter="all"
               initialProjectId={selectedProjectFilter}
-              initialIssueId={selectedIssueFromNotification}
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
               initialScope={runsTeams ? issueScope : undefined}
@@ -1193,6 +686,8 @@ export default function LinearShell() {
 
           {activeView === 'bugs' && (
             <IssuesWorkspace
+              title="Errors"
+              loading={loadingIssues}
               initialTypeFilter="bug"
               initialProjectId={selectedProjectFilter}
               projects={visibleProjects}
@@ -1226,6 +721,8 @@ export default function LinearShell() {
             <EodReportsView
               departments={visibleDepartments}
               members={visibleMembers}
+              issues={visibleIssues}
+              onOpenIssue={openIssue}
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
             />
@@ -1249,6 +746,10 @@ export default function LinearShell() {
                 setActiveView('channels');
               }}
               onOpenMembers={() => setActiveView('team')}
+              onRenameTeam={isManager ? handleRenameTeam : undefined}
+              onDeleteTeam={isManager ? handleDeleteTeam : undefined}
+              onCreateTeam={isManager ? () => setShowCreateTeamModal(true) : undefined}
+              loadingIssues={loadingIssues}
               onIssueDeleted={handleIssueDeleted}
               onRefreshMembers={refreshMembers}
             />
@@ -1319,10 +820,10 @@ export default function LinearShell() {
                       if (foundByTitle) resolvedIssueId = foundByTitle.id;
                     }
                     if (resolvedIssueId) {
-                      setSelectedIssueFromNotification(resolvedIssueId);
-                    } else if (target.projectId) {
-                      setSelectedProjectFilter(target.projectId);
+                      openIssue(resolvedIssueId);
+                      return;
                     }
+                    if (target.projectId) setSelectedProjectFilter(target.projectId);
                     setActiveView('issues');
                     return;
                   }
@@ -1354,7 +855,7 @@ export default function LinearShell() {
           )}
 
           {activeView === 'team' && (
-            <Box sx={{ flex: 1, overflow: 'auto', p: 3 }}>
+            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 }, pb: 12 }}>
               <TeamManagement
                 initialMembers={visibleMembers}
                 initialDepartments={visibleDepartments}
@@ -1388,31 +889,7 @@ export default function LinearShell() {
               setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, is_read: true } : item)));
               markNotificationRead(n.id).catch(console.error);
             }
-            if (n.target_view === 'issues') {
-              setSelectedIssueFromNotification(n.target_id || null);
-              setActiveView('issues');
-            } else if (n.target_view === 'channels') {
-              if (n.target_id) {
-                const dept = departments.find((d) => d.id === n.target_id);
-                const proj = projects.find((p) => p.id === n.target_id);
-                if (dept) setSelectedDepartment(dept);
-                if (proj) setSelectedProject(proj);
-              }
-              setActiveView('channels');
-            } else if (n.target_view === 'teamview') {
-              if (n.target_id) {
-                const dept = departments.find((d) => d.id === n.target_id);
-                if (dept) setSelectedDepartment(dept);
-              }
-              setTeamTab('overview');
-              setActiveView('teamview');
-            } else if (n.target_view === 'projects') {
-              setActiveView('projects');
-            } else if (n.target_view === 'eod') {
-              setActiveView('eod');
-            } else {
-              setActiveView('notifications');
-            }
+            routeNotification(n);
           }}
           sx={{
             position: 'fixed',
@@ -1519,11 +996,10 @@ export default function LinearShell() {
       <CommandPalette
         open={commandPaletteOpen}
         onClose={(shouldOpen) => setCommandPaletteOpen(shouldOpen || false)}
-        onSelectView={(view: ActiveView) => {
-          setSelectedProjectFilter(null);
-          setActiveView(view);
-        }}
+        onSelectView={(view: ActiveView) => openView(view)}
         onOpenInvite={() => setShowTeammateModal(true)}
+        onAskGodsEye={() => openView('godseye')}
+        onSwitchWorkspace={() => navigate('/workspace/selection')}
         onTriggerCreateIssue={() => {
           setActiveView('issues');
           setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
@@ -1533,6 +1009,21 @@ export default function LinearShell() {
           setCreateIssueTrigger({ type: 'bug', nonce: Date.now() });
         }}
       />
+
+      {/* The one issue panel, opened from Home, notifications, GodsEye or anywhere else */}
+      {openIssueRecord && (
+        <IssueDetailDrawer
+          issue={openIssueRecord}
+          onClose={() => setOpenIssueId(null)}
+          onDeleted={(deletedId) => {
+            setOpenIssueId(null);
+            handleIssueDeleted(deletedId);
+          }}
+          projects={visibleProjects}
+          departments={visibleDepartments}
+          members={visibleMembers}
+        />
+      )}
 
       {/* Invite Teammate Modal */}
       {showTeammateModal && (

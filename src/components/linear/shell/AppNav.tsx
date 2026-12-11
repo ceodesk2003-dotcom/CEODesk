@@ -1,0 +1,391 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { Box, Dropdown, MenuButton, Menu, MenuItem, ListDivider, Typography } from '@mui/joy';
+import { linearTokens as t } from '../../../theme/linearTheme';
+
+export type NavView =
+  | 'home'
+  | 'notifications'
+  | 'teams'
+  | 'teamview'
+  | 'issues'
+  | 'bugs'
+  | 'projects'
+  | 'channels'
+  | 'eod'
+  | 'godseye'
+  | 'documents'
+  | 'team';
+
+export type NavLink = {
+  view: NavView;
+  label: string;
+  /** Other views that belong to this place (a team page belongs to Teams). */
+  match?: NavView[];
+  /** A small number after the word, such as unread notifications. */
+  count?: number;
+  show?: boolean;
+  /**
+   * Places inside this one (e.g. each team). The link then opens and closes
+   * the list instead of going to a page of its own.
+   */
+  items?: { id: string; label: string; active?: boolean }[];
+  onSelectItem?: (id: string) => void;
+  /** Said in the list when there are no items. */
+  emptyText?: string;
+  /** One quiet action at the end of the list, such as "New team". */
+  itemAction?: { label: string; run: () => void };
+};
+
+type MenuEntry = { id: string; label: string; hint?: string; run: () => void; show?: boolean } | 'divider';
+
+const isActive = (link: NavLink, view: NavView) => link.view === view || Boolean(link.match?.includes(view));
+const countText = (n: number) => (n > 99 ? '99+' : String(n));
+
+/**
+ * The navigation: the places, in small groups (your work, the company, the
+ * assistant), and your name at the bottom for the account. On small screens
+ * a top bar holds the workspace name and one Menu.
+ */
+export default function AppNav({
+  activeView,
+  groups,
+  onNavigate,
+  userName,
+  workspaceName,
+  accessLabel,
+  menu,
+}: {
+  activeView: NavView;
+  groups: NavLink[][];
+  onNavigate: (view: NavView) => void;
+  userName: string;
+  workspaceName: string;
+  accessLabel?: string | null;
+  menu: MenuEntry[];
+}) {
+  const visibleGroups = groups.map((g) => g.filter((l) => l.show !== false)).filter((g) => g.length > 0);
+  const allLinks = visibleGroups.flat();
+  const unread = allLinks.reduce((n, l) => n + (l.count || 0), 0);
+  const menuEntries = menu.filter((e) => e === 'divider' || e.show !== false);
+
+  // Lists open by themselves when you're on one of their pages; a click on the
+  // link opens or closes them.
+  const [openLists, setOpenLists] = useState<Record<string, boolean>>({});
+  const activeListKey = allLinks.find((l) => l.items && isActive(l, activeView))?.view;
+  useEffect(() => {
+    if (activeListKey) setOpenLists((prev) => (prev[activeListKey] ? prev : { ...prev, [activeListKey]: true }));
+  }, [activeListKey]);
+
+  const focusSx = { '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2, borderRadius: '4px' } };
+
+  const linkSx = (active: boolean) => ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: 1,
+    width: '100%',
+    minHeight: 32,
+    px: 1,
+    mx: -1,
+    border: 'none',
+    borderRadius: '6px',
+    bgcolor: 'transparent',
+    font: 'inherit',
+    textAlign: 'left',
+    fontSize: t.typography.fontSize.regular,
+    letterSpacing: t.typography.tracking.regular,
+    fontWeight: active ? t.typography.weights.medium : t.typography.weights.normal,
+    color: active ? t.colors.textPrimary : t.colors.textTertiary,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: `color ${t.motion.fast} ease, background-color ${t.motion.fast} ease`,
+    '@media (hover: hover)': { '&:hover': { color: t.colors.textPrimary, bgcolor: t.colors.hover } },
+    ...focusSx,
+  });
+
+  // Joy's Menu marks its direct children (first/last), so menus get flat
+  // arrays of items, never fragments.
+  const accountItems: React.ReactNode[] = [
+    accessLabel ? (
+      <Typography key="access" sx={{ px: 1.5, pt: 1, pb: 1, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+        {accessLabel}
+      </Typography>
+    ) : null,
+    ...menuEntries.map((entry, i) =>
+      entry === 'divider' ? (
+        // Never start or end the menu with a line, or put two in a row.
+        i === 0 || i === menuEntries.length - 1 || menuEntries[i - 1] === 'divider' ? null : <ListDivider key={`d-${i}`} />
+      ) : (
+        <MenuItem key={entry.id} onClick={entry.run} sx={{ justifyContent: 'space-between', gap: 3, minHeight: 36 }}>
+          <span>{entry.label}</span>
+          {entry.hint && (
+            <Typography component="span" sx={{ fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+              {entry.hint}
+            </Typography>
+          )}
+        </MenuItem>
+      )
+    ),
+  ].filter(Boolean);
+
+  return (
+    <>
+      {/* Wide screens: a quiet column */}
+      <Box
+        component="nav"
+        aria-label="Main"
+        sx={{
+          display: { xs: 'none', md: 'flex' },
+          flexDirection: 'column',
+          width: { md: 208, lg: 240 },
+          flexShrink: 0,
+          pl: { md: 4, lg: 5 },
+          pr: 2,
+          pt: 6,
+          pb: 4,
+          height: '100%',
+          overflowY: 'auto',
+        }}
+      >
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
+          {visibleGroups.map((group, gi) => (
+            <Box component="ul" key={gi} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+              {group.map((l) => {
+                const active = isActive(l, activeView);
+                if (l.items) {
+                  const open = Boolean(openLists[l.view]);
+                  const listId = `nav-list-${l.view}`;
+                  return (
+                    <li key={l.view}>
+                      <Box
+                        component="button"
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={listId}
+                        onClick={() => setOpenLists((prev) => ({ ...prev, [l.view]: !open }))}
+                        // The list holds the current page, so the word stays quiet and the team lights up.
+                        sx={linkSx(false)}
+                      >
+                        {l.label}
+                        <Box
+                          component="span"
+                          aria-hidden
+                          sx={{
+                            ml: 'auto',
+                            width: 6,
+                            height: 6,
+                            borderRight: `1.25px solid currentColor`,
+                            borderBottom: `1.25px solid currentColor`,
+                            transform: open ? 'translateY(-2px) rotate(45deg)' : 'rotate(-45deg)',
+                            transition: `transform ${t.motion.fast} ease`,
+                            opacity: 0.7,
+                          }}
+                        />
+                      </Box>
+                      {open && (
+                        <Box component="ul" id={listId} sx={{ listStyle: 'none', m: 0, mt: 0.25, mb: 0.75, p: 0, pl: 1.5, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+                          {l.items.length === 0 && l.emptyText && (
+                            <Box component="li" sx={{ py: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'normal' }}>
+                              {l.emptyText}
+                            </Box>
+                          )}
+                          {l.items.map((item) => (
+                            <li key={item.id}>
+                              <Box
+                                component="button"
+                                type="button"
+                                title={item.label}
+                                aria-current={item.active ? 'page' : undefined}
+                                onClick={() => l.onSelectItem?.(item.id)}
+                                sx={{ ...linkSx(Boolean(item.active)), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
+                              >
+                                <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</Box>
+                              </Box>
+                            </li>
+                          ))}
+                          {l.itemAction && (
+                            <li>
+                              <Box
+                                component="button"
+                                type="button"
+                                onClick={l.itemAction.run}
+                                sx={{ ...linkSx(false), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
+                              >
+                                {l.itemAction.label}
+                              </Box>
+                            </li>
+                          )}
+                        </Box>
+                      )}
+                    </li>
+                  );
+                }
+                return (
+                  <li key={l.view}>
+                    <Box
+                      component="button"
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => onNavigate(l.view)}
+                      sx={linkSx(active)}
+                    >
+                      {l.label}
+                      {Boolean(l.count) && (
+                        <Box
+                          component="span"
+                          aria-label={`${l.count} new`}
+                          sx={{ ml: 'auto', fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.normal, color: t.colors.textSecondary, fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {countText(l.count!)}
+                        </Box>
+                      )}
+                    </Box>
+                  </li>
+                );
+              })}
+            </Box>
+          ))}
+        </Box>
+
+        <Box sx={{ mt: 'auto', pt: 4 }}>
+          <Dropdown>
+            <MenuButton
+              variant="plain"
+              aria-label={`${userName}, ${workspaceName}. Account menu`}
+              sx={{
+                ...linkSx(false),
+                display: 'block',
+                minHeight: 0,
+                py: 1,
+                color: t.colors.textSecondary,
+              }}
+            >
+              <Box component="span" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {userName}
+              </Box>
+              <Box
+                component="span"
+                sx={{
+                  display: 'block',
+                  mt: 0.25,
+                  fontSize: t.typography.fontSize.small,
+                  letterSpacing: t.typography.tracking.small,
+                  color: t.colors.textTertiary,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {workspaceName}
+              </Box>
+            </MenuButton>
+            <Menu placement="top-start" sx={{ minWidth: 240, zIndex: 1400 }}>
+              {accountItems}
+            </Menu>
+          </Dropdown>
+        </Box>
+      </Box>
+
+      {/* Small screens: where you are, and one Menu for everything */}
+      <Box
+        component="nav"
+        aria-label="Main"
+        sx={{
+          display: { xs: 'flex', md: 'none' },
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+          px: 2.5,
+          minHeight: 56,
+          flexShrink: 0,
+        }}
+      >
+        {/* The page's own heading says where you are; the bar says which company. */}
+        <Typography
+          sx={{
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: t.typography.fontSize.regular,
+            fontWeight: t.typography.weights.medium,
+            color: t.colors.textPrimary,
+          }}
+        >
+          {workspaceName}
+        </Typography>
+        <Dropdown>
+          <MenuButton
+            variant="plain"
+            aria-label={unread ? `Menu, ${unread} new notifications` : 'Menu'}
+            sx={{ ...linkSx(false), width: 'auto', mx: 0, mr: -1, minHeight: 44, color: t.colors.textSecondary }}
+          >
+            Menu
+            {unread > 0 && (
+              <Box component="span" aria-hidden sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                {countText(unread)}
+              </Box>
+            )}
+          </MenuButton>
+          <Menu placement="bottom-end" sx={{ minWidth: 248, maxHeight: '80dvh', overflowY: 'auto', zIndex: 1400 }}>
+            {visibleGroups.flatMap((group, gi) => [
+              gi > 0 ? <ListDivider key={`g-${gi}`} /> : null,
+              ...group.flatMap((l) => {
+                const active = isActive(l, activeView);
+                if (l.items) {
+                  // A small heading, then each place, then the action. Flat, as Joy's Menu needs.
+                  return [
+                    <Typography key={`h-${l.view}`} sx={{ px: 1.5, pt: 1, pb: 0.5, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+                      {l.label}
+                    </Typography>,
+                    ...(l.items.length === 0 && l.emptyText
+                      ? [<Typography key={`e-${l.view}`} sx={{ px: 1.5, pb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>{l.emptyText}</Typography>]
+                      : []),
+                    ...l.items.map((item) => (
+                      <MenuItem
+                        key={`${l.view}-${item.id}`}
+                        selected={Boolean(item.active)}
+                        aria-current={item.active ? 'page' : undefined}
+                        onClick={() => l.onSelectItem?.(item.id)}
+                        sx={{ minHeight: 44 }}
+                      >
+                        {item.label}
+                      </MenuItem>
+                    )),
+                    ...(l.itemAction
+                      ? [<MenuItem key={`a-${l.view}`} onClick={l.itemAction.run} sx={{ minHeight: 44, color: t.colors.textTertiary }}>{l.itemAction.label}</MenuItem>]
+                      : []),
+                  ];
+                }
+                return [
+                  <MenuItem
+                    key={l.view}
+                    selected={active}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => onNavigate(l.view)}
+                    sx={{ justifyContent: 'space-between', minHeight: 44 }}
+                  >
+                    <span>{l.label}</span>
+                    {Boolean(l.count) && (
+                      <Typography component="span" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>
+                        {countText(l.count!)}
+                      </Typography>
+                    )}
+                  </MenuItem>,
+                ];
+              }),
+            ]).filter(Boolean)}
+            <ListDivider />
+            <Typography sx={{ px: 1.5, pt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>
+              {userName}
+            </Typography>
+            <Typography sx={{ px: 1.5, pb: accessLabel ? 0 : 1, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+              {workspaceName}
+            </Typography>
+            {accountItems}
+          </Menu>
+        </Dropdown>
+      </Box>
+    </>
+  );
+}

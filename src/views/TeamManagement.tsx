@@ -19,7 +19,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog, { ConfirmTarget } from '../components/ConfirmDialog';
 import { ListRowsSkeleton } from '../components/linear/ShimmerSkeleton';
-import { linearTokens } from '../theme/linearTheme';
+import { linearTokens, primaryButtonSx as themePrimaryButtonSx } from '../theme/linearTheme';
 import { getMasterAdminId } from '../lib/permissions';
 import { useNavigate } from '../utils/navigation';
 import {
@@ -98,15 +98,9 @@ function inviteRoleLabel(inv: any) {
   return 'member';
 }
 
-const sectionTitleSx = { color: t.colors.textPrimary, fontWeight: 600 };
-const sectionHintSx = { color: t.colors.textTertiary };
-const primaryButtonSx = {
-  bgcolor: t.colors.buttonPrimaryBg,
-  color: t.colors.buttonPrimaryText,
-  fontWeight: 600,
-  flexShrink: 0,
-  '&:hover': { bgcolor: t.colors.buttonPrimaryHover },
-};
+const sectionTitleSx = { fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.regular, color: t.colors.textTertiary };
+const sectionHintSx = { mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary };
+const primaryButtonSx = { ...themePrimaryButtonSx, flexShrink: 0 };
 const quietButtonSx = {
   minHeight: 26,
   px: 1,
@@ -381,78 +375,13 @@ const TeamManagement = ({
   // ---- Render --------------------------------------------------------------
 
   return (
-    <Box sx={{ maxWidth: 1080, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
-      {/* Teams */}
-      <Box component="section" aria-labelledby="tm-teams">
-        <SectionHeader
-          id="tm-teams"
-          title={`Teams (${departments.length})`}
-          hint="Teams group people, projects and channels. Each team can have several leads."
-          action={
-            isManager && onOpenCreateTeam ? (
-              <Button size="sm" onClick={onOpenCreateTeam} sx={primaryButtonSx}>
-                New team
-              </Button>
-            ) : null
-          }
-        />
-        {departments.length === 0 ? (
-          <EmptyNote>No teams yet.{isManager && onOpenCreateTeam ? ' Create one to start grouping people.' : ''}</EmptyNote>
-        ) : (
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            {departments.map((d) => {
-              const people = team.filter((m) => (m.departmentIds || []).includes(d.id));
-              const leads = people.filter((m) => (m.leadDepartmentIds || []).includes(d.id));
-              return (
-                <Box
-                  key={d.id}
-                  sx={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 1,
-                    pl: 1.5,
-                    pr: isManager && onDeleteTeam ? 0.5 : 1.5,
-                    py: 0.5,
-                    border: `1px solid ${t.colors.borderSubtle}`,
-                    borderRadius: t.radii.sm,
-                  }}
-                >
-                  <Typography level="body-xs" sx={{ color: t.colors.textPrimary, fontWeight: 500 }}>
-                    {d.name}
-                  </Typography>
-                  <Tooltip
-                    size="sm"
-                    title={leads.length ? `Led by ${leads.map((l) => l.name || l.email).join(', ')}` : 'No team lead yet'}
-                  >
-                    <Typography level="body-xs" sx={{ color: t.colors.textTertiary }}>
-                      {people.length} {people.length === 1 ? 'person' : 'people'}, {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
-                    </Typography>
-                  </Tooltip>
-                  {isManager && onDeleteTeam && (
-                    <Tooltip title={`Delete ${d.name}`} size="sm">
-                      <IconButton
-                        size="sm"
-                        variant="plain"
-                        aria-label={`Delete team ${d.name}`}
-                        onClick={() => onDeleteTeam(d.id)}
-                        sx={{
-                          minHeight: 24,
-                          minWidth: 24,
-                          color: t.colors.textTertiary,
-                          '&:hover': { color: t.colors.severity.critical.color, bgcolor: t.colors.hover },
-                        }}
-                      >
-                        <DeleteIcon sx={{ fontSize: 14 }} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                </Box>
-              );
-            })}
-          </Box>
-        )}
-      </Box>
-
+    <Box sx={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <Typography
+        component="h1"
+        sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary, mb: -4 }}
+      >
+        People
+      </Typography>
       {/* People */}
       <Box component="section" aria-labelledby="tm-people">
         <SectionHeader
@@ -499,7 +428,6 @@ const TeamManagement = ({
                 gap: 2,
                 px: 1,
                 pb: 1,
-                borderBottom: `1px solid ${t.colors.borderSubtle}`,
               }}
             >
               {['Person', 'Teams', 'Leads', 'Role', 'Title', ''].map((label, i) => (
@@ -568,16 +496,23 @@ const TeamManagement = ({
           )}
           {pastInvites.length > 0 && (
             <Box sx={{ mt: 1.5 }}>
-              <Button
-                size="sm"
-                variant="plain"
-                aria-expanded={showPastInvites}
-                onClick={() => setShowPastInvites((v) => !v)}
-                sx={quietButtonSx}
-              >
-                {showPastInvites ? 'Hide past invitations' : `Show past invitations (${pastInvites.length})`}
-              </Button>
-              {showPastInvites &&
+              {/* Folded away only when pending ones come first; otherwise they're all there is. */}
+              {openInvites.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="plain"
+                  aria-expanded={showPastInvites}
+                  onClick={() => setShowPastInvites((v) => !v)}
+                  sx={quietButtonSx}
+                >
+                  {showPastInvites ? 'Hide past invitations' : `Show past invitations (${pastInvites.length})`}
+                </Button>
+              ) : (
+                <Typography sx={{ mt: 2, mb: 0.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                  Past invitations ({pastInvites.length})
+                </Typography>
+              )}
+              {(showPastInvites || openInvites.length === 0) &&
                 pastInvites.map((inv) => <InvitationRow key={inv.id} inv={inv} canManage={false} busy={false} />)}
             </Box>
           )}
@@ -590,9 +525,6 @@ const TeamManagement = ({
           component="section"
           aria-labelledby="tm-danger"
           sx={{
-            p: 2,
-            border: `1px solid ${t.colors.severity.critical.bg}`,
-            borderRadius: t.radii.md,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -610,16 +542,12 @@ const TeamManagement = ({
           </Box>
           <Button
             size="sm"
-            variant="outlined"
+            variant="plain"
             onClick={() => {
               setDeleteTyped('');
               setConfirm({ kind: 'delete-workspace' });
             }}
-            sx={{
-              color: t.colors.severity.critical.color,
-              borderColor: t.colors.severity.critical.color,
-              '&:hover': { bgcolor: t.colors.severity.critical.bg },
-            }}
+            sx={{ color: t.colors.risk, fontWeight: t.typography.weights.normal, '&:hover': { bgcolor: t.colors.hover, color: t.colors.risk } }}
           >
             Delete workspace
           </Button>
@@ -738,10 +666,11 @@ function EmptyNote({ children }: { children: React.ReactNode }) {
 }
 
 const badgeSx = {
-  bgcolor: t.colors.active,
-  color: t.colors.textSecondary,
-  fontSize: t.typography.fontSize.micro,
+  bgcolor: 'transparent',
+  color: t.colors.textTertiary,
+  fontSize: t.typography.fontSize.small,
   minHeight: 18,
+  px: 0,
 };
 
 function MemberRow({
@@ -823,9 +752,10 @@ function MemberRow({
         alignItems: 'center',
         px: 1,
         py: 1.25,
-        borderBottom: `1px solid ${t.colors.borderSubtle}`,
+        borderRadius: t.radii.sm,
         opacity: busy ? 0.6 : 1,
-        transition: 'opacity 0.15s ease',
+        transition: 'opacity 0.15s ease, background-color 120ms ease',
+        '@media (hover: hover)': { '&:hover': { bgcolor: t.colors.subtle } },
       }}
     >
       {/* Person */}
@@ -1055,7 +985,7 @@ function InvitationRow({
         gap: 1.5,
         px: 1,
         py: 1.25,
-        borderBottom: `1px solid ${t.colors.borderSubtle}`,
+        borderRadius: t.radii.sm,
         opacity: busy ? 0.6 : 1,
       }}
     >
@@ -1067,12 +997,7 @@ function InvitationRow({
           {details.charAt(0).toUpperCase() + details.slice(1)}
         </Typography>
       </Box>
-      <Chip
-        size="sm"
-        sx={{ bgcolor: status.bg, color: status.color, fontSize: t.typography.fontSize.micro, fontWeight: 600, borderRadius: t.radii.r4 }}
-      >
-        {status.label}
-      </Chip>
+      <Typography sx={{ fontSize: t.typography.fontSize.small, color: status.color }}>{status.label}</Typography>
       {canManage && statusKey === 'pending' && (
         <Box sx={{ display: 'flex', gap: 0.5 }}>
           <Button size="sm" variant="plain" disabled={busy} onClick={onCopy} sx={quietButtonSx} aria-label={`Copy invite link for ${inv.email}`}>

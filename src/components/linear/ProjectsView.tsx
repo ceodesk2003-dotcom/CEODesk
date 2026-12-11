@@ -5,28 +5,18 @@ import {
   Box,
   Typography,
   Button,
-  Chip,
-  Avatar,
   Modal,
   ModalDialog,
   Input,
   Textarea,
   Select,
   Option,
-  IconButton,
-  Tooltip,
   Dropdown,
   Menu,
   MenuButton,
   MenuItem,
 } from '@mui/joy';
-import AddIcon from '@mui/icons-material/Add';
-import CheckIcon from '@mui/icons-material/Check';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
-import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import {
   createProject,
   updateProject,
@@ -38,7 +28,8 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
-import { pressable } from '@/lib/a11y';
+import TextButton from '../ui/TextButton';
+import EmptyState from '../ui/EmptyState';
 
 interface ProjectsViewProps {
   projects?: any[];
@@ -226,833 +217,395 @@ export default function ProjectsView({
     }
   };
 
-  // Leads and members see only their teams; leads create projects only in teams they lead.
-  const isAdminScoped = !capabilities?.isManager;
-  const totalActiveIssues = issues.filter((i) => i.status !== 'done' && i.status !== 'canceled').length;
-  const totalSolvedIssues = issues.filter((i) => i.status === 'done').length;
-  const totalLifetimeIssues = totalActiveIssues + totalSolvedIssues;
+  const t = linearTokens;
+  const embedded = Boolean(initialDepartmentId);
+  const isOpen = (i: any) => i.status !== 'done' && i.status !== 'canceled';
+  const scopeIssues = embedded
+    ? issues.filter((i) => visibleProjects.some((p) => p.id === i.project_id))
+    : issues;
+  const openTotal = scopeIssues.filter(isOpen).length;
+  const blockedTotal = scopeIssues.filter((i) => i.status === 'blocked').length;
+  const errorTotal = scopeIssues.filter((i) => i.issue_type === 'bug' && isOpen(i)).length;
+  const canCreateHere =
+    capabilities?.canCreateProject &&
+    (initialDepartmentId ? canRunTeam(initialDepartmentId) : creatableDepartments.length > 0 || capabilities?.isManager);
 
-  const totalErrors = issues.filter((i) => i.issue_type === 'bug' && i.status !== 'done' && i.status !== 'canceled').length;
-  const totalSolvedErrors = issues.filter((i) => i.issue_type === 'bug' && i.status === 'done').length;
-  const totalLifetimeErrors = totalErrors + totalSolvedErrors;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // One sentence of facts instead of a wall of stat cards. Zeroes are left out.
+  const summary = [
+    plural(visibleProjects.length, 'project', 'projects'),
+    plural(openTotal, 'open task', 'open tasks'),
+    blockedTotal > 0 ? `${blockedTotal} blocked` : null,
+    errorTotal > 0 ? plural(errorTotal, 'open error', 'open errors') : null,
+  ].filter(Boolean) as string[];
 
-  const totalBlocked = issues.filter((i) => i.status === 'blocked').length;
+  const STATUS_WORD: Record<string, string> = { active: 'Active', paused: 'Paused', completed: 'Completed' };
+  const labelSx = {
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    color: t.colors.textTertiary,
+    lineHeight: '32px',
+  };
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', p: 3, bgcolor: linearTokens.colors.canvas }}>
-      {/* Header */}
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 3 }}>
-        <Box>
-          <Typography level="title-lg" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-            {isAdminScoped ? 'Team Dashboard' : 'Projects & Team Ownership'}
-          </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-            {isAdminScoped
-              ? departments.length > 0
-                ? `Executive overview for ${departments.map((d) => d.name).join(', ')} — projects, owners, errors, and blockers.`
-                : 'Executive overview for your assigned teams — projects, owners, errors, and blockers.'
-              : capabilities?.isOverviewOnly
-              ? 'Executive overview across teams, owners, active errors, and blockers.'
-              : 'Live rollup of active projects, owners, errors, and blockers across teams.'}
-          </Typography>
+    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: embedded ? { xs: 3, md: 5 } : { xs: 3, md: 6 }, pb: 12 }}>
+      <Box sx={{ maxWidth: 960 }}>
+        <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: embedded ? 'flex-end' : 'space-between', gap: 2, flexWrap: 'wrap' }}>
+          {!embedded && (
+            <Typography
+              component="h1"
+              sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}
+            >
+              Projects
+            </Typography>
+          )}
+          {canCreateHere && (
+            <Button size="sm" onClick={() => setShowNewModal(true)} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+              New project
+            </Button>
+          )}
         </Box>
-        {capabilities?.canCreateProject && (initialDepartmentId ? canRunTeam(initialDepartmentId) : creatableDepartments.length > 0 || capabilities?.isManager) && (
-          <Button
-            size="sm"
-            startDecorator={<AddIcon sx={{ fontSize: 15 }} />}
-            onClick={() => setShowNewModal(true)}
+
+        {visibleProjects.length > 0 && (
+          <Typography
             sx={{
-              ...primaryButtonSx,
+              mt: embedded ? 0 : 1,
+              fontSize: t.typography.fontSize.regular,
+              letterSpacing: t.typography.tracking.regular,
+              color: t.colors.textTertiary,
             }}
           >
-            New Project
-          </Button>
+            {summary.join(', ')}.
+          </Typography>
         )}
-      </Box>
 
-      {/* Executive Summary Strip */}
-      <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)' },
-          gap: 1.5,
-          mb: 3,
-        }}
-      >
-        {[
-          {
-            label: isAdminScoped ? 'My Teams' : 'Teams',
-            value: departments.length,
-            sub: `${visibleProjects.length} active project${visibleProjects.length === 1 ? '' : 's'}`,
-            color: linearTokens.colors.textPrimary,
-          },
-          {
-            label: 'Active Tasks',
-            value: totalActiveIssues,
-            sub: `${totalSolvedIssues} solved · ${totalLifetimeIssues} total`,
-            color: linearTokens.colors.status.in_progress.color,
-          },
-          {
-            label: 'Open Errors',
-            value: totalErrors,
-            sub: `${totalSolvedErrors} fixed · ${totalLifetimeErrors} total`,
-            color: linearTokens.colors.status.blocked.color,
-          },
-          {
-            label: 'Blocked',
-            value: totalBlocked,
-            sub: totalBlocked === 0 ? 'All clear' : 'Needs attention',
-            color: linearTokens.colors.status.todo.color,
-          },
-        ].map((stat) => (
-          <Box
-            key={stat.label}
-            sx={{
-              px: 1.75,
-              py: 1.25,
-              borderRadius: linearTokens.radii.sm,
-              bgcolor: linearTokens.colors.subtle,
-              border: `1px solid ${linearTokens.colors.borderSubtle}`,
-            }}
-          >
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, fontSize: '11px', mb: 0.35 }}>
-              {stat.label}
-            </Typography>
-            <Typography sx={{ color: stat.color, fontSize: '20px', fontWeight: 600, lineHeight: 1.2 }}>
-              {stat.value}
-            </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontSize: '10.5px', mt: 0.4 }}>
-              {stat.sub}
-            </Typography>
-          </Box>
-        ))}
-      </Box>
+        <Box sx={{ mt: { xs: 4, md: 6 } }}>
+          {visibleProjects.length === 0 ? (
+            <EmptyState
+              actionLabel={canCreateHere ? 'New project' : undefined}
+              onAction={canCreateHere ? () => setShowNewModal(true) : undefined}
+            >
+              No projects yet. A project groups tasks and gets its own channel.
+            </EmptyState>
+          ) : (
+            visibleProjects.map((project) => {
+              const dept = project.department_id ? deptMap[project.department_id] : null;
+              const lead = project.lead_id ? memberMap[project.lead_id] : null;
+              const projectIssues = issues.filter((i) => i.project_id === project.id);
+              const open = projectIssues.filter(isOpen).length;
+              const done = projectIssues.filter((i) => i.status === 'done').length;
+              const blocked = projectIssues.filter((i) => i.status === 'blocked').length;
+              const errors = projectIssues.filter((i) => i.issue_type === 'bug' && isOpen(i)).length;
+              const memberIds: string[] = project.memberIds || [];
+              const projectTeamMembers = project.department_id
+                ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(project.department_id))
+                : members;
+              const selectableMembers = projectTeamMembers.length > 0 ? projectTeamMembers : members;
+              const status = project.status || 'active';
+              const canEdit = Boolean(capabilities?.canEditProject);
 
-      {visibleProjects.length === 0 ? (
-        <Box sx={{ py: 4, textAlign: 'center' }}>
-          <Typography level="body-sm" sx={{ color: linearTokens.colors.textSecondary, mb: 0.5 }}>
-            No projects yet
-          </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-            Create a project to group team issues, errors, and a dedicated discussion channel.
-          </Typography>
-        </Box>
-      ) : (
-        <Box sx={{ display: 'flex', flexDirection: 'column' }}>
-          {visibleProjects.map((project) => {
-            const dept = project.department_id ? deptMap[project.department_id] : null;
-            const lead = project.lead_id ? memberMap[project.lead_id] : null;
-            const projectIssues = issues.filter((i) => i.project_id === project.id);
-            const activeCount = projectIssues.filter((i) => i.status !== 'done' && i.status !== 'canceled').length;
-            const solvedCount = projectIssues.filter((i) => i.status === 'done').length;
-            const blockedCount = projectIssues.filter((i) => i.status === 'blocked').length;
-            const errorCount = projectIssues.filter((i) => i.issue_type === 'bug' && i.status !== 'done' && i.status !== 'canceled').length;
-
-            // Assigned members on this project (fallback to active issue owners if none explicitly assigned)
-            const assignedIds: string[] = project.memberIds && project.memberIds.length > 0
-              ? project.memberIds
-              : Array.from(
-                  new Set(
-                    projectIssues
-                      .filter((i) => i.status !== 'done' && i.status !== 'canceled' && i.assignee_id)
-                      .map((i) => i.assignee_id)
-                  )
-                );
-            const activeOwners = assignedIds.map((uid) => memberMap[uid]).filter(Boolean);
-            const projectTeamMembers = project.department_id
-              ? members.filter((m) =>
-                  (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(project.department_id)
-                )
-              : members;
-            const selectableMembers = projectTeamMembers.length > 0 ? projectTeamMembers : members;
-
-            return (
-              <Box
-                key={project.id}
-                sx={{
-                  px: 1,
-                  py: 2,
-                  borderRadius: linearTokens.radii.sm,
-                  bgcolor: linearTokens.colors.cardSurface,
-                  display: 'flex',
-                  flexDirection: { xs: 'column', md: 'row' },
-                  alignItems: { xs: 'flex-start', md: 'center' },
-                  justifyContent: 'space-between',
-                  gap: 2,
-                }}
-              >
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, flex: 1 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Typography level="title-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-                      {project.name}
-                    </Typography>
-                    {capabilities?.canEditProject && (
-                      <Tooltip title="Rename Project" placement="top">
-                        <IconButton
-                          size="sm"
-                          variant="plain"
-                          onClick={() => {
-                            setProjectToRename(project);
-                            setRenameProjectValue(project.name || '');
-                          }}
-                          sx={{
-                            minWidth: 20,
-                            minHeight: 20,
-                            p: 0,
-                            color: linearTokens.colors.textMuted,
-                            '&:hover': {
-                              color: linearTokens.colors.textPrimary,
-                              bgcolor: linearTokens.colors.hover,
-                            },
-                          }}
-                        >
-                          <EditOutlinedIcon sx={{ fontSize: 13 }} />
-                        </IconButton>
-                      </Tooltip>
-                    )}
-                    {dept && (
-                      <Chip
-                        size="sm"
-                        sx={{
-                          bgcolor: linearTokens.colors.active,
-                          color: linearTokens.colors.textSecondary,
-                          fontSize: linearTokens.typography.fontSize.micro,
-                        }}
-                      >
-                        {dept.name}
-                      </Chip>
-                    )}
-                    {blockedCount > 0 && (
-                      <Chip
-                        size="sm"
-                        sx={{
-                          bgcolor: linearTokens.colors.status.blocked.bg,
-                          color: linearTokens.colors.status.blocked.color,
-                          fontSize: linearTokens.typography.fontSize.micro,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {blockedCount} Blocked
-                      </Chip>
-                    )}
-                    {errorCount > 0 && (
-                      <Chip
-                        size="sm"
-                        sx={{
-                          bgcolor: linearTokens.colors.severity.critical.bg,
-                          color: linearTokens.colors.severity.critical.color,
-                          fontSize: linearTokens.typography.fontSize.micro,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {errorCount} Errors
-                      </Chip>
-                    )}
-                  </Box>
-
-                  {project.description && (
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                      {project.description}
-                    </Typography>
-                  )}
-
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 0.5 }}>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                      Lead: {lead ? (lead.name || lead.email) : 'Unassigned'}
-                    </Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>
-                      {activeCount} active · {solvedCount} solved ({activeCount + solvedCount} total)
-                    </Typography>
-                    {activeOwners.length > 0 && (
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          '&:hover .owner-stack-avatar': {
-                            ml: '3px',
-                            transform: 'translateY(-2px)',
-                          },
-                          '&:hover .owner-stack-avatar:first-of-type': {
-                            ml: 0,
-                          },
-                        }}
-                      >
-                        {activeOwners.slice(0, 4).map((o, idx) => {
-                          const pos = o.jobTitle || o.job_title || o.UsersTitle;
-                          const tip = `${o.name || o.email}${pos ? ` · ${pos}` : ''}`;
-                          return (
-                            <Tooltip key={o.uid} title={tip} placement="top">
-                              <Avatar
-                                className="owner-stack-avatar"
-                                size="sm"
-                                src={o.avatarUrl || o.avatar_url || undefined}
-                                slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                                sx={{
-                                  width: 20,
-                                  height: 20,
-                                  fontSize: '9px',
-                                  ml: idx === 0 ? 0 : '-6px',
-                                  border: `2px solid ${linearTokens.colors.canvas}`,
-                                  bgcolor: linearTokens.colors.buttonInvertBg,
-                                  color: linearTokens.colors.textPrimary,
-                                  transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-                                  '&:hover': {
-                                    zIndex: 10,
-                                    transform: 'translateY(-3px) scale(1.08)',
-                                  },
-                                }}
-                              >
-                                {(o.name || o.email || 'U').trim().charAt(0).toUpperCase()}
-                              </Avatar>
-                            </Tooltip>
-                          );
-                        })}
-                      </Box>
-                    )}
-                  </Box>
-                </Box>
-
-                {/* Actions (All elements vertically centered on one clean baseline) */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-                  {capabilities?.canEditProject && (
-                    <Select
-                      size="sm"
-                      value={project.status || 'active'}
-                      onChange={(_, val) => val && handleProjectStatusChange(project.id, val as string)}
+              return (
+                <Box
+                  key={project.id}
+                  component="article"
+                  aria-label={project.name}
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) auto' },
+                    alignItems: 'center',
+                    columnGap: 3,
+                    rowGap: 0.5,
+                    mx: -2,
+                    px: 2,
+                    py: 2,
+                    borderRadius: t.radii.sm,
+                    '@media (hover: hover)': {
+                      '&:hover': { bgcolor: t.colors.subtle },
+                      '& .project-actions': { opacity: 0 },
+                      '&:hover .project-actions, &:focus-within .project-actions': { opacity: 1 },
+                    },
+                  }}
+                >
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography
+                      component="h2"
                       sx={{
-                        minWidth: 100,
-                        bgcolor: linearTokens.colors.canvas,
-                        borderColor: linearTokens.colors.borderSubtle,
-                        color: linearTokens.colors.textSecondary,
-                        fontSize: linearTokens.typography.fontSize.mini,
+                        fontSize: t.typography.fontSize.body,
+                        letterSpacing: t.typography.tracking.body,
+                        color: status === 'completed' ? t.colors.textSecondary : t.colors.textPrimary,
+                        overflowWrap: 'anywhere',
                       }}
                     >
-                      <Option value="active">Active</Option>
-                      <Option value="paused">Paused</Option>
-                      <Option value="completed">Completed</Option>
-                    </Select>
-                  )}
+                      {project.name}
+                      {status !== 'active' && (
+                        <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                          {STATUS_WORD[status] || status}
+                        </Box>
+                      )}
+                    </Typography>
+                    {project.description && (
+                      <Typography
+                        sx={{
+                          mt: 0.25,
+                          fontSize: t.typography.fontSize.regular,
+                          letterSpacing: t.typography.tracking.regular,
+                          color: t.colors.textSecondary,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {project.description}
+                      </Typography>
+                    )}
+                    <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small, color: t.colors.textTertiary }}>
+                      {!embedded && dept && <span>{dept.name}</span>}
+                      <span>{lead ? `Led by ${lead.name || lead.email}` : 'No lead'}</span>
+                      <span>{open === 0 && done === 0 ? 'No tasks' : `${open} open, ${done} done`}</span>
+                      {blocked > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{blocked} blocked</Box>}
+                      {errors > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{plural(errors, 'error', 'errors')}</Box>}
+                      {memberIds.length > 0 && <span>{plural(memberIds.length, 'person', 'people')}</span>}
+                    </Box>
+                  </Box>
 
-                  {/* Overlapping Members Avatar Stack (no dropdown box) */}
-                  {(() => {
-                    const assignedMemberObjs = (project.memberIds || [])
-                      .map((uid: string) => memberMap[uid] || selectableMembers.find((m) => m.uid === uid))
-                      .filter(Boolean);
-                    return (
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                        {assignedMemberObjs.length > 0 && (
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              '&:hover .member-stack-avatar': {
-                                ml: '4px',
-                                transform: 'translateY(-3px)',
-                              },
-                              '&:hover .member-stack-avatar:first-of-type': {
-                                ml: 0,
-                              },
+                  <Box className="project-actions" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: { xs: -1, md: 0 }, transition: `opacity ${t.motion.fast} ease` }}>
+                    {onOpenProjectIssues && (
+                      <TextButton onClick={() => onOpenProjectIssues(project.id)}>Tasks</TextButton>
+                    )}
+                    {onOpenProjectChannel && (
+                      <TextButton onClick={() => onOpenProjectChannel(project)}>Channel</TextButton>
+                    )}
+                    {canEdit && (
+                      <Dropdown>
+                        <MenuButton slots={{ root: TextButton }} slotProps={{ root: { 'aria-label': `People on ${project.name}` } as any }}>
+                          People
+                        </MenuButton>
+                        <Menu placement="bottom-end" sx={{ minWidth: 240, maxHeight: 360, overflowY: 'auto' }}>
+                          {selectableMembers.map((m) => {
+                            const on = memberIds.includes(m.uid);
+                            return (
+                              <MenuItem
+                                key={m.uid}
+                                role="menuitemcheckbox"
+                                aria-checked={on}
+                                onClick={() =>
+                                  handleProjectMembersChange(
+                                    project.id,
+                                    on ? memberIds.filter((id) => id !== m.uid) : [...memberIds, m.uid]
+                                  )
+                                }
+                                sx={{ justifyContent: 'space-between', gap: 2 }}
+                              >
+                                <span>{m.name || m.email}</span>
+                                <Box component="span" sx={{ fontSize: t.typography.fontSize.small, color: on ? t.colors.textPrimary : t.colors.textTertiary }}>
+                                  {on ? 'On project' : 'Add'}
+                                </Box>
+                              </MenuItem>
+                            );
+                          })}
+                        </Menu>
+                      </Dropdown>
+                    )}
+                    {canEdit && (
+                      <Dropdown>
+                        <MenuButton slots={{ root: TextButton }} slotProps={{ root: { 'aria-label': `More for ${project.name}` } as any }}>
+                          More
+                        </MenuButton>
+                        <Menu placement="bottom-end" sx={{ minWidth: 200 }}>
+                          {(['active', 'paused', 'completed'] as const)
+                            .filter((s) => s !== status)
+                            .map((s) => (
+                              <MenuItem key={s} onClick={() => handleProjectStatusChange(project.id, s)}>
+                                {s === 'active' ? 'Mark active' : s === 'paused' ? 'Pause' : 'Mark completed'}
+                              </MenuItem>
+                            ))}
+                          <MenuItem
+                            onClick={() => {
+                              setProjectToRename(project);
+                              setRenameProjectValue(project.name || '');
                             }}
                           >
-                            {assignedMemberObjs.slice(0, 5).map((m: any, idx: number) => {
-                              const pos = m.jobTitle || m.job_title || m.UsersTitle;
-                              const tooltipLabel = `${m.name || m.email}${pos ? ` · ${pos}` : ''}`;
-                              return (
-                                <Tooltip key={m.uid} title={tooltipLabel} placement="top">
-                                  <Avatar
-                                    className="member-stack-avatar"
-                                    size="sm"
-                                    src={m.avatarUrl || m.avatar_url || undefined}
-                                    slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                                    sx={{
-                                      width: 24,
-                                      height: 24,
-                                      fontSize: '10px',
-                                      ml: idx === 0 ? 0 : '-8px',
-                                      border: `2px solid ${linearTokens.colors.canvas}`,
-                                      bgcolor: linearTokens.colors.buttonInvertBg,
-                                      color: linearTokens.colors.textPrimary,
-                                      cursor: 'pointer',
-                                      transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-                                      '&:hover': {
-                                        zIndex: 10,
-                                        transform: 'translateY(-4px) scale(1.08)',
-                                      },
-                                    }}
-                                  >
-                                    {(m.name || m.email || 'U').trim().charAt(0).toUpperCase()}
-                                  </Avatar>
-                                </Tooltip>
-                              );
-                            })}
-                            {assignedMemberObjs.length > 5 && (
-                              <Typography level="body-xs" sx={{ ml: 0.75, color: linearTokens.colors.textTertiary, fontSize: '10px' }}>
-                                +{assignedMemberObjs.length - 5}
-                              </Typography>
-                            )}
-                          </Box>
-                        )}
-                        {capabilities?.canEditProject && (
-                          <Dropdown>
-                            <Tooltip title="Manage project members" placement="top">
-                              <MenuButton
-                                slots={{ root: IconButton }}
-                                slotProps={{
-                                  root: {
-                                    size: 'sm',
-                                    variant: 'plain',
-                                    sx: {
-                                      width: 24,
-                                      height: 24,
-                                      minWidth: 24,
-                                      minHeight: 24,
-                                      borderRadius: '50%',
-                                      bgcolor: linearTokens.colors.buttonSecondaryBg,
-                                      color: linearTokens.colors.textTertiary,
-                                      '&:hover': {
-                                        bgcolor: linearTokens.colors.hover,
-                                        color: linearTokens.colors.textPrimary,
-                                      },
-                                    },
-                                  },
-                                }}
-                              >
-                                <AddIcon sx={{ fontSize: 14 }} />
-                              </MenuButton>
-                            </Tooltip>
-                            <Menu
-                              placement="bottom-end"
-                              sx={{
-                                minWidth: 220,
-                                bgcolor: linearTokens.colors.elevated,
-                                border: `1px solid ${linearTokens.colors.borderMedium}`,
-                                boxShadow: linearTokens.shadows.commandMenu,
-                                p: 0.5,
-                              }}
-                            >
-                              {selectableMembers.map((m) => {
-                                const isAssigned = (project.memberIds || []).includes(m.uid);
-                                const pos = m.jobTitle || m.job_title || m.UsersTitle;
-                                return (
-                                  <MenuItem
-                                    key={m.uid}
-                                    onClick={(e) => e.preventDefault()}
-                                    sx={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'space-between',
-                                      gap: 1.5,
-                                      cursor: 'default',
-                                      borderRadius: linearTokens.radii.sm,
-                                      color: linearTokens.colors.textPrimary,
-                                      fontSize: linearTokens.typography.fontSize.mini,
-                                      '&:hover': { bgcolor: linearTokens.colors.hover },
-                                    }}
-                                  >
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-                                      <Avatar
-                                        size="sm"
-                                        src={m.avatarUrl || m.avatar_url || undefined}
-                                        slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                                        sx={{ width: 20, height: 20, fontSize: '9px', bgcolor: linearTokens.colors.buttonInvertBg, color: linearTokens.colors.textPrimary }}
-                                      >
-                                        {(m.name || m.email || 'U').trim().charAt(0).toUpperCase()}
-                                      </Avatar>
-                                      <Box sx={{ minWidth: 0 }}>
-                                        <Typography level="body-xs" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500 }}>
-                                          {m.name || m.email}
-                                        </Typography>
-                                        {pos && (
-                                          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontSize: '10px' }}>
-                                            {pos}
-                                          </Typography>
-                                        )}
-                                      </Box>
-                                    </Box>
-                                    {isAssigned ? (
-                                      <Button
-                                        size="sm"
-                                        variant="plain"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          const current = project.memberIds || [];
-                                          handleProjectMembersChange(
-                                            project.id,
-                                            current.filter((id: string) => id !== m.uid)
-                                          );
-                                        }}
-                                        sx={{
-                                          minHeight: 22,
-                                          px: 1,
-                                          fontSize: '11px',
-                                          color: linearTokens.colors.severity.critical.color,
-                                          bgcolor: linearTokens.colors.severity.critical.bg,
-                                          '&:hover': {
-                                            bgcolor: linearTokens.colors.severity.critical.color,
-                                            color: linearTokens.colors.buttonPrimaryText,
-                                          },
-                                        }}
-                                      >
-                                        Remove
-                                      </Button>
-                                    ) : (
-                                      <Button
-                                        size="sm"
-                                        variant="plain"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          const current = project.memberIds || [];
-                                          if (!current.includes(m.uid)) {
-                                            handleProjectMembersChange(project.id, [...current, m.uid]);
-                                          }
-                                        }}
-                                        sx={{
-                                          minHeight: 22,
-                                          px: 1,
-                                          fontSize: '11px',
-                                          color: linearTokens.colors.textPrimary,
-                                          bgcolor: linearTokens.colors.buttonSecondaryBg,
-                                          '&:hover': { bgcolor: linearTokens.colors.buttonSecondaryHover },
-                                        }}
-                                      >
-                                        Add
-                                      </Button>
-                                    )}
-                                  </MenuItem>
-                                );
-                              })}
-                            </Menu>
-                          </Dropdown>
-                        )}
-                      </Box>
-                    );
-                  })()}
-                  <Button
-                    size="sm"
-                    variant="plain"
-                    startDecorator={<ChatBubbleOutlineIcon sx={{ fontSize: 14 }} />}
-                    onClick={() => onOpenProjectChannel && onOpenProjectChannel(project)}
-                    sx={{
-                      color: linearTokens.colors.textSecondary,
-                      bgcolor: linearTokens.colors.buttonSecondaryBg,
-                      fontSize: linearTokens.typography.fontSize.mini,
-                      '&:hover': { bgcolor: linearTokens.colors.buttonSecondaryHover, color: linearTokens.colors.textPrimary },
-                    }}
-                  >
-                    Channel
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="plain"
-                    startDecorator={<ViewKanbanOutlinedIcon sx={{ fontSize: 14 }} />}
-                    onClick={() => onOpenProjectIssues && onOpenProjectIssues(project.id)}
-                    sx={{
-                      color: linearTokens.colors.textPrimary,
-                      bgcolor: linearTokens.colors.active,
-                      fontSize: linearTokens.typography.fontSize.mini,
-                      '&:hover': { bgcolor: linearTokens.colors.buttonSecondaryHover },
-                    }}
-                  >
-                    Tasks ({projectIssues.length})
-                  </Button>
-                  {capabilities?.canEditProject && (
-                    <Tooltip title="Delete Project">
-                      <IconButton
-                        size="sm"
-                        variant="plain"
-                        onClick={() => setProjectToDelete({ id: project.id, name: project.name || 'this project' })}
-                        sx={{
-                          color: linearTokens.colors.textMuted,
-                          '&:hover': {
-                            color: linearTokens.colors.severity.critical.color,
-                            bgcolor: linearTokens.colors.hover,
-                          },
-                        }}
-                      >
-                        <DeleteOutlineIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                </Box>
-              </Box>
-            );
-          })}
-        </Box>
-      )}
-
-      {/* New Project Modal */}
-      <Modal open={showNewModal} onClose={() => setShowNewModal(false)}>
-        <ModalDialog
-          sx={{
-            width: '440px',
-            maxWidth: '94vw',
-            bgcolor: linearTokens.colors.elevated,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            borderRadius: linearTokens.radii.lg,
-            p: 2.5,
-          }}
-        >
-          <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 1.5 }}>
-            Create Project
-          </Typography>
-          <form onSubmit={handleCreateProject}>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Project Name
-                </Typography>
-                <Input
-                  autoFocus
-                  placeholder="Project name (e.g. Mobile App v2)"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  sx={{
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textPrimary,
-                  }}
-                />
-              </Box>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Goal / Scope
-                </Typography>
-                <Textarea
-                  minRows={2}
-                  placeholder="Short goal or scope..."
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  sx={{
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                  }}
-                />
-              </Box>
-              <Box sx={{ display: 'flex', gap: 1 }}>
-                {!initialDepartmentId && (
-                  <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                      Team
-                    </Typography>
-                    <Select
-                      size="sm"
-                      placeholder="Team"
-                      value={newDeptId || null}
-                      onChange={(_, val) => setNewDeptId(val || '')}
-                      sx={{
-                        width: '100%',
-                        bgcolor: linearTokens.colors.subtle,
-                        borderColor: linearTokens.colors.borderSubtle,
-                        color: linearTokens.colors.textSecondary,
-                      }}
-                    >
-                      {capabilities?.isManager && <Option value="">No team</Option>}
-                      {creatableDepartments.map((d) => (
-                        <Option key={d.id} value={d.id}>{d.name}</Option>
-                      ))}
-                    </Select>
+                            Rename
+                          </MenuItem>
+                          <MenuItem
+                            onClick={() => setProjectToDelete({ id: project.id, name: project.name || 'this project' })}
+                            sx={{ color: t.colors.risk }}
+                          >
+                            Delete
+                          </MenuItem>
+                        </Menu>
+                      </Dropdown>
+                    )}
                   </Box>
-                )}
-                <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
-                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                    Project Lead
-                  </Typography>
-                  <Select
-                    size="sm"
-                    placeholder="Project Lead"
-                    value={newLeadId || null}
-                    onChange={(_, val) => {
-                      const leadUid = val || '';
-                      setNewLeadId(leadUid);
-                      if (leadUid) {
-                        setNewMemberIds((prev) => (prev.includes(leadUid) ? prev : [...prev, leadUid]));
-                      }
-                    }}
-                    sx={{
-                      width: '100%',
-                      bgcolor: linearTokens.colors.subtle,
-                      borderColor: linearTokens.colors.borderSubtle,
-                      color: linearTokens.colors.textSecondary,
-                    }}
-                  >
-                    <Option value="">Default (You)</Option>
-                    {members.map((m) => {
-                      const pos = m.jobTitle || m.job_title || m.UsersTitle;
-                      return (
-                        <Option key={m.uid} value={m.uid}>
-                          {m.name || m.email}{pos ? ` · ${pos}` : ''}
-                        </Option>
-                      );
-                    })}
+                </Box>
+              );
+            })
+          )}
+        </Box>
+      </Box>
+
+      {/* New project */}
+      <Modal open={showNewModal} onClose={() => !creating && setShowNewModal(false)}>
+        <ModalDialog aria-labelledby="new-project-title" sx={{ width: 560, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0, overflowY: 'auto' }}>
+          <form onSubmit={handleCreateProject}>
+            <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2 }}>
+              <Typography id="new-project-title" component="h2" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                New project
+              </Typography>
+              <TextButton onClick={() => setShowNewModal(false)} disabled={creating} sx={{ mr: -1 }}>Close</TextButton>
+            </Box>
+            <Input
+              autoFocus
+              aria-label="Project name"
+              placeholder="Project name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              variant="plain"
+              sx={{
+                mt: 1,
+                px: 0,
+                bgcolor: 'transparent',
+                fontSize: t.typography.fontSize.title3,
+                fontWeight: t.typography.weights.medium,
+                letterSpacing: t.typography.tracking.title,
+                color: t.colors.textPrimary,
+                '--Input-focusedThickness': '0px',
+                '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+                '& input::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+              }}
+            />
+            <Textarea
+              aria-label="Goal"
+              minRows={2}
+              maxRows={6}
+              placeholder="What is this project for?"
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              variant="plain"
+              sx={{
+                mt: 0.5,
+                px: 0,
+                bgcolor: 'transparent',
+                fontSize: t.typography.fontSize.regular,
+                lineHeight: t.typography.lineHeight.body,
+                color: t.colors.textSecondary,
+                '--Textarea-focusedThickness': '0px',
+                '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+                '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+              }}
+            />
+
+            <Box sx={{ mt: 3, display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr)', columnGap: 2, rowGap: 0.25, alignItems: 'center' }}>
+              {!initialDepartmentId && (
+                <>
+                  <Typography component="span" sx={labelSx}>Team</Typography>
+                  <Select variant="plain" size="sm" aria-label="Team" placeholder="Choose a team" value={newDeptId || null} onChange={(_, val) => setNewDeptId((val as string) || '')} sx={{ ...quietFieldSx, ml: 0 }}>
+                    {capabilities?.isManager && <Option value="">No team</Option>}
+                    {creatableDepartments.map((d) => (
+                      <Option key={d.id} value={d.id}>{d.name}</Option>
+                    ))}
                   </Select>
-                </Box>
-              </Box>
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, fontWeight: 500 }}>
-                  Assign Members
-                </Typography>
-                <Select
-                  size="sm"
-                  placeholder="Assign Team Member to Project..."
-                  value={null}
-                  onChange={(_, val) => {
-                    const uid = val as string;
-                    if (uid && !newMemberIds.includes(uid)) {
-                      setNewMemberIds([...newMemberIds, uid]);
-                    }
-                  }}
-                  sx={{
-                    bgcolor: linearTokens.colors.subtle,
-                    borderColor: linearTokens.colors.borderSubtle,
-                    color: linearTokens.colors.textSecondary,
-                  }}
-                >
-                  {members
-                    .filter((m) => !newMemberIds.includes(m.uid))
-                    .map((m) => {
-                      const pos = m.jobTitle || m.job_title || m.UsersTitle;
-                      return (
-                        <Option key={m.uid} value={m.uid}>
-                          {m.name || m.email}{pos ? ` · ${pos}` : ''}
-                        </Option>
-                      );
-                    })}
-                </Select>
-              </Box>
-              {newMemberIds.length > 0 && (
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-                  {newMemberIds.map((uid) => {
-                    const m = memberMap[uid];
-                    const pos = m?.jobTitle || m?.job_title || m?.UsersTitle;
-                    return (
-                      <Chip
-                        key={uid}
-                        size="sm"
-                        onClick={() => setNewMemberIds(newMemberIds.filter((id) => id !== uid))}
-                        sx={{
-                          bgcolor: linearTokens.colors.active,
-                          color: linearTokens.colors.textPrimary,
-                          fontSize: linearTokens.typography.fontSize.micro,
-                          cursor: 'pointer',
-                          '&:hover': { bgcolor: linearTokens.colors.hover },
-                        }}
-                      >
-                        {m ? `${m.name || m.email}${pos ? ` · ${pos}` : ''}` : uid} ×
-                      </Chip>
-                    );
-                  })}
-                </Box>
+                </>
               )}
-              {!initialDepartmentId && departments.length === 0 && onOpenCreateTeam && (
-                <Typography {...pressable()}
-                  level="body-xs"
-                  onClick={() => {
-                    setShowNewModal(false);
-                    onOpenCreateTeam();
-                  }}
-                  sx={{
-                    color: linearTokens.colors.textSecondary,
-                    cursor: 'pointer',
-                    '&:hover': { color: linearTokens.colors.textPrimary },
-                  }}
-                >
-                  No teams yet — + Create a Team first
-                </Typography>
-              )}
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, pt: 1 }}>
-                <Button
-                  size="sm"
-                  variant="plain"
-                  color="neutral"
-                  onClick={() => setShowNewModal(false)}
-                  sx={{
-                    color: linearTokens.colors.textTertiary,
-                    '&:hover': {
-                      color: linearTokens.colors.textPrimary,
-                      bgcolor: linearTokens.colors.hover,
-                    },
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  type="submit"
-                  disabled={!newName.trim() || creating}
-                  sx={{
-                    bgcolor: linearTokens.colors.buttonPrimaryBg,
-                    color: linearTokens.colors.buttonPrimaryText,
-                    fontWeight: 600,
-                    '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-                    '&.Mui-disabled': {
-                      bgcolor: linearTokens.colors.buttonSecondaryBg,
-                      color: linearTokens.colors.textMuted,
-                    },
-                  }}
-                >
-                  {creating ? 'Creating...' : 'Create Project'}
-                </Button>
+              <Typography component="span" sx={labelSx}>Lead</Typography>
+              <Select
+                variant="plain"
+                size="sm"
+                aria-label="Lead"
+                value={newLeadId}
+                onChange={(_, val) => {
+                  const leadUid = (val as string) || '';
+                  setNewLeadId(leadUid);
+                  if (leadUid) setNewMemberIds((prev) => (prev.includes(leadUid) ? prev : [...prev, leadUid]));
+                }}
+                sx={{ ...quietFieldSx, ml: 0 }}
+              >
+                <Option value="">You</Option>
+                {members
+                  .filter((m) => m.uid !== currentUser?.uid)
+                  .map((m) => (
+                    <Option key={m.uid} value={m.uid}>{m.name || m.email}</Option>
+                  ))}
+              </Select>
+              <Typography component="span" sx={labelSx}>People</Typography>
+              <Select
+                variant="plain"
+                size="sm"
+                aria-label="Add a person"
+                placeholder="Add a person"
+                value={null}
+                onChange={(_, val) => {
+                  const uid = val as string;
+                  if (uid && !newMemberIds.includes(uid)) setNewMemberIds([...newMemberIds, uid]);
+                }}
+                sx={{ ...quietFieldSx, ml: 0, color: t.colors.textTertiary }}
+              >
+                {teamFilteredMembers
+                  .filter((m) => !newMemberIds.includes(m.uid))
+                  .map((m) => (
+                    <Option key={m.uid} value={m.uid}>{m.name || m.email}</Option>
+                  ))}
+              </Select>
+            </Box>
+            {newMemberIds.length > 0 && (
+              <Box sx={{ mt: 1, ml: { xs: 0, sm: '104px' }, display: 'flex', flexWrap: 'wrap', columnGap: 0.5 }}>
+                {newMemberIds.map((uid) => {
+                  const m = memberMap[uid];
+                  const name = m ? m.name || m.email : 'Unknown person';
+                  return (
+                    <TextButton
+                      key={uid}
+                      aria-label={`Remove ${name}`}
+                      onClick={() => setNewMemberIds(newMemberIds.filter((id) => id !== uid))}
+                      sx={{ color: t.colors.textSecondary }}
+                    >
+                      {name}
+                      <Box component="span" aria-hidden sx={{ ml: 0.75, color: t.colors.textTertiary }}>×</Box>
+                    </TextButton>
+                  );
+                })}
               </Box>
+            )}
+            {!initialDepartmentId && departments.length === 0 && onOpenCreateTeam && (
+              <TextButton
+                onClick={() => {
+                  setShowNewModal(false);
+                  onOpenCreateTeam();
+                }}
+                sx={{ mt: 1, ml: -1 }}
+              >
+                There are no teams yet. Create one first
+              </TextButton>
+            )}
+            <Box sx={{ mt: 4, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
+              <TextButton onClick={() => setShowNewModal(false)} disabled={creating}>Cancel</TextButton>
+              <Button size="sm" type="submit" disabled={!newName.trim() || creating} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                {creating ? 'Creating' : 'Create project'}
+              </Button>
             </Box>
           </form>
         </ModalDialog>
       </Modal>
 
-      {/* Rename Project Modal */}
+      {/* Rename */}
       <Modal open={Boolean(projectToRename)} onClose={() => !renamingProject && setProjectToRename(null)}>
-        <ModalDialog
-          component="form"
-          onSubmit={confirmRenameProject}
-          sx={{
-            width: 400,
-            maxWidth: '92vw',
-            p: 2.5,
-            bgcolor: linearTokens.colors.surface,
-            border: `1px solid ${linearTokens.colors.borderMedium}`,
-            boxShadow: linearTokens.shadows.commandMenu,
-          }}
-        >
-          <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.5 }}>
-            Rename Project
-          </Typography>
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, mb: 2 }}>
-            Update the name for <Box component="span" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>{projectToRename?.name}</Box>.
+        <ModalDialog component="form" onSubmit={confirmRenameProject} aria-labelledby="rename-project-title" sx={{ width: 420, maxWidth: '92vw', p: 3, gap: 0 }}>
+          <Typography id="rename-project-title" component="h2" sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
+            Rename project
           </Typography>
           <Input
             autoFocus
-            placeholder="Project name"
+            aria-label="Project name"
             value={renameProjectValue}
             onChange={(e) => setRenameProjectValue(e.target.value)}
             required
-            sx={{ mb: 2 }}
+            sx={{ mt: 2 }}
           />
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-            <Button
-              size="sm"
-              variant="plain"
-              disabled={renamingProject}
-              onClick={() => setProjectToRename(null)}
-              sx={{
-                bgcolor: 'transparent',
-                color: linearTokens.colors.textPrimary,
-                '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              type="submit"
-              disabled={!renameProjectValue.trim() || renamingProject}
-              sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-              }}
-            >
-              {renamingProject ? 'Saving...' : 'Save Name'}
+          <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
+            <TextButton disabled={renamingProject} onClick={() => setProjectToRename(null)}>Cancel</TextButton>
+            <Button size="sm" type="submit" disabled={!renameProjectValue.trim() || renamingProject} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+              {renamingProject ? 'Saving' : 'Save'}
             </Button>
           </Box>
         </ModalDialog>
@@ -1067,7 +620,7 @@ export default function ProjectsView({
         onConfirm={confirmDeleteProject}
         onCancel={() => setProjectToDelete(null)}
       >
-        <ConfirmTarget>{projectToDelete?.name}</ConfirmTarget> will be deleted, along with its channel messages. Its issues stay but won't belong to a project. This can't be undone.
+        <ConfirmTarget>{projectToDelete?.name}</ConfirmTarget> will be deleted, along with its channel messages. Its tasks stay but won't belong to a project. This can't be undone.
       </ConfirmDialog>
     </Box>
   );
