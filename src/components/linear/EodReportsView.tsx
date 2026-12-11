@@ -18,7 +18,7 @@ import {
 } from '@mui/joy';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -254,12 +254,13 @@ export default function EodReportsView({
     () => new Set(departments.map((d) => d.id)),
     [departments]
   );
-  const isAdminScoped = capabilities?.role === 'admin';
+  // Everyone except managers sees only reports from their own teams (and their own).
+  const isAdminScoped = !capabilities?.isManager;
 
   const visibleReports = useMemo(() => {
     return reports.filter((r) => {
       if (isAdminScoped && r.user_id !== uid) {
-        // Admin only sees EOD reports for teams they belong to
+        // Only reports from teams this person belongs to
         if (!r.department_id || !visibleDeptIds.has(r.department_id)) {
           return false;
         }
@@ -396,14 +397,7 @@ export default function EodReportsView({
               type="submit"
               disabled={!doneSummary.trim() || submitting}
               sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-                '&.Mui-disabled': {
-                  bgcolor: linearTokens.colors.buttonSecondaryBg,
-                  color: linearTokens.colors.textMuted,
-                },
+                ...primaryButtonSx,
               }}
             >
               {submitting ? 'Saving...' : editingReport ? 'Update EOD' : myTodayReport ? "Update Today's EOD" : 'Submit EOD'}

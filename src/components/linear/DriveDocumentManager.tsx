@@ -2618,13 +2618,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                       )
                     }
                     sx={{
+                      ...primaryButtonSx,
                       fontSize: '0.74rem',
-                      fontWeight: 600,
-                      bgcolor: '#ffffff',
-                      color: '#000000',
-                      border: 'none',
-                      borderRadius: linearTokens.radii.sm,
-                      '&:hover': { bgcolor: '#e6e6e6' },
                     }}
                   >
                     {copiedId === previewItem?.id ? 'Copied' : 'Copy Link'}
@@ -2638,13 +2633,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     rel="noopener noreferrer"
                     startDecorator={<OpenInNewRoundedIcon sx={{ fontSize: 14, color: '#000000' }} />}
                     sx={{
+                      ...primaryButtonSx,
                       fontSize: '0.74rem',
-                      fontWeight: 600,
-                      bgcolor: '#ffffff',
-                      color: '#000000',
-                      border: 'none',
-                      borderRadius: linearTokens.radii.sm,
-                      '&:hover': { bgcolor: '#e6e6e6' },
                     }}
                   >
                     Open in Drive

@@ -9,7 +9,8 @@ import {
 } from '../../lib/supabaseService';
 import { describeError } from '../../contexts/ToastContext';
 
-export type InviteRole = 'member' | 'admin' | 'ceo';
+/** 'lead' = a member who leads the teams chosen for them. */
+export type InviteRole = 'member' | 'lead' | 'admin' | 'ceo';
 
 export interface InviteRow {
   id: string;
@@ -73,6 +74,8 @@ type Options = {
   invitedBy?: string | null;
   /** Teams every invite in this form joins (the team page passes its own team). */
   fixedDepartmentIds?: string[];
+  /** Team leads may only invite people into a team, so each row needs one. */
+  requireTeam?: boolean;
 };
 
 /**
@@ -81,7 +84,7 @@ type Options = {
  * After a send, rows whose invitation was created are removed, so pressing
  * Send again only retries the ones that failed instead of inviting the others twice.
  */
-export function useBulkInvite({ workspaceId, invitedBy, fixedDepartmentIds }: Options) {
+export function useBulkInvite({ workspaceId, invitedBy, fixedDepartmentIds, requireTeam }: Options) {
   const [rows, setRows] = useState<InviteRow[]>(() => [newInviteRow()]);
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState<InviteResult[]>([]);
@@ -129,6 +132,14 @@ export function useBulkInvite({ workspaceId, invitedBy, fixedDepartmentIds }: Op
     if (filledRows.length === 0) return 'Enter at least one email address.';
     const bad = filledRows.find((r) => !EMAIL_PATTERN.test(r.email.trim()));
     if (bad) return `“${bad.email.trim()}” isn't a valid email address.`;
+    const leadWithoutTeam = filledRows.find(
+      (r) => r.role === 'lead' && r.departmentIds.length === 0 && (fixedDepartmentIds || []).length === 0
+    );
+    if (leadWithoutTeam) return `Choose which team ${leadWithoutTeam.email.trim()} will lead.`;
+    if (requireTeam && (fixedDepartmentIds || []).length === 0) {
+      const noTeam = filledRows.find((r) => r.departmentIds.length === 0);
+      if (noTeam) return `Choose a team for ${noTeam.email.trim()}. You can invite people into the teams you lead.`;
+    }
     const seen = new Set<string>();
     for (const r of filledRows) {
       const key = r.email.trim().toLowerCase();
@@ -158,8 +169,11 @@ export function useBulkInvite({ workspaceId, invitedBy, fixedDepartmentIds }: Op
             workspaceId: workspaceId!,
             email,
             jobTitle: row.position.trim() || 'Team Member',
-            role: row.role,
+            // A team lead joins as a member who leads the chosen teams.
+            role: row.role === 'lead' ? 'member' : row.role,
             departmentIds: Array.from(new Set([...(fixedDepartmentIds || []), ...row.departmentIds])),
+            leadDepartmentIds:
+              row.role === 'lead' ? Array.from(new Set([...(fixedDepartmentIds || []), ...row.departmentIds])) : [],
             invitedBy: invitedBy || null,
           });
           let outcome: InviteEmailOutcome;
@@ -228,4 +242,17 @@ export function useBulkInvite({ workspaceId, invitedBy, fixedDepartmentIds }: Op
     reset,
     send,
   };
+}
+
+/**
+ * Roles someone may invite with: the master admin and CEO can invite anyone,
+ * admins can invite members and team leads, team leads only members.
+ */
+export function inviteRoleOptions(access: {
+  isTopLevel?: boolean;
+  isManager?: boolean;
+} | null | undefined): InviteRole[] {
+  if (access?.isTopLevel) return ['member', 'lead', 'admin', 'ceo'];
+  if (access?.isManager) return ['member', 'lead'];
+  return ['member'];
 }

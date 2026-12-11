@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import React, { createContext, useState, useContext, useEffect, useMemo } from 'react';
 import {
   signOutUser,
   subscribeToAuthChanges,
@@ -9,7 +9,7 @@ import {
   getWorkspaceDetails,
   getUserProfile
 } from '../lib/supabaseService';
-import { resolveWorkspaceRole, getRoleCapabilities } from '../lib/permissions';
+import { resolveWorkspaceRole, getWorkspaceAccess, isWorkspaceOwner } from '../lib/permissions';
 import { clearSessionCache } from '../lib/sessionCache';
 
 // Create the auth context
@@ -199,7 +199,7 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
       if (uid && workspaceDetails) {
         let freshWorkspaces = await getUserWorkspaces(uid).catch(() => workspaces || {});
         const existingMembership = freshWorkspaces?.[workspaceId];
-        const isOwner = workspaceDetails.CeoUid === uid || workspaceDetails.createdByUid === uid;
+        const isOwner = isWorkspaceOwner(workspaceDetails, uid);
         // Only the CEO or creator can restore their own missing membership row.
         // Everyone else joins through an invitation (accept_workspace_invitation).
         if (!existingMembership && isOwner) {
@@ -301,7 +301,20 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
   };
   
   const workspaceRole = resolveWorkspaceRole(currentUser, currentWorkspace, workspaces);
-  const capabilities = getRoleCapabilities(workspaceRole);
+  const activeUid = currentUser?.id || currentUser?.uid || null;
+  const activeEntry = currentWorkspace?.id ? workspaces?.[currentWorkspace.id] : null;
+  const leadIdsKey = (activeEntry?.leadDepartmentIds || []).join(',');
+  const capabilities = useMemo(
+    () =>
+      getWorkspaceAccess(workspaceRole, {
+        uid: activeUid,
+        workspace: { ...activeEntry, ...currentWorkspace },
+        leadDepartmentIds: leadIdsKey ? leadIdsKey.split(',') : [],
+      }),
+    // Recompute only when the inputs that decide access change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workspaceRole, activeUid, currentWorkspace?.id, currentWorkspace?.masterAdminUid, currentWorkspace?.CeoUid, activeEntry?.masterAdminUid, leadIdsKey]
+  );
 
   return (
     <AuthContext.Provider

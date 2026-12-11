@@ -17,6 +17,8 @@ type ConfirmDialogProps = {
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Keeps the confirm button off until a condition is met (e.g. typing a name). */
+  confirmDisabled?: boolean;
 };
 
 const critical = linearTokens.colors.severity.critical;
@@ -34,6 +36,7 @@ export default function ConfirmDialog({
   busy = false,
   onConfirm,
   onCancel,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   const titleId = React.useId();
   const descId = React.useId();
@@ -78,7 +81,7 @@ export default function ConfirmDialog({
           </Button>
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             onClick={onConfirm}
             sx={{
               bgcolor: critical.bg,

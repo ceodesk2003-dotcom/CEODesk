@@ -116,7 +116,7 @@ export default function CommandPalette({
         }
 
         // Cmd/Ctrl + P -> Projects (CEO)
-        if (key === 'p' && capabilities?.role === 'ceo') {
+        if (key === 'p' && (capabilities?.isManager || capabilities?.isLead)) {
           e.preventDefault();
           onClose(false);
           onSelectView('projects');
@@ -287,7 +287,7 @@ export default function CommandPalette({
       if (!capabilities?.canCreateIssue) return false;
     }
     if (cmd.id === 'bugs' || cmd.id === 'channels') return false;
-    if (cmd.id === 'projects' && capabilities?.role !== 'ceo') return false;
+    if (cmd.id === 'projects' && !(capabilities?.isManager || capabilities?.isLead)) return false;
     if (cmd.id === 'godseye') return false;
     if ((cmd.id === 'team' || cmd.id === 'invite') && !capabilities?.canManageWorkspace) return false;
     return cmd.label.toLowerCase().includes(search.toLowerCase());

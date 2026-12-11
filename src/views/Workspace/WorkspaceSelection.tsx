@@ -25,6 +25,7 @@ import { useToast } from '../../contexts/ToastContext';
 
 import { linearTokens } from '../../theme/linearTheme';
 import { WorkspaceSelectionSkeleton } from '../../components/linear/ShimmerSkeleton';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { pressable } from '@/lib/a11y';
 
 const WorkspaceSelection = () => {
@@ -33,6 +34,8 @@ const WorkspaceSelection = () => {
   const toast = useToast();
   const [workspaces, setWorkspaces] = useState<any[]>([]);
   const [memberCounts, setMemberCounts] = useState<Record<string, any>>({}); // { [workspaceId]: count }
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -141,11 +144,15 @@ const WorkspaceSelection = () => {
   };
 
   const handleSignOut = async () => {
+    setSigningOut(true);
     try {
       await signOut();
+      setSignOutConfirmOpen(false);
       navigate('/auth/signin');
     } catch (error) {
       toast.error(error, "Couldn't sign you out.");
+    } finally {
+      setSigningOut(false);
     }
   };
 
@@ -243,7 +250,7 @@ const WorkspaceSelection = () => {
             variant="outlined" 
             color="neutral" 
             size="sm"
-            onClick={handleSignOut}
+            onClick={() => setSignOutConfirmOpen(true)}
           >
             Sign Out
           </Button>
@@ -407,6 +414,18 @@ const WorkspaceSelection = () => {
           © {new Date().getFullYear()} CEODesk. All rights reserved.
         </Typography>
       </Box>
+
+      <ConfirmDialog
+        open={signOutConfirmOpen}
+        title="Sign out?"
+        confirmLabel="Sign out"
+        busyLabel="Signing out…"
+        busy={signingOut}
+        onConfirm={handleSignOut}
+        onCancel={() => !signingOut && setSignOutConfirmOpen(false)}
+      >
+        Are you sure you want to sign out of CEODesk?
+      </ConfirmDialog>
     </Box>
   );
 };

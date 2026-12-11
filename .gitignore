@@ -39,3 +39,6 @@ server/*firebase-adminsdk*.json
 # Local tool logs
 firebase-debug.log
 firestore-debug.log
+
+# Local backup / reference folders
+/Landing files/

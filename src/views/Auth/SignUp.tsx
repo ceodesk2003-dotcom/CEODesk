@@ -19,7 +19,7 @@ import {
   type InvitationPreview,
 } from '../../lib/supabaseService';
 import { clearSessionCache } from '../../lib/sessionCache';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx, neumorphicRecessedSocketSx } from '../../theme/linearTheme';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RedirectIfAuthenticated from '../../components/RedirectIfAuthenticated';
 
@@ -203,21 +203,24 @@ const SignUp = () => {
               onClick={handleGoogleSignUp}
               startDecorator={
                 !loading ? (
-                  <img style={{ width: '18px', height: '18px' }} src="/google.png" alt="Google" />
+                  <Box
+                    sx={{
+                      ...neumorphicRecessedSocketSx,
+                      width: 26,
+                      height: 26,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <img style={{ width: '16px', height: '16px' }} src="/google.png" alt="Google" />
+                  </Box>
                 ) : undefined
               }
               sx={{
-                bgcolor: '#ffffff',
-                color: '#08090a',
-                fontWeight: 600,
+                ...primaryButtonSx,
                 fontSize: '13px',
-                borderRadius: '20px',
-                height: 42,
-                border: 'none',
-                boxShadow: '0 1px 2px rgba(0,0,0,0.4)',
-                transition: 'all 0.16s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
-                '&:hover': { bgcolor: '#e6e6e6' },
-                '&:active': { transform: 'scale(0.97)' },
+                height: 44,
               }}
             >
               {tokenParam ? 'Accept & Continue with Google' : 'Continue with Google'}

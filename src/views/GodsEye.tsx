@@ -210,7 +210,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         status === 401
           ? 'Your session has ended. Sign in again to ask GodsEye.'
           : status === 403
-          ? 'GodsEye is only available to CEOs and team leads in this workspace.'
+          ? 'GodsEye is available to the master admin, CEO, admins and team leads.'
           : status
           ? "GodsEye couldn't answer that. Try again in a moment."
           : "Couldn't reach GodsEye. Check your connection and try again.";

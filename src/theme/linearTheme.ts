@@ -148,16 +148,73 @@ export const linearTokens = {
 };
 
 /**
+ * Tactile, soft-3D neumorphic surface for light buttons on high-contrast surfaces.
+ * Features overhead rim lighting, soft elevation, and a physical pressed state.
+ */
+export const neumorphicLightButtonSx = {
+  background: 'linear-gradient(180deg, #ffffff 0%, #eff1f5 100%)',
+  bgcolor: '#f7f8fa',
+  color: '#111114',
+  fontWeight: 600,
+  borderRadius: '9999px',
+  border: '1px solid rgba(0, 0, 0, 0.08)',
+  borderBottomColor: 'rgba(0, 0, 0, 0.16)',
+  boxShadow:
+    'inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12)',
+  transition: 'transform 120ms ease, box-shadow 140ms ease, background 140ms ease',
+  '&:hover': {
+    background: 'linear-gradient(180deg, #ffffff 0%, #f5f6f9 100%)',
+    bgcolor: '#ffffff',
+    transform: 'translateY(-0.5px)',
+    boxShadow:
+      'inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -1px 0 rgba(0, 0, 0, 0.06), 0 6px 16px rgba(0, 0, 0, 0.26), 0 2px 4px rgba(0, 0, 0, 0.14)',
+  },
+  '&:active': {
+    transform: 'translateY(1px)',
+    background: 'linear-gradient(180deg, #e5e7ec 0%, #f1f2f6 100%)',
+    borderTopColor: 'rgba(0, 0, 0, 0.14)',
+    borderBottomColor: 'rgba(0, 0, 0, 0.06)',
+    boxShadow:
+      'inset 0 2px 5px rgba(0, 0, 0, 0.18), inset 0 1px 2px rgba(0, 0, 0, 0.12)',
+  },
+  '&.Mui-disabled': {
+    background: 'linear-gradient(180deg, #e2e4e8 0%, #d5d8de 100%)',
+    color: 'rgba(17, 17, 20, 0.45)',
+    boxShadow: 'none',
+    transform: 'none',
+  },
+} as const;
+
+/**
+ * Tactile, soft-3D neumorphic surface for light squircle cards.
+ */
+export const neumorphicLightCardSx = {
+  background: 'linear-gradient(180deg, #ffffff 0%, #f1f3f7 100%)',
+  bgcolor: '#f8f9fb',
+  color: '#111114',
+  borderRadius: '16px',
+  border: '1px solid rgba(0, 0, 0, 0.07)',
+  borderBottomColor: 'rgba(0, 0, 0, 0.14)',
+  boxShadow:
+    'inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(0, 0, 0, 0.05), 0 6px 18px rgba(0, 0, 0, 0.16), 0 2px 4px rgba(0, 0, 0, 0.08)',
+  transition: 'transform 140ms ease, box-shadow 140ms ease',
+} as const;
+
+/**
+ * Recessed inner socket for icons, badges, or toggles placed inside a light neumorphic button/card.
+ */
+export const neumorphicRecessedSocketSx = {
+  background: 'linear-gradient(180deg, #e2e5eb 0%, #eef0f4 100%)',
+  color: '#111114',
+  borderRadius: '9999px',
+  boxShadow:
+    'inset 0 1.5px 3px rgba(0, 0, 0, 0.16), 0 1px 0 rgba(255, 255, 255, 0.85)',
+} as const;
+
+/**
  * Style for the white, high-contrast primary button (the main action on a screen).
  * Spread it into a Joy Button's sx and add any size tweaks after it.
  */
-export const primaryButtonSx = {
-  bgcolor: linearTokens.colors.buttonPrimaryBg,
-  color: linearTokens.colors.buttonPrimaryText,
-  fontWeight: 600,
-  border: 'none',
-  borderRadius: linearTokens.radii.sm,
-  '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-} as const;
+export const primaryButtonSx = neumorphicLightButtonSx;
 
 export default linearTokens;

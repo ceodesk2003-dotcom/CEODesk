@@ -1,5 +1,6 @@
 'use client';
 
+
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
@@ -16,10 +17,10 @@ import {
 } from '@mui/joy';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { linearTokens } from '../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../theme/linearTheme';
 import { getDepartments } from '../lib/supabaseService';
 import { getWorkspaceCache, setWorkspaceCacheField } from '../lib/sessionCache';
-import { useBulkInvite } from './invite/useBulkInvite';
+import { inviteRoleOptions, useBulkInvite } from './invite/useBulkInvite';
 import { InviteLinksList, InviteRowsEditor, InviteSummaryMessage } from './invite/InviteRows';
 
 // {name}, {Position} and {workspace} are filled in for each person by the server.
@@ -35,17 +36,18 @@ function defaultSubject(workspaceName: string) {
 type Props = { open: boolean; onClose: () => void };
 
 export default function AddTeammateModal({ open, onClose }: Props) {
-  const { currentWorkspace, currentUser } = useAuth();
+  const { currentWorkspace, currentUser, capabilities } = useAuth();
   const toast = useToast();
   const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || '';
   const workspaceId = currentWorkspace?.id || '';
   const currentUid = currentUser?.uid || currentUser?.id;
-  // Only the workspace CEO or creator may invite CEOs and team leads (enforced in the database too).
-  const canInviteLeads = Boolean(
-    currentUid && (currentWorkspace?.CeoUid === currentUid || currentWorkspace?.createdByUid === currentUid)
-  );
+  // Master admin/CEO: any role. Admins: members and leads. Leads: members of their own teams.
+  // The database enforces the same rules.
+  const roleOptions = inviteRoleOptions(capabilities);
+  const isManager = Boolean(capabilities?.isManager);
+  const ledTeamsKey = (capabilities?.leadDepartmentIds || []).join(',');
 
-  const invite = useBulkInvite({ workspaceId, invitedBy: currentUid });
+  const invite = useBulkInvite({ workspaceId, invitedBy: currentUid, requireTeam: !isManager });
   const cachedDepartments = workspaceId ? getWorkspaceCache(workspaceId)?.departments : undefined;
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>(cachedDepartments || []);
   const [departmentsLoading, setDepartmentsLoading] = useState<boolean>(
@@ -67,9 +69,16 @@ export default function AddTeammateModal({ open, onClose }: Props) {
       setDepartmentsLoading(false);
       return;
     }
+    // Team leads can only invite people into the teams they lead.
+    const scopeDepts = (list: Array<{ id: string; name: string }>) => {
+      if (isManager) return list;
+      const led = ledTeamsKey ? ledTeamsKey.split(',') : [];
+      return list.filter((d) => led.includes(d.id));
+    };
+
     const cached = getWorkspaceCache(workspaceId)?.departments;
     if (cached && cached.length > 0) {
-      setDepartments(cached);
+      setDepartments(scopeDepts(cached));
       setDepartmentsLoading(false);
     } else {
       setDepartmentsLoading(true);
@@ -79,8 +88,8 @@ export default function AddTeammateModal({ open, onClose }: Props) {
       .then((depts) => {
         if (!current) return;
         const list = depts || [];
-        setDepartments(list);
         setWorkspaceCacheField(workspaceId, 'departments', list);
+        setDepartments(scopeDepts(list));
       })
       .catch((err) => current && toast.error(err, "Couldn't load teams. You can still invite people without one."))
       .finally(() => current && setDepartmentsLoading(false));
@@ -89,7 +98,7 @@ export default function AddTeammateModal({ open, onClose }: Props) {
     };
     // toast is stable; re-run only when the dialog opens or the workspace changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, workspaceId, workspaceName, reset]);
+  }, [open, workspaceId, workspaceName, reset, isManager, ledTeamsKey]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,7 +151,7 @@ export default function AddTeammateModal({ open, onClose }: Props) {
               rows={invite.rows}
               disabled={invite.sending}
               loading={departmentsLoading}
-              canInviteLeads={canInviteLeads}
+              roleOptions={roleOptions}
               departments={departments}
               onUpdate={invite.updateRow}
               onAdd={invite.addRow}
@@ -198,11 +207,8 @@ export default function AddTeammateModal({ open, onClose }: Props) {
               loading={invite.sending}
               disabled={count === 0}
               sx={{
+                ...primaryButtonSx,
                 mt: 0.5,
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
               }}
             >
               {count > 1 ? `Send ${count} invitations` : 'Send invitation'}

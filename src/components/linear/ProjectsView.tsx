@@ -26,7 +26,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import {
   createProject,
   updateProject,
@@ -117,15 +117,22 @@ export default function ProjectsView({
     return map;
   }, [members]);
 
+  const canRunTeam = (deptId: string | null | undefined) => Boolean(capabilities?.canRunTeam?.(deptId));
+  // Teams this person may create projects in: every team for managers, led teams for leads.
+  const creatableDepartments = useMemo(
+    () => (capabilities?.isManager ? departments : departments.filter((d) => capabilities?.canRunTeam?.(d.id))),
+    [departments, capabilities]
+  );
+
   useEffect(() => {
     if (showNewModal && !newDeptId) {
       if (initialDepartmentId) {
         setNewDeptId(initialDepartmentId);
-      } else if (departments.length === 1) {
-        setNewDeptId(departments[0].id);
+      } else if (creatableDepartments.length === 1 || (!capabilities?.isManager && creatableDepartments.length > 0)) {
+        setNewDeptId(creatableDepartments[0].id);
       }
     }
-  }, [showNewModal, newDeptId, departments, initialDepartmentId]);
+  }, [showNewModal, newDeptId, creatableDepartments, initialDepartmentId, capabilities?.isManager]);
 
   const visibleProjects = useMemo(() => {
     if (!initialDepartmentId) return projects;
@@ -219,7 +226,8 @@ export default function ProjectsView({
     }
   };
 
-  const isAdminScoped = capabilities?.role === 'admin';
+  // Leads and members see only their teams; leads create projects only in teams they lead.
+  const isAdminScoped = !capabilities?.isManager;
   const totalActiveIssues = issues.filter((i) => i.status !== 'done' && i.status !== 'canceled').length;
   const totalSolvedIssues = issues.filter((i) => i.status === 'done').length;
   const totalLifetimeIssues = totalActiveIssues + totalSolvedIssues;
@@ -248,16 +256,13 @@ export default function ProjectsView({
               : 'Live rollup of active projects, owners, errors, and blockers across teams.'}
           </Typography>
         </Box>
-        {capabilities?.canCreateProject && (
+        {capabilities?.canCreateProject && (initialDepartmentId ? canRunTeam(initialDepartmentId) : creatableDepartments.length > 0 || capabilities?.isManager) && (
           <Button
             size="sm"
             startDecorator={<AddIcon sx={{ fontSize: 15 }} />}
             onClick={() => setShowNewModal(true)}
             sx={{
-              bgcolor: linearTokens.colors.buttonPrimaryBg,
-              color: linearTokens.colors.buttonPrimaryText,
-              fontWeight: 600,
-              '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
+              ...primaryButtonSx,
             }}
           >
             New Project
@@ -842,8 +847,8 @@ export default function ProjectsView({
                         color: linearTokens.colors.textSecondary,
                       }}
                     >
-                      <Option value="">No Team</Option>
-                      {departments.map((d) => (
+                      {capabilities?.isManager && <Option value="">No team</Option>}
+                      {creatableDepartments.map((d) => (
                         <Option key={d.id} value={d.id}>{d.name}</Option>
                       ))}
                     </Select>

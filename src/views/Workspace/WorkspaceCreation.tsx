@@ -22,6 +22,7 @@ import {
 } from '../../lib/supabaseService';
 import { clearSessionCache } from '../../lib/sessionCache';
 import { linearTokens } from '../../theme/linearTheme';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 
 const WorkspaceCreation = () => {
@@ -30,6 +31,8 @@ const WorkspaceCreation = () => {
 
   // Wizard step: 1 = "Set up your profile", 2 = "Create a workspace"
   const [step, setStep] = useState(1);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   // Step 1: Profile state
   const [name, setName] = useState('');
@@ -206,11 +209,15 @@ const WorkspaceCreation = () => {
   };
 
   const handleSignOut = async () => {
+    setSigningOut(true);
     try {
       await signOut();
       navigate('/auth/signin');
     } catch (err) {
       navigate('/auth/signin');
+    } finally {
+      setSigningOut(false);
+      setSignOutConfirmOpen(false);
     }
   };
 
@@ -580,7 +587,7 @@ const WorkspaceCreation = () => {
               </Typography>
               <Button
                 variant="plain"
-                onClick={handleSignOut}
+                onClick={() => setSignOutConfirmOpen(true)}
                 sx={{
                   color: '#8a8f98',
                   fontSize: '12px',
@@ -640,6 +647,18 @@ const WorkspaceCreation = () => {
           </Box>
         );
       })()}
+
+      <ConfirmDialog
+        open={signOutConfirmOpen}
+        title="Sign out?"
+        confirmLabel="Sign out"
+        busyLabel="Signing out…"
+        busy={signingOut}
+        onConfirm={handleSignOut}
+        onCancel={() => !signingOut && setSignOutConfirmOpen(false)}
+      >
+        Are you sure you want to sign out of CEODesk?
+      </ConfirmDialog>
     </Box>
   );
 };

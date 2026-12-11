@@ -16,7 +16,7 @@ import AddIcon from '@mui/icons-material/Add';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import ViewKanbanOutlinedIcon from '@mui/icons-material/ViewKanbanOutlined';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import {
   subscribeToWorkspaceIssues,
   updateIssue,
@@ -388,11 +388,8 @@ export default function IssuesWorkspace({
                       setModalOpen(true);
                     }}
                     sx={{
-                      bgcolor: linearTokens.colors.buttonPrimaryBg,
-                      color: linearTokens.colors.buttonPrimaryText,
+                      ...primaryButtonSx,
                       fontSize: linearTokens.typography.fontSize.mini,
-                      fontWeight: 600,
-                      '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
                     }}
                   >
                     New Issue

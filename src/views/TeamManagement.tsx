@@ -1,58 +1,119 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box,
-  Typography,
-  IconButton,
-  Stack,
-  Select,
-  Option,
-  CircularProgress,
-  Tooltip,
   Avatar,
-  Chip,
+  Box,
   Button,
+  Chip,
+  IconButton,
+  Input,
+  Option,
+  Select,
+  Tooltip,
+  Typography,
 } from '@mui/joy';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EditIcon from '@mui/icons-material/EditOutlined';
-import SaveIcon from '@mui/icons-material/Check';
-import CancelIcon from '@mui/icons-material/Close';
+import SearchIcon from '@mui/icons-material/Search';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog, { ConfirmTarget } from '../components/ConfirmDialog';
+import { ListRowsSkeleton } from '../components/linear/ShimmerSkeleton';
 import { linearTokens } from '../theme/linearTheme';
+import { getMasterAdminId } from '../lib/permissions';
+import { useNavigate } from '../utils/navigation';
 import {
-  getTeamMembers,
+  buildInviteLink,
+  deleteWorkspace,
   getDepartments,
+  getTeamMembers,
   removeTeammateFromTeam,
-  updateTeammateJobTitle,
-  updateTeammateRole,
+  revokeInvitation,
+  sendInvitationEmail,
+  setTeamLead,
   setTeammateDepartments,
   subscribeToWorkspaceInvitations,
-  revokeInvitation,
+  transferMasterAdmin,
+  updateTeammateJobTitle,
+  updateTeammateRole,
 } from '../lib/supabaseService';
 
-const INVITE_STATUS_STYLE: Record<string, { label: string; color: string; bg: string }> = {
-  pending: {
-    label: 'Pending',
-    color: linearTokens.colors.status.todo.color,
-    bg: linearTokens.colors.status.todo.bg,
-  },
-  accepted: {
-    label: 'Accepted',
-    color: linearTokens.colors.status.done.color,
-    bg: linearTokens.colors.status.done.bg,
-  },
-  rejected: {
-    label: 'Rejected',
-    color: linearTokens.colors.severity.critical.color,
-    bg: linearTokens.colors.severity.critical.bg,
-  },
-  revoked: {
-    label: 'Revoked',
-    color: linearTokens.colors.status.canceled.color,
-    bg: linearTokens.colors.status.canceled.bg,
-  },
+const t = linearTokens;
+
+type Role = 'ceo' | 'admin' | 'member';
+
+const ROLE_LABEL: Record<Role, string> = {
+  member: 'Member',
+  admin: 'Admin',
+  ceo: 'CEO',
+};
+
+const ROLE_MEANING: Record<Role, string> = {
+  member: 'works in the teams they belong to',
+  admin: 'can run every team, appoint team leads and invite people',
+  ceo: 'has full control, including appointing admins and deleting the workspace',
+};
+
+const INVITE_STATUS: Record<string, { label: string; color: string; bg: string }> = {
+  pending: { label: 'Pending', color: t.colors.status.todo.color, bg: t.colors.status.todo.bg },
+  expired: { label: 'Expired', color: t.colors.status.canceled.color, bg: t.colors.status.canceled.bg },
+  accepted: { label: 'Accepted', color: t.colors.status.done.color, bg: t.colors.status.done.bg },
+  rejected: { label: 'Declined', color: t.colors.severity.critical.color, bg: t.colors.severity.critical.bg },
+  revoked: { label: 'Revoked', color: t.colors.status.canceled.color, bg: t.colors.status.canceled.bg },
+};
+
+/** Show the search box once the list is long enough to need it. */
+const SEARCH_THRESHOLD = 8;
+
+/** Desktop column layout shared by the header and every member row, so columns line up. */
+const MEMBER_COLUMNS = 'minmax(200px, 1.5fr) minmax(150px, 1.1fr) minmax(140px, 1fr) 120px minmax(110px, 0.9fr) 64px';
+
+type MemberPatch = Partial<{
+  role: Role;
+  jobTitle: string;
+  departmentIds: string[];
+  departmentNames: string[];
+  departmentId: string | null;
+  departmentName: string | null;
+  leadDepartmentIds: string[];
+}>;
+
+type ConfirmState =
+  | { kind: 'remove'; uid: string; name: string }
+  | { kind: 'role'; uid: string; name: string; from: Role; to: Role }
+  | { kind: 'revoke'; id: string; email: string }
+  | { kind: 'transfer'; uid: string; name: string }
+  | { kind: 'delete-workspace' }
+  | null;
+
+function inviteStatus(inv: any): keyof typeof INVITE_STATUS {
+  if (inv.status === 'pending' && inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) return 'expired';
+  return (INVITE_STATUS[inv.status] ? inv.status : 'pending') as keyof typeof INVITE_STATUS;
+}
+
+function inviteRoleLabel(inv: any) {
+  if (inv.role === 'ceo') return 'CEO';
+  if (inv.role === 'admin') return 'admin';
+  if (Array.isArray(inv.lead_department_ids) && inv.lead_department_ids.length > 0) return 'team lead';
+  return 'member';
+}
+
+const sectionTitleSx = { color: t.colors.textPrimary, fontWeight: 600 };
+const sectionHintSx = { color: t.colors.textTertiary };
+const primaryButtonSx = {
+  bgcolor: t.colors.buttonPrimaryBg,
+  color: t.colors.buttonPrimaryText,
+  fontWeight: 600,
+  flexShrink: 0,
+  '&:hover': { bgcolor: t.colors.buttonPrimaryHover },
+};
+const quietButtonSx = {
+  minHeight: 26,
+  px: 1,
+  fontSize: t.typography.fontSize.mini,
+  fontWeight: 500,
+  color: t.colors.textTertiary,
+  '&:hover': { bgcolor: t.colors.hover, color: t.colors.textPrimary },
 };
 
 const TeamManagement = ({
@@ -62,7 +123,7 @@ const TeamManagement = ({
   onOpenCreateTeam,
   onOpenInvite,
   onDeleteTeam,
-  onMembersUpdated,
+  onMemberChanged,
 }: {
   initialMembers?: any[];
   initialDepartments?: any[];
@@ -70,507 +131,968 @@ const TeamManagement = ({
   onOpenCreateTeam?: () => void;
   onOpenInvite?: () => void;
   onDeleteTeam?: (departmentId: string) => Promise<void> | void;
-  onMembersUpdated?: (members: any[]) => void;
+  /** Tells the rest of the app a member changed (patch) or was removed (null). */
+  onMemberChanged?: (uid: string, patch: MemberPatch | null) => void;
 } = {}) => {
-  const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, setWorkspaces } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
   const [team, setTeam] = useState<any[]>(initialMembers || []);
   const [departments, setDepartments] = useState<any[]>(initialDepartments || []);
   const [invitations, setInvitations] = useState<any[]>(initialInvitations || []);
   const [loading, setLoading] = useState(!initialMembers);
-  const [editId, setEditId] = useState<any>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [memberToRemove, setMemberToRemove] = useState<{ uid: string; name: string } | null>(null);
-  const toast = useToast();
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [editTitleFor, setEditTitleFor] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [query, setQuery] = useState('');
+  const [showPastInvites, setShowPastInvites] = useState(false);
+  const [deleteTyped, setDeleteTyped] = useState('');
+
+  const myUid: string | undefined = currentUser?.uid || currentUser?.id;
+  const masterAdminId = getMasterAdminId(currentWorkspace);
+  // Master admin and CEO: full control. Admins: run everything except appointing admins/CEOs.
+  const isTopLevel = Boolean(capabilities?.isTopLevel);
+  const isManager = Boolean(capabilities?.isManager);
+  const iAmCeo = capabilities?.role === 'ceo';
+  const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || 'this workspace';
 
   useEffect(() => {
     if (initialMembers !== undefined) setTeam(initialMembers);
   }, [initialMembers]);
-
   useEffect(() => {
     if (initialDepartments !== undefined) setDepartments(initialDepartments);
   }, [initialDepartments]);
-
   useEffect(() => {
     if (initialInvitations !== undefined) setInvitations(initialInvitations);
   }, [initialInvitations]);
 
+  // Standalone use (no data passed in): load everything ourselves.
   useEffect(() => {
     if (!currentWorkspace?.id) return;
-
+    let current = true;
     if (initialMembers === undefined || initialDepartments === undefined) {
       setLoading(true);
-      Promise.all([
-        getTeamMembers(currentWorkspace.id),
-        getDepartments(currentWorkspace.id),
-      ])
+      Promise.all([getTeamMembers(currentWorkspace.id), getDepartments(currentWorkspace.id)])
         .then(([membersList, deptsList]) => {
+          if (!current) return;
           setTeam(membersList || []);
           setDepartments(deptsList || []);
         })
-        .catch((err) => toast.error(err, "Couldn't load members and teams."))
-        .finally(() => setLoading(false));
+        .catch((err) => current && toast.error(err, "Couldn't load members and teams."))
+        .finally(() => current && setLoading(false));
     }
-
-    if (initialInvitations === undefined) {
-      const unsubInvites = subscribeToWorkspaceInvitations(currentWorkspace.id, (list) => {
-        setInvitations(list || []);
-      });
-      return () => {
-        if (unsubInvites) unsubInvites();
-      };
-    }
+    const unsubInvites =
+      initialInvitations === undefined
+        ? subscribeToWorkspaceInvitations(currentWorkspace.id, (list) => current && setInvitations(list || []))
+        : null;
+    return () => {
+      current = false;
+      unsubInvites?.();
+    };
+    // toast is stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentWorkspace?.id, initialMembers, initialDepartments, initialInvitations]);
 
-  const confirmRemove = async () => {
-    if (!memberToRemove) return;
-    const { uid, name } = memberToRemove;
-    setSaving(true);
+  // ---- Changing members ----------------------------------------------------
+
+  /** Runs one change for one person; only that person's row is disabled meanwhile. */
+  const runFor = async (key: string, work: () => Promise<void>, failMessage: string) => {
+    setBusy((b) => ({ ...b, [key]: true }));
     try {
-      await removeTeammateFromTeam(currentWorkspace.id, uid);
-      setTeam((prev) => prev.filter((member) => member.uid !== uid));
-      setMemberToRemove(null);
-      toast.success(`${name} removed from the workspace.`);
+      await work();
+      return true;
     } catch (err) {
-      toast.error(err, `Couldn't remove ${name}.`);
+      toast.error(err, failMessage);
+      return false;
     } finally {
-      setSaving(false);
+      setBusy((b) => {
+        const next = { ...b };
+        delete next[key];
+        return next;
+      });
     }
   };
 
-  const handleEdit = (uid: any, title: any) => {
-    setEditId(uid);
-    setEditTitle(title);
+  const applyPatch = (uid: string, patch: MemberPatch | null) => {
+    setTeam((prev) => (patch ? prev.map((m) => (m.uid === uid ? { ...m, ...patch } : m)) : prev.filter((m) => m.uid !== uid)));
+    onMemberChanged?.(uid, patch);
   };
 
-  const handleSave = async (uid: any) => {
-    setSaving(true);
+  const saveTitle = async (uid: string, title: string) => {
+    const clean = title.trim();
+    const before = team.find((m) => m.uid === uid)?.jobTitle || '';
+    setEditTitleFor(null);
+    if (!clean || clean === before) return;
+    await runFor(uid, async () => {
+      await updateTeammateJobTitle(currentWorkspace.id, uid, clean);
+      applyPatch(uid, { jobTitle: clean });
+    }, "Couldn't save the job title.");
+  };
+
+  const changeTeams = (member: any, deptIds: string[]) =>
+    runFor(member.uid, async () => {
+      const before: string[] = member.departmentIds || [];
+      // Only the teams that actually changed are written, so other teams stay intact.
+      await setTeammateDepartments(currentWorkspace.id, member.uid, deptIds, before);
+      const names = deptIds.map((id) => departments.find((d) => d.id === id)?.name).filter(Boolean) as string[];
+      applyPatch(member.uid, {
+        departmentIds: deptIds,
+        departmentNames: names,
+        departmentId: deptIds[0] || null,
+        departmentName: names[0] || null,
+        // Leaving a team also ends leading it.
+        leadDepartmentIds: (member.leadDepartmentIds || []).filter((id: string) => deptIds.includes(id)),
+      });
+    }, "Couldn't update this person's teams.");
+
+  const changeLeads = (member: any, nextLeadIds: string[]) =>
+    runFor(member.uid, async () => {
+      const before = new Set<string>(member.leadDepartmentIds || []);
+      const after = new Set<string>(nextLeadIds);
+      const changes = [
+        ...[...after].filter((id) => !before.has(id)).map((id) => setTeamLead(currentWorkspace.id, id, member.uid, true)),
+        ...[...before].filter((id) => !after.has(id)).map((id) => setTeamLead(currentWorkspace.id, id, member.uid, false)),
+      ];
+      await Promise.all(changes);
+      applyPatch(member.uid, { leadDepartmentIds: [...after] });
+    }, "Couldn't update which teams this person leads.");
+
+  const changeRole = (uid: string, to: Role) =>
+    runFor(uid, async () => {
+      await updateTeammateRole(currentWorkspace.id, uid, to);
+      applyPatch(uid, { role: to });
+    }, "Couldn't change this person's role.");
+
+  const requestRoleChange = (member: any, to: Role) => {
+    const from: Role = member.role || 'member';
+    if (to === from) return;
+    setConfirm({ kind: 'role', uid: member.uid, name: member.name || member.email, from, to });
+  };
+
+  // ---- Invitations ---------------------------------------------------------
+
+  const copyInviteLink = async (inv: any) => {
     try {
-      await updateTeammateJobTitle(currentWorkspace.id, uid, editTitle);
-      setTeam((prev) => prev.map((member) => (member.uid === uid ? { ...member, jobTitle: editTitle } : member)));
-      setEditId(null);
-    } catch (err) {
-      toast.error(err, "Couldn't save the job title.");
-    } finally {
-      setSaving(false);
+      await navigator.clipboard.writeText(buildInviteLink(inv.token));
+      toast.success(`Invite link for ${inv.email} copied.`);
+    } catch {
+      toast.warn("Couldn't copy to the clipboard.");
     }
   };
 
-  const handleCancel = () => {
-    setEditId(null);
-    setEditTitle('');
+  const resendInvite = (inv: any) =>
+    runFor(`invite:${inv.id}`, async () => {
+      const outcome = await sendInvitationEmail(inv.id);
+      if (outcome.status === 'sent') toast.success(`Invitation emailed to ${inv.email} again.`);
+      else if (outcome.status === 'email-off') toast.warn("Email isn't set up on this server. Copy the link and share it instead.");
+      else throw new Error(outcome.error);
+    }, "Couldn't resend the invitation.");
+
+  // ---- Confirmed actions ---------------------------------------------------
+
+  const confirmKey = !confirm
+    ? ''
+    : confirm.kind === 'revoke'
+    ? `invite:${confirm.id}`
+    : confirm.kind === 'delete-workspace'
+    ? 'workspace'
+    : confirm.uid;
+  const confirmBusy = Boolean(confirmKey && busy[confirmKey]);
+
+  const runConfirmed = async () => {
+    if (!confirm) return;
+    let ok = false;
+    if (confirm.kind === 'remove') {
+      const { uid, name } = confirm;
+      ok = await runFor(uid, async () => {
+        await removeTeammateFromTeam(currentWorkspace.id, uid);
+        applyPatch(uid, null);
+        toast.success(`${name} removed from the workspace.`);
+      }, `Couldn't remove ${name}.`);
+    } else if (confirm.kind === 'role') {
+      ok = await changeRole(confirm.uid, confirm.to);
+    } else if (confirm.kind === 'transfer') {
+      const { uid, name } = confirm;
+      ok = await runFor(uid, async () => {
+        await transferMasterAdmin(currentWorkspace.id, uid);
+        toast.success(`${name} is now the master admin.`);
+        // Ownership changed: reload so everyone's permissions are recalculated.
+        setTimeout(() => window.location.reload(), 600);
+      }, "Couldn't hand over master admin.");
+    } else if (confirm.kind === 'delete-workspace') {
+      ok = await runFor('workspace', async () => {
+        const deletedId = currentWorkspace.id;
+        await deleteWorkspace(deletedId);
+        setWorkspaces?.((prev: Record<string, any>) => {
+          const next = { ...(prev || {}) };
+          delete next[deletedId];
+          return next;
+        });
+        toast.success(`${workspaceName} was deleted.`);
+        navigate('/workspace/selection');
+      }, "Couldn't delete the workspace.");
+    } else {
+      const { id } = confirm;
+      ok = await runFor(`invite:${id}`, async () => {
+        await revokeInvitation(id);
+        setInvitations((prev) => prev.map((i) => (i.id === id ? { ...i, status: 'revoked' } : i)));
+        toast.success('Invitation revoked. The link no longer works.');
+      }, "Couldn't revoke the invitation.");
+    }
+    if (ok) {
+      setConfirm(null);
+      setDeleteTyped('');
+    }
   };
 
-  const handleDepartmentsChange = async (uid: any, deptIds: string[]) => {
-    setSaving(true);
-    try {
-      await setTeammateDepartments(currentWorkspace.id, uid, deptIds);
-      const deptNames = deptIds
-        .map((id) => departments.find((d) => d.id === id)?.name)
-        .filter(Boolean);
-      setTeam((prev) =>
-        prev.map((m) =>
-          m.uid === uid
-            ? {
-                ...m,
-                departmentIds: deptIds,
-                departmentNames: deptNames,
-                departmentId: deptIds[0] || null,
-                departmentName: deptNames[0] || null,
-              }
-            : m
+  // ---- Derived lists -------------------------------------------------------
+
+  const visibleTeam = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? team.filter((m) =>
+          [m.name, m.email, m.jobTitle, ...(m.departmentNames || [])].some((v) => String(v || '').toLowerCase().includes(q))
         )
-      );
-    } catch (err) {
-      toast.error(err, "Couldn't update this member's teams.");
-    } finally {
-      setSaving(false);
-    }
-  };
+      : team;
+    // You first, then alphabetical.
+    return [...list].sort((a, b) => {
+      if (a.uid === myUid) return -1;
+      if (b.uid === myUid) return 1;
+      return String(a.name || a.email || '').localeCompare(String(b.name || b.email || ''));
+    });
+  }, [team, query, myUid]);
 
-  const handleRoleChange = async (uid: any, nextRole: 'ceo' | 'admin' | 'member') => {
-    setSaving(true);
-    try {
-      await updateTeammateRole(currentWorkspace.id, uid, nextRole);
-      setTeam((prev) =>
-        prev.map((m) => (m.uid === uid ? { ...m, role: nextRole } : m))
-      );
-    } catch (err) {
-      toast.error(err, "Couldn't change this member's role.");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { openInvites, pastInvites } = useMemo(() => {
+    const open: any[] = [];
+    const past: any[] = [];
+    invitations.forEach((inv) => (inviteStatus(inv) === 'pending' ? open : past).push(inv));
+    const newest = (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    return { openInvites: open.sort(newest), pastInvites: past.sort(newest) };
+  }, [invitations]);
 
-  const handleRevoke = async (invitationId: string) => {
-    try {
-      await revokeInvitation(invitationId);
-      toast.success('Invitation revoked. The link no longer works.');
-    } catch (err) {
-      toast.error(err, "Couldn't revoke the invitation.");
-    }
-  };
+  if (loading) return <ListRowsSkeleton rows={6} />;
 
-  if (loading) {
-    return (
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-        <CircularProgress size="sm" />
-      </Box>
-    );
-  }
+  const peopleHint = isTopLevel
+    ? 'Set each person’s teams, team leads, role and title.'
+    : isManager
+    ? 'Set each person’s teams, team leads and title. Only the master admin or CEO can change roles.'
+    : 'Everyone in your teams.';
+
+  // ---- Render --------------------------------------------------------------
 
   return (
-    <Box sx={{ maxWidth: 860, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <Box sx={{ maxWidth: 1080, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
       {/* Teams */}
-      <Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-          <Box>
-            <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
-              Teams ({departments.length})
-            </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-              Create teams before assigning members, projects, and channels.
-            </Typography>
-          </Box>
-          {capabilities?.canManageWorkspace && onOpenCreateTeam && (
-            <Button
-              size="sm"
-              onClick={onOpenCreateTeam}
-              sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-              }}
-            >
-              + New Team
-            </Button>
-          )}
-        </Box>
+      <Box component="section" aria-labelledby="tm-teams">
+        <SectionHeader
+          id="tm-teams"
+          title={`Teams (${departments.length})`}
+          hint="Teams group people, projects and channels. Each team can have several leads."
+          action={
+            isManager && onOpenCreateTeam ? (
+              <Button size="sm" onClick={onOpenCreateTeam} sx={primaryButtonSx}>
+                New team
+              </Button>
+            ) : null
+          }
+        />
         {departments.length === 0 ? (
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, py: 1 }}>
-            No teams created yet.
-          </Typography>
+          <EmptyNote>No teams yet.{isManager && onOpenCreateTeam ? ' Create one to start grouping people.' : ''}</EmptyNote>
         ) : (
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            {departments.map((d) => (
-              <Box
-                key={d.id}
-                sx={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  px: 1.5,
-                  py: 0.65,
-                  bgcolor: linearTokens.colors.cardSurface,
-                  border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                  borderRadius: linearTokens.radii.sm,
-                }}
-              >
-                <Typography level="body-xs" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500 }}>
-                  {d.name}
-                </Typography>
-                {capabilities?.canManageWorkspace && onDeleteTeam && (
-                  <Tooltip title="Delete Team">
-                    <IconButton
-                      size="sm"
-                      variant="plain"
-                      onClick={() => onDeleteTeam(d.id)}
-                      sx={{
-                        minHeight: 20,
-                        minWidth: 20,
-                        p: 0,
-                        color: linearTokens.colors.textTertiary,
-                        '&:hover': {
-                          color: linearTokens.colors.severity.critical.color,
-                          bgcolor: linearTokens.colors.hover,
-                        },
-                      }}
-                    >
-                      <DeleteIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                  </Tooltip>
-                )}
-              </Box>
-            ))}
-          </Box>
-        )}
-      </Box>
-
-      {/* Active Members */}
-      <Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-          <Box>
-            <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.25 }}>
-              People ({team.length})
-            </Typography>
-            <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-              Assign roles and teams for everyone in this workspace.
-            </Typography>
-          </Box>
-          {capabilities?.canManageWorkspace && onOpenInvite && (
-            <Button
-              size="sm"
-              onClick={onOpenInvite}
-              sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
-              }}
-            >
-              + Invite Person
-            </Button>
-          )}
-        </Box>
-
-        {team.length === 0 ? (
-          <Typography level="body-sm" sx={{ color: linearTokens.colors.textMuted }}>
-            No team members found.
-          </Typography>
-        ) : (
-          <Stack spacing={1}>
-            {team.map((member) => (
-              <Box
-                key={member.uid}
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: { xs: 1.25, sm: 2 },
-                  px: 0.5,
-                  py: 1.5,
-                  bgcolor: linearTokens.colors.cardSurface,
-                }}
-              >
-                <Avatar
-                  size="sm"
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    fontSize: linearTokens.typography.fontSize.micro,
-                    bgcolor: linearTokens.colors.buttonInvertBg,
-                    color: linearTokens.colors.textPrimary,
-                  }}
-                >
-                  {member.name ? member.name[0].toUpperCase() : '?'}
-                </Avatar>
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography level="body-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500 }}>
-                    {member.name} {member.uid === currentUser?.uid && '(You)'}
-                  </Typography>
-                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                    {member.email}
-                  </Typography>
-                </Box>
-                {editId === member.uid ? (
-                  <>
-                    <Select
-                      size="sm"
-                      value={editTitle}
-                      onChange={(_, value) => setEditTitle(value || '')}
-                      sx={{ minWidth: 130 }}
-                    >
-                      <Option value="Developer">Developer</Option>
-                      <Option value="Designer">Designer</Option>
-                      <Option value="Marketing">Marketing</Option>
-                      <Option value="Sales">Sales</Option>
-                      <Option value="HR">HR</Option>
-                      <Option value="Finance">Finance</Option>
-                      <Option value="Operations">Operations</Option>
-                      <Option value="Executive">Executive</Option>
-                      <Option value="Other">Other</Option>
-                    </Select>
-                    <Tooltip title="Save">
-                      <IconButton size="sm" variant="plain" onClick={() => handleSave(member.uid)} disabled={saving}>
-                        <SaveIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Cancel">
-                      <IconButton size="sm" variant="plain" onClick={handleCancel} disabled={saving}>
-                        <CancelIcon sx={{ fontSize: 16 }} />
-                      </IconButton>
-                    </Tooltip>
-                  </>
-                ) : (
-                  <>
-                    {capabilities?.canManageWorkspace ? (
-                      <Select
-                        multiple
-                        size="sm"
-                        placeholder="Assign Teams"
-                        value={member.departmentIds || []}
-                        onChange={(_, value) => handleDepartmentsChange(member.uid, (value as string[]) || [])}
-                        disabled={saving}
-                        sx={{ minWidth: 160, fontSize: linearTokens.typography.fontSize.mini }}
-                      >
-                        {departments.map((d) => (
-                          <Option key={d.id} value={d.id}>{d.name}</Option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-                        {(member.departmentNames && member.departmentNames.length > 0) ? (
-                          member.departmentNames.map((name: string) => (
-                            <Chip key={name} size="sm" sx={{ bgcolor: linearTokens.colors.active, color: linearTokens.colors.textSecondary }}>
-                              {name}
-                            </Chip>
-                          ))
-                        ) : (
-                          <Chip size="sm" sx={{ bgcolor: linearTokens.colors.active, color: linearTokens.colors.textMuted }}>
-                            Unassigned
-                          </Chip>
-                        )}
-                      </Box>
-                    )}
-                    {capabilities?.canManageWorkspace && (
-                      <Select
-                        size="sm"
-                        value={member.role || 'member'}
-                        onChange={(_, value) => {
-                          if (value) handleRoleChange(member.uid, value as 'ceo' | 'admin' | 'member');
-                        }}
-                        disabled={saving}
-                        sx={{ minWidth: 110, fontSize: linearTokens.typography.fontSize.mini }}
-                      >
-                        <Option value="member">Member</Option>
-                        <Option value="admin">Admin / Lead</Option>
-                        <Option value="ceo">CEO</Option>
-                      </Select>
-                    )}
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, minWidth: 100, textAlign: 'right' }}>
-                      {member.jobTitle}
-                    </Typography>
-                    {capabilities?.canManageWorkspace && member.uid !== currentUser?.uid && (
-                      <>
-                        <Tooltip title="Edit Title">
-                          <IconButton
-                            size="sm"
-                            variant="plain"
-                            onClick={() => handleEdit(member.uid, member.jobTitle)}
-                            disabled={saving}
-                            sx={{ color: linearTokens.colors.textTertiary, '&:hover': { color: linearTokens.colors.textPrimary } }}
-                          >
-                            <EditIcon sx={{ fontSize: 15 }} />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Remove">
-                          <IconButton
-                            size="sm"
-                            variant="plain"
-                            onClick={() => setMemberToRemove({ uid: member.uid, name: member.name || member.email || 'this member' })}
-                            disabled={saving}
-                            sx={{
-                              color: linearTokens.colors.textMuted,
-                              '&:hover': { color: linearTokens.colors.severity.critical.color },
-                            }}
-                          >
-                            <DeleteIcon sx={{ fontSize: 15 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </>
-                    )}
-                  </>
-                )}
-              </Box>
-            ))}
-          </Stack>
-        )}
-      </Box>
-
-      {/* Invitations Tracker */}
-      <Box>
-        <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.5 }}>
-          Invitations ({invitations.length})
-        </Typography>
-        <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, mb: 2 }}>
-          Track sent invitations and their live response status.
-        </Typography>
-
-        {invitations.length === 0 ? (
-          <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, py: 1 }}>
-            No invitations sent yet.
-          </Typography>
-        ) : (
-          <Stack spacing={0}>
-            {invitations.map((inv) => {
-              const statusToken = INVITE_STATUS_STYLE[inv.status] || INVITE_STATUS_STYLE.pending;
+            {departments.map((d) => {
+              const people = team.filter((m) => (m.departmentIds || []).includes(d.id));
+              const leads = people.filter((m) => (m.leadDepartmentIds || []).includes(d.id));
               return (
                 <Box
-                  key={inv.id}
+                  key={d.id}
                   sx={{
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 2,
-                    px: 0.5,
-                    py: 1.5,
-                    bgcolor: linearTokens.colors.cardSurface,
+                    gap: 1,
+                    pl: 1.5,
+                    pr: isManager && onDeleteTeam ? 0.5 : 1.5,
+                    py: 0.5,
+                    border: `1px solid ${t.colors.borderSubtle}`,
+                    borderRadius: t.radii.sm,
                   }}
                 >
-                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography level="body-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500 }}>
-                      {inv.email}
+                  <Typography level="body-xs" sx={{ color: t.colors.textPrimary, fontWeight: 500 }}>
+                    {d.name}
+                  </Typography>
+                  <Tooltip
+                    size="sm"
+                    title={leads.length ? `Led by ${leads.map((l) => l.name || l.email).join(', ')}` : 'No team lead yet'}
+                  >
+                    <Typography level="body-xs" sx={{ color: t.colors.textTertiary }}>
+                      {people.length} {people.length === 1 ? 'person' : 'people'}, {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
                     </Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                      {inv.job_title} · {inv.role === 'admin' ? 'Team Lead' : 'Member'} · Sent{' '}
-                      {new Date(inv.created_at).toLocaleDateString()}
-                    </Typography>
-                  </Box>
-
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Chip
-                      size="sm"
-                      sx={{
-                        bgcolor: statusToken.bg,
-                        color: statusToken.color,
-                        fontSize: linearTokens.typography.fontSize.micro,
-                        fontWeight: 600,
-                        borderRadius: linearTokens.radii.r4,
-                      }}
-                    >
-                      {statusToken.label}
-                    </Chip>
-                    {capabilities?.canManageWorkspace && inv.status === 'pending' && (
-                      <Button
+                  </Tooltip>
+                  {isManager && onDeleteTeam && (
+                    <Tooltip title={`Delete ${d.name}`} size="sm">
+                      <IconButton
                         size="sm"
                         variant="plain"
-                        onClick={() => handleRevoke(inv.id)}
+                        aria-label={`Delete team ${d.name}`}
+                        onClick={() => onDeleteTeam(d.id)}
                         sx={{
-                          color: linearTokens.colors.textTertiary,
-                          fontSize: linearTokens.typography.fontSize.micro,
                           minHeight: 24,
-                          '&:hover': {
-                            color: linearTokens.colors.severity.critical.color,
-                            bgcolor: linearTokens.colors.hover,
-                          },
+                          minWidth: 24,
+                          color: t.colors.textTertiary,
+                          '&:hover': { color: t.colors.severity.critical.color, bgcolor: t.colors.hover },
                         }}
                       >
-                        Revoke
-                      </Button>
-                    )}
-                  </Box>
+                        <DeleteIcon sx={{ fontSize: 14 }} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                 </Box>
               );
             })}
-          </Stack>
+          </Box>
         )}
       </Box>
 
+      {/* People */}
+      <Box component="section" aria-labelledby="tm-people">
+        <SectionHeader
+          id="tm-people"
+          title={`People (${team.length})`}
+          hint={peopleHint}
+          action={
+            isManager && onOpenInvite ? (
+              <Button size="sm" onClick={onOpenInvite} sx={primaryButtonSx}>
+                Invite people
+              </Button>
+            ) : null
+          }
+        />
+
+        {team.length > SEARCH_THRESHOLD && (
+          <Input
+            size="sm"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by name, email, title or team"
+            startDecorator={<SearchIcon sx={{ fontSize: 16, color: t.colors.textTertiary }} />}
+            slotProps={{ input: { 'aria-label': 'Search people' } }}
+            sx={{ mb: 1.5, maxWidth: 360 }}
+          />
+        )}
+
+        {team.length === 0 ? (
+          <EmptyNote>Nobody here yet.{isManager && onOpenInvite ? ' Invite people to get started.' : ''}</EmptyNote>
+        ) : visibleTeam.length === 0 ? (
+          <EmptyNote>
+            No one matches “{query}”.{' '}
+            <Button size="sm" variant="plain" onClick={() => setQuery('')} sx={{ ...quietButtonSx, minHeight: 0, p: 0 }}>
+              Clear search
+            </Button>
+          </EmptyNote>
+        ) : (
+          <Box role="table" aria-label="People in this workspace">
+            <Box
+              role="row"
+              sx={{
+                display: { xs: 'none', md: 'grid' },
+                gridTemplateColumns: MEMBER_COLUMNS,
+                gap: 2,
+                px: 1,
+                pb: 1,
+                borderBottom: `1px solid ${t.colors.borderSubtle}`,
+              }}
+            >
+              {['Person', 'Teams', 'Leads', 'Role', 'Title', ''].map((label, i) => (
+                <Typography key={i} role="columnheader" level="body-xs" sx={{ color: t.colors.textTertiary, fontWeight: 500 }}>
+                  {label}
+                </Typography>
+              ))}
+            </Box>
+            {visibleTeam.map((member) => {
+              const role: Role = member.role || 'member';
+              const isMe = member.uid === myUid;
+              const isMasterRow = member.uid === masterAdminId;
+              // A CEO's role and membership can only be changed by a CEO.
+              const ceoLocked = role === 'ceo' && !iAmCeo;
+              return (
+                <MemberRow
+                  key={member.uid}
+                  member={member}
+                  departments={departments}
+                  isMe={isMe}
+                  isMasterRow={isMasterRow}
+                  canEditTeams={isManager}
+                  roleEditable={isTopLevel && !isMe && !isMasterRow && !ceoLocked}
+                  removable={isManager && !isMe && !isMasterRow && !ceoLocked && (role !== 'admin' || isTopLevel)}
+                  canMakeMaster={isTopLevel && !isMasterRow}
+                  titleEditable={isManager && !isMe}
+                  busy={Boolean(busy[member.uid])}
+                  editingTitle={editTitleFor === member.uid}
+                  onStartTitleEdit={() => setEditTitleFor(member.uid)}
+                  onCancelTitleEdit={() => setEditTitleFor(null)}
+                  onSaveTitle={(title) => saveTitle(member.uid, title)}
+                  onChangeTeams={(ids) => changeTeams(member, ids)}
+                  onChangeLeads={(ids) => changeLeads(member, ids)}
+                  onChangeRole={(next) => requestRoleChange(member, next)}
+                  onRemove={() => setConfirm({ kind: 'remove', uid: member.uid, name: member.name || member.email || 'this person' })}
+                  onMakeMaster={() => setConfirm({ kind: 'transfer', uid: member.uid, name: member.name || member.email || 'this person' })}
+                />
+              );
+            })}
+          </Box>
+        )}
+      </Box>
+
+      {/* Invitations */}
+      {isManager && (
+        <Box component="section" aria-labelledby="tm-invites">
+          <SectionHeader
+            id="tm-invites"
+            title={`Pending invitations (${openInvites.length})`}
+            hint="People who haven’t joined yet. Links expire after 7 days."
+          />
+          {openInvites.length === 0 ? (
+            <EmptyNote>No pending invitations.</EmptyNote>
+          ) : (
+            openInvites.map((inv) => (
+              <InvitationRow
+                key={inv.id}
+                inv={inv}
+                canManage
+                busy={Boolean(busy[`invite:${inv.id}`])}
+                onCopy={() => copyInviteLink(inv)}
+                onResend={() => resendInvite(inv)}
+                onRevoke={() => setConfirm({ kind: 'revoke', id: inv.id, email: inv.email })}
+              />
+            ))
+          )}
+          {pastInvites.length > 0 && (
+            <Box sx={{ mt: 1.5 }}>
+              <Button
+                size="sm"
+                variant="plain"
+                aria-expanded={showPastInvites}
+                onClick={() => setShowPastInvites((v) => !v)}
+                sx={quietButtonSx}
+              >
+                {showPastInvites ? 'Hide past invitations' : `Show past invitations (${pastInvites.length})`}
+              </Button>
+              {showPastInvites &&
+                pastInvites.map((inv) => <InvitationRow key={inv.id} inv={inv} canManage={false} busy={false} />)}
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {/* Delete workspace: master admin and CEO only */}
+      {isTopLevel && (
+        <Box
+          component="section"
+          aria-labelledby="tm-danger"
+          sx={{
+            p: 2,
+            border: `1px solid ${t.colors.severity.critical.bg}`,
+            borderRadius: t.radii.md,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 2,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography id="tm-danger" level="title-sm" sx={sectionTitleSx}>
+              Delete workspace
+            </Typography>
+            <Typography level="body-xs" sx={sectionHintSx}>
+              Permanently deletes {workspaceName} with all its teams, projects, issues, reports and chats.
+            </Typography>
+          </Box>
+          <Button
+            size="sm"
+            variant="outlined"
+            onClick={() => {
+              setDeleteTyped('');
+              setConfirm({ kind: 'delete-workspace' });
+            }}
+            sx={{
+              color: t.colors.severity.critical.color,
+              borderColor: t.colors.severity.critical.color,
+              '&:hover': { bgcolor: t.colors.severity.critical.bg },
+            }}
+          >
+            Delete workspace
+          </Button>
+        </Box>
+      )}
+
       <ConfirmDialog
-        open={Boolean(memberToRemove)}
-        title="Remove member?"
-        confirmLabel="Remove member"
-        busyLabel="Removing…"
-        busy={saving}
-        onConfirm={confirmRemove}
-        onCancel={() => setMemberToRemove(null)}
+        open={Boolean(confirm)}
+        title={
+          confirm?.kind === 'remove'
+            ? 'Remove from workspace?'
+            : confirm?.kind === 'role'
+            ? `Make ${confirm.name} ${ROLE_LABEL[confirm.to] === 'Admin' ? 'an admin' : ROLE_LABEL[confirm.to] === 'Member' ? 'a member' : 'CEO'}?`
+            : confirm?.kind === 'transfer'
+            ? 'Hand over master admin?'
+            : confirm?.kind === 'delete-workspace'
+            ? `Delete ${workspaceName}?`
+            : 'Revoke invitation?'
+        }
+        confirmLabel={
+          confirm?.kind === 'remove'
+            ? 'Remove'
+            : confirm?.kind === 'role'
+            ? `Make ${ROLE_LABEL[confirm.to]}`
+            : confirm?.kind === 'transfer'
+            ? 'Make master admin'
+            : confirm?.kind === 'delete-workspace'
+            ? 'Delete workspace'
+            : 'Revoke invitation'
+        }
+        busyLabel="Saving…"
+        busy={confirmBusy}
+        confirmDisabled={confirm?.kind === 'delete-workspace' && deleteTyped.trim() !== workspaceName}
+        onConfirm={runConfirmed}
+        onCancel={() => {
+          if (confirmBusy) return;
+          setConfirm(null);
+          setDeleteTyped('');
+        }}
       >
-        <ConfirmTarget>{memberToRemove?.name}</ConfirmTarget> will lose access to this workspace. Their issues and
-        reports stay. To bring them back, send a new invite.
+        {confirm?.kind === 'remove' && (
+          <>
+            <ConfirmTarget>{confirm.name}</ConfirmTarget> will lose access to this workspace. Their issues and reports
+            stay. To bring them back, send a new invitation.
+          </>
+        )}
+        {confirm?.kind === 'role' && (
+          <>
+            <ConfirmTarget>{confirm.name}</ConfirmTarget> {ROLE_MEANING[confirm.to]}.
+            {confirm.from !== 'member' && confirm.to === 'member' ? ' Team-lead duties they have stay as they are.' : ''}
+          </>
+        )}
+        {confirm?.kind === 'transfer' && (
+          <>
+            <ConfirmTarget>{confirm.name}</ConfirmTarget> becomes the master admin, with full control of this
+            workspace.{' '}
+            {masterAdminId === myUid
+              ? 'You stay in the workspace with your current role, but stop being master admin.'
+              : 'The current master admin stays in the workspace with their current role.'}
+          </>
+        )}
+        {confirm?.kind === 'delete-workspace' && (
+          <>
+            This can’t be undone. Everything in <ConfirmTarget>{workspaceName}</ConfirmTarget> is deleted for everyone.
+            <Input
+              size="sm"
+              autoFocus
+              value={deleteTyped}
+              onChange={(e) => setDeleteTyped(e.target.value)}
+              placeholder={workspaceName}
+              slotProps={{ input: { 'aria-label': `Type ${workspaceName} to confirm` } }}
+              sx={{ mt: 1.5 }}
+            />
+            <Typography level="body-xs" sx={{ mt: 0.5, color: t.colors.textTertiary }}>
+              Type the workspace name to confirm.
+            </Typography>
+          </>
+        )}
+        {confirm?.kind === 'revoke' && (
+          <>
+            The invitation link sent to <ConfirmTarget>{confirm.email}</ConfirmTarget> will stop working. You can
+            invite them again later.
+          </>
+        )}
       </ConfirmDialog>
     </Box>
   );
 };
 
 export default TeamManagement;
+
+// ---------------------------------------------------------------------------
+
+function SectionHeader({ id, title, hint, action }: { id: string; title: string; hint: string; action?: React.ReactNode }) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 1.5 }}>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography id={id} level="title-md" sx={sectionTitleSx}>
+          {title}
+        </Typography>
+        <Typography level="body-xs" sx={sectionHintSx}>
+          {hint}
+        </Typography>
+      </Box>
+      {action}
+    </Box>
+  );
+}
+
+function EmptyNote({ children }: { children: React.ReactNode }) {
+  return (
+    <Typography level="body-sm" sx={{ color: t.colors.textTertiary, py: 1 }}>
+      {children}
+    </Typography>
+  );
+}
+
+const badgeSx = {
+  bgcolor: t.colors.active,
+  color: t.colors.textSecondary,
+  fontSize: t.typography.fontSize.micro,
+  minHeight: 18,
+};
+
+function MemberRow({
+  member,
+  departments,
+  isMe,
+  isMasterRow,
+  canEditTeams,
+  roleEditable,
+  removable,
+  canMakeMaster,
+  titleEditable,
+  busy,
+  editingTitle,
+  onStartTitleEdit,
+  onCancelTitleEdit,
+  onSaveTitle,
+  onChangeTeams,
+  onChangeLeads,
+  onChangeRole,
+  onRemove,
+  onMakeMaster,
+}: {
+  member: any;
+  departments: any[];
+  isMe: boolean;
+  isMasterRow: boolean;
+  canEditTeams: boolean;
+  roleEditable: boolean;
+  removable: boolean;
+  canMakeMaster: boolean;
+  titleEditable: boolean;
+  busy: boolean;
+  editingTitle: boolean;
+  onStartTitleEdit: () => void;
+  onCancelTitleEdit: () => void;
+  onSaveTitle: (title: string) => void;
+  onChangeTeams: (ids: string[]) => void;
+  onChangeLeads: (ids: string[]) => void;
+  onChangeRole: (role: Role) => void;
+  onRemove: () => void;
+  onMakeMaster: () => void;
+}) {
+  const name = member.name || member.email || 'Unknown';
+  const role: Role = member.role || 'member';
+  const avatarUrl = member.avatarUrl || member.avatar_url || undefined;
+  const teamIds: string[] = member.departmentIds || [];
+  const leadIds: string[] = (member.leadDepartmentIds || []).filter((id: string) => teamIds.includes(id));
+  const memberTeams = departments.filter((d) => teamIds.includes(d.id));
+  const teamName = (id: string) => departments.find((d) => d.id === id)?.name || 'Team';
+  const [draft, setDraft] = useState(member.jobTitle || '');
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  // Enter/Escape already finished the edit; the blur that follows must not save again.
+  const titleDoneRef = useRef(false);
+
+  useEffect(() => {
+    if (editingTitle) {
+      titleDoneRef.current = false;
+      setDraft(member.jobTitle || '');
+      requestAnimationFrame(() => titleInputRef.current?.select());
+    }
+  }, [editingTitle, member.jobTitle]);
+
+  const cellLabelSx = { display: { xs: 'block', md: 'none' }, color: t.colors.textTertiary, mb: 0.25 };
+  const textValue = (value: string, empty: string) => (
+    <Typography level="body-xs" sx={{ color: value ? t.colors.textSecondary : t.colors.textTertiary }}>
+      {value || empty}
+    </Typography>
+  );
+
+  return (
+    <Box
+      role="row"
+      aria-busy={busy || undefined}
+      sx={{
+        display: 'grid',
+        gridTemplateColumns: { xs: '1fr', md: MEMBER_COLUMNS },
+        gap: { xs: 1, md: 2 },
+        alignItems: 'center',
+        px: 1,
+        py: 1.25,
+        borderBottom: `1px solid ${t.colors.borderSubtle}`,
+        opacity: busy ? 0.6 : 1,
+        transition: 'opacity 0.15s ease',
+      }}
+    >
+      {/* Person */}
+      <Box role="cell" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+        <Avatar
+          src={avatarUrl}
+          alt=""
+          slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
+          sx={{ width: 30, height: 30, fontSize: t.typography.fontSize.mini, bgcolor: t.colors.buttonInvertBg, color: t.colors.textSecondary }}
+        >
+          {name.charAt(0).toUpperCase()}
+        </Avatar>
+        <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            <Typography level="body-sm" noWrap sx={{ color: t.colors.textPrimary, fontWeight: 500 }}>
+              {name}
+            </Typography>
+            {isMe && <Typography level="body-xs" sx={{ color: t.colors.textTertiary }}>(you)</Typography>}
+            {isMasterRow && <Chip size="sm" sx={badgeSx}>Master admin</Chip>}
+          </Box>
+          <Typography level="body-xs" noWrap sx={{ color: t.colors.textTertiary }}>
+            {member.email}
+          </Typography>
+        </Box>
+      </Box>
+
+      {/* Teams */}
+      <Box role="cell" sx={{ minWidth: 0 }}>
+        <Typography level="body-xs" sx={cellLabelSx}>Teams</Typography>
+        {canEditTeams ? (
+          <Select
+            multiple
+            size="sm"
+            placeholder="No team"
+            value={teamIds}
+            disabled={busy || departments.length === 0}
+            onChange={(_, value) => onChangeTeams((value as string[]) || [])}
+            slotProps={{ button: { 'aria-label': `Teams for ${name}` } }}
+            sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
+          >
+            {departments.map((d) => (
+              <Option key={d.id} value={d.id}>
+                {d.name}
+              </Option>
+            ))}
+          </Select>
+        ) : (
+          textValue(memberTeams.map((d) => d.name).join(', '), 'No team')
+        )}
+      </Box>
+
+      {/* Leads */}
+      <Box role="cell" sx={{ minWidth: 0 }}>
+        <Typography level="body-xs" sx={cellLabelSx}>Leads</Typography>
+        {canEditTeams ? (
+          <Select
+            multiple
+            size="sm"
+            placeholder={memberTeams.length ? 'Not a lead' : 'Add a team first'}
+            value={leadIds}
+            disabled={busy || memberTeams.length === 0}
+            onChange={(_, value) => onChangeLeads((value as string[]) || [])}
+            slotProps={{ button: { 'aria-label': `Teams ${name} leads` } }}
+            sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
+          >
+            {memberTeams.map((d) => (
+              <Option key={d.id} value={d.id}>
+                {d.name}
+              </Option>
+            ))}
+          </Select>
+        ) : (
+          textValue(leadIds.map(teamName).join(', '), 'Not a lead')
+        )}
+      </Box>
+
+      {/* Role */}
+      <Box role="cell" sx={{ minWidth: 0 }}>
+        <Typography level="body-xs" sx={cellLabelSx}>Role</Typography>
+        {roleEditable ? (
+          <Select
+            size="sm"
+            value={role}
+            disabled={busy}
+            onChange={(_, value) => value && onChangeRole(value as Role)}
+            slotProps={{ button: { 'aria-label': `Role for ${name}` } }}
+            sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
+          >
+            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
+              <Option key={r} value={r}>
+                {ROLE_LABEL[r]}
+              </Option>
+            ))}
+          </Select>
+        ) : (
+          textValue(ROLE_LABEL[role], '')
+        )}
+      </Box>
+
+      {/* Title */}
+      <Box role="cell" sx={{ minWidth: 0 }}>
+        <Typography level="body-xs" sx={cellLabelSx}>Title</Typography>
+        {editingTitle ? (
+          <Input
+            size="sm"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              if (!titleDoneRef.current) onSaveTitle(draft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                titleDoneRef.current = true;
+                onSaveTitle(draft);
+              } else if (e.key === 'Escape') {
+                e.stopPropagation();
+                titleDoneRef.current = true;
+                onCancelTitleEdit();
+              }
+            }}
+            slotProps={{ input: { ref: titleInputRef, maxLength: 80, 'aria-label': `Title for ${name}` } }}
+            sx={{ fontSize: t.typography.fontSize.mini }}
+          />
+        ) : titleEditable ? (
+          <Tooltip title="Edit title" size="sm" placement="top-start">
+            <Box
+              component="button"
+              type="button"
+              disabled={busy}
+              onClick={onStartTitleEdit}
+              aria-label={`Edit title for ${name}${member.jobTitle ? `, currently ${member.jobTitle}` : ''}`}
+              sx={{
+                all: 'unset',
+                boxSizing: 'border-box',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.75,
+                maxWidth: '100%',
+                px: 0.75,
+                py: 0.5,
+                mx: -0.75,
+                borderRadius: t.radii.sm,
+                cursor: 'pointer',
+                color: member.jobTitle ? t.colors.textSecondary : t.colors.textTertiary,
+                fontSize: t.typography.fontSize.mini,
+                '& .edit-hint': { opacity: 0 },
+                '&:hover, &:focus-visible': { bgcolor: t.colors.hover, '& .edit-hint': { opacity: 1 } },
+                '&:focus-visible': { outline: `2px solid ${t.colors.focusRing}` },
+              }}
+            >
+              <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {member.jobTitle || 'Add title'}
+              </Box>
+              <EditIcon className="edit-hint" sx={{ fontSize: 13, flexShrink: 0 }} />
+            </Box>
+          </Tooltip>
+        ) : (
+          textValue(member.jobTitle || '', 'No title')
+        )}
+      </Box>
+
+      {/* Actions */}
+      <Box role="cell" sx={{ display: 'flex', justifyContent: { xs: 'flex-start', md: 'flex-end' }, gap: 0.25 }}>
+        {canMakeMaster && (
+          <Tooltip title="Make master admin" size="sm">
+            <Button
+              size="sm"
+              variant="plain"
+              disabled={busy}
+              onClick={onMakeMaster}
+              aria-label={`Make ${name} the master admin`}
+              sx={{ ...quietButtonSx, minHeight: 28, px: 0.75, fontSize: t.typography.fontSize.micro }}
+            >
+              Master
+            </Button>
+          </Tooltip>
+        )}
+        {removable && (
+          <Tooltip title="Remove from workspace" size="sm">
+            <IconButton
+              size="sm"
+              variant="plain"
+              disabled={busy}
+              onClick={onRemove}
+              aria-label={`Remove ${name} from the workspace`}
+              sx={{ color: t.colors.textTertiary, '&:hover': { color: t.colors.severity.critical.color, bgcolor: t.colors.hover } }}
+            >
+              <DeleteIcon sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
+function InvitationRow({
+  inv,
+  canManage,
+  busy,
+  onCopy,
+  onResend,
+  onRevoke,
+}: {
+  inv: any;
+  canManage: boolean;
+  busy: boolean;
+  onCopy?: () => void;
+  onResend?: () => void;
+  onRevoke?: () => void;
+}) {
+  const statusKey = inviteStatus(inv);
+  const status = INVITE_STATUS[statusKey];
+  const sent = inv.created_at
+    ? new Date(inv.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    : '';
+  const details = [inv.job_title, inviteRoleLabel(inv), sent && `sent ${sent}`].filter(Boolean).join(', ');
+
+  return (
+    <Box
+      aria-busy={busy || undefined}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 1.5,
+        px: 1,
+        py: 1.25,
+        borderBottom: `1px solid ${t.colors.borderSubtle}`,
+        opacity: busy ? 0.6 : 1,
+      }}
+    >
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography level="body-sm" noWrap sx={{ color: t.colors.textPrimary, fontWeight: 500 }}>
+          {inv.email}
+        </Typography>
+        <Typography level="body-xs" sx={{ color: t.colors.textTertiary }}>
+          {details.charAt(0).toUpperCase() + details.slice(1)}
+        </Typography>
+      </Box>
+      <Chip
+        size="sm"
+        sx={{ bgcolor: status.bg, color: status.color, fontSize: t.typography.fontSize.micro, fontWeight: 600, borderRadius: t.radii.r4 }}
+      >
+        {status.label}
+      </Chip>
+      {canManage && statusKey === 'pending' && (
+        <Box sx={{ display: 'flex', gap: 0.5 }}>
+          <Button size="sm" variant="plain" disabled={busy} onClick={onCopy} sx={quietButtonSx} aria-label={`Copy invite link for ${inv.email}`}>
+            Copy link
+          </Button>
+          <Button size="sm" variant="plain" disabled={busy} onClick={onResend} sx={quietButtonSx} aria-label={`Resend invitation to ${inv.email}`}>
+            Resend
+          </Button>
+          <Button
+            size="sm"
+            variant="plain"
+            disabled={busy}
+            onClick={onRevoke}
+            aria-label={`Revoke invitation for ${inv.email}`}
+            sx={{ ...quietButtonSx, '&:hover': { bgcolor: t.colors.hover, color: t.colors.severity.critical.color } }}
+          >
+            Revoke
+          </Button>
+        </Box>
+      )}
+    </Box>
+  );
+}

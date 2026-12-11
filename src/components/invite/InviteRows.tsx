@@ -18,7 +18,8 @@ import {
 
 const ROLE_LABELS: Record<InviteRole, string> = {
   member: 'Member',
-  admin: 'Team lead / admin',
+  lead: 'Team lead',
+  admin: 'Admin',
   ceo: 'CEO',
 };
 
@@ -33,7 +34,8 @@ type RowsProps = {
   /** Show a shimmer skeleton while initial form options (like teams) are loading. */
   loading?: boolean;
   /** Owners may invite leads and CEOs; others only members (the database enforces this too). */
-  canInviteLeads: boolean;
+  /** Roles the inviter may hand out, in menu order. Leads may only invite members. */
+  roleOptions: InviteRole[];
   /** Pass teams to show a "Teams" column; leave out when the form is for one team. */
   departments?: Array<{ id: string; name: string }>;
   onUpdate: (id: string, patch: Partial<InviteRow>) => void;
@@ -49,7 +51,7 @@ export function InviteRowsEditor({
   rows,
   disabled,
   loading,
-  canInviteLeads,
+  roleOptions,
   departments,
   onUpdate,
   onAdd,
@@ -152,9 +154,11 @@ export function InviteRowsEditor({
               slotProps={{ button: { 'aria-label': `Role${who}` } }}
               sx={{ minWidth: 0 }}
             >
-              <Option value="member">{ROLE_LABELS.member}</Option>
-              {canInviteLeads && <Option value="admin">{ROLE_LABELS.admin}</Option>}
-              {canInviteLeads && <Option value="ceo">{ROLE_LABELS.ceo}</Option>}
+              {roleOptions.map((r) => (
+                <Option key={r} value={r}>
+                  {ROLE_LABELS[r]}
+                </Option>
+              ))}
             </Select>
             <Input
               size="sm"

@@ -1,5 +1,6 @@
 'use client';
 
+
 import React, { useState, useMemo } from 'react';
 import {
   Box,
@@ -20,11 +21,13 @@ import AddIcon from '@mui/icons-material/Add';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { linearTokens } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { useBulkInvite } from '../invite/useBulkInvite';
+import { inviteRoleOptions, useBulkInvite } from '../invite/useBulkInvite';
+import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { InviteLinksList, InviteRowsEditor, InviteSummaryMessage } from '../invite/InviteRows';
 import { useToast } from '../../contexts/ToastContext';
 import {
-  setTeammateDepartments,
+  updateMemberTeams,
+  setTeamLead,
   createNotification,
 } from '../../lib/supabaseService';
 import Chat from '../Chat';
@@ -72,10 +75,13 @@ export default function TeamWorkspaceView({
   const [memberSearch, setMemberSearch] = useState('');
   const [addingUid, setAddingUid] = useState<string | null>(null);
   const currentUid = currentUser?.uid || currentUser?.id;
-  // Only the workspace CEO or creator may invite CEOs and team leads (enforced in the database too).
-  const canInviteLeads = Boolean(
-    currentUid && (currentWorkspace?.CeoUid === currentUid || currentWorkspace?.createdByUid === currentUid)
-  );
+  // Only the workspace owner (the CEO) may invite CEOs and team leads (enforced in the database too).
+  // Managers run every team; leads run the teams they lead (the database enforces both).
+  const isManager = Boolean(capabilities?.isManager);
+  const canRunThisTeam = Boolean(capabilities?.canRunTeam?.(department?.id));
+  const roleOptions = inviteRoleOptions(capabilities);
+  const [teamBusyUid, setTeamBusyUid] = useState<string | null>(null);
+  const [removeFromTeam, setRemoveFromTeam] = useState<{ uid: string; name: string } | null>(null);
   const teamInvite = useBulkInvite({
     workspaceId: currentWorkspace?.id,
     invitedBy: currentUid,
@@ -145,8 +151,7 @@ export default function TeamWorkspaceView({
     if (!currentWorkspace?.id || !department?.id || addingUid) return;
     setAddingUid(member.uid);
     try {
-      const existingIds: string[] = member.departmentIds || (member.departmentId ? [member.departmentId] : []);
-      await setTeammateDepartments(currentWorkspace.id, member.uid, [...existingIds, department.id]);
+      await updateMemberTeams(currentWorkspace.id, member.uid, { add: [department.id] });
       const actorName = currentUser?.name || currentUser?.email || 'Admin';
       createNotification({
         workspaceId: currentWorkspace.id,
@@ -163,6 +168,40 @@ export default function TeamWorkspaceView({
       toast.error(err, `Couldn't add ${member.name || 'this member'} to ${department.name}.`);
     } finally {
       setAddingUid(null);
+    }
+  };
+
+  const toggleLead = async (member: any, makeLead: boolean) => {
+    if (!currentWorkspace?.id || !department?.id) return;
+    setTeamBusyUid(member.uid);
+    try {
+      await setTeamLead(currentWorkspace.id, department.id, member.uid, makeLead);
+      toast.success(
+        makeLead
+          ? `${member.name || member.email} now leads ${department.name}.`
+          : `${member.name || member.email} no longer leads ${department.name}.`
+      );
+      if (onRefreshMembers) await onRefreshMembers();
+    } catch (err) {
+      toast.error(err, makeLead ? "Couldn't make them a team lead." : "Couldn't remove them as team lead.");
+    } finally {
+      setTeamBusyUid(null);
+    }
+  };
+
+  const confirmRemoveFromTeam = async () => {
+    if (!currentWorkspace?.id || !department?.id || !removeFromTeam) return;
+    const { uid, name } = removeFromTeam;
+    setTeamBusyUid(uid);
+    try {
+      await updateMemberTeams(currentWorkspace.id, uid, { remove: [department.id] });
+      toast.success(`${name} removed from ${department.name}.`);
+      setRemoveFromTeam(null);
+      if (onRefreshMembers) await onRefreshMembers();
+    } catch (err) {
+      toast.error(err, `Couldn't remove ${name} from ${department.name}.`);
+    } finally {
+      setTeamBusyUid(null);
     }
   };
 
@@ -286,7 +325,7 @@ export default function TeamWorkspaceView({
                     <Typography level="title-sm" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
                       Members & Roles ({teamMembers.length})
                     </Typography>
-                    {capabilities?.canManageWorkspace && (
+                    {canRunThisTeam && (
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         <Button
                           size="sm"
@@ -305,9 +344,9 @@ export default function TeamWorkspaceView({
                             '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
                           }}
                         >
-                          Invite Member
+                          Add or invite
                         </Button>
-                        {onOpenMembers && (
+                        {isManager && onOpenMembers && (
                           <Button
                             size="sm"
                             variant="plain"
@@ -321,7 +360,7 @@ export default function TeamWorkspaceView({
                               '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
                             }}
                           >
-                            Manage All
+                            Manage everyone
                           </Button>
                         )}
                       </Box>
@@ -337,6 +376,7 @@ export default function TeamWorkspaceView({
                       {teamMembers.map((m) => {
                         const myAssignedTasks = teamIssues.filter((i) => i.assignee_id === m.uid);
                         const myDoneTasks = myAssignedTasks.filter((i) => i.status === 'done').length;
+                        const isLeadHere = (m.leadDepartmentIds || []).includes(department.id);
                         return (
                           <Box
                             key={m.uid}
@@ -390,12 +430,39 @@ export default function TeamWorkspaceView({
                                     fontSize: linearTokens.typography.fontSize.micro,
                                   }}
                                 >
-                                  {m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Team Lead' : 'Member'}
+                                  {m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Admin' : isLeadHere ? 'Team lead' : 'Member'}
                                 </Chip>
                               </Box>
-                              <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted, minWidth: 72, textAlign: 'right' }}>
+                              <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, minWidth: 72, textAlign: 'right' }}>
                                 {myDoneTasks}/{myAssignedTasks.length} done
                               </Typography>
+                              {canRunThisTeam && m.uid !== currentUid && (
+                                <Box sx={{ display: 'flex', gap: 0.5, minWidth: 190, justifyContent: 'flex-end' }}>
+                                  {isManager && (
+                                    <Button
+                                      size="sm"
+                                      variant="plain"
+                                      disabled={teamBusyUid === m.uid}
+                                      onClick={() => toggleLead(m, !isLeadHere)}
+                                      sx={teamActionSx}
+                                    >
+                                      {isLeadHere ? 'Remove lead' : 'Make lead'}
+                                    </Button>
+                                  )}
+                                  {/* Leads can remove members of their team, but not other leads. */}
+                                  {(isManager || !isLeadHere) && (
+                                    <Button
+                                      size="sm"
+                                      variant="plain"
+                                      disabled={teamBusyUid === m.uid}
+                                      onClick={() => setRemoveFromTeam({ uid: m.uid, name: m.name || m.email || 'this person' })}
+                                      sx={{ ...teamActionSx, '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.severity.critical.color } }}
+                                    >
+                                      Remove from team
+                                    </Button>
+                                  )}
+                                </Box>
+                              )}
                             </Box>
                           </Box>
                         );
@@ -753,6 +820,19 @@ export default function TeamWorkspaceView({
         members={teamMembers.length > 0 ? teamMembers : members}
       />
 
+      <ConfirmDialog
+        open={Boolean(removeFromTeam)}
+        title={`Remove from ${department.name}?`}
+        confirmLabel="Remove from team"
+        busyLabel="Removing…"
+        busy={Boolean(removeFromTeam && teamBusyUid === removeFromTeam.uid)}
+        onConfirm={confirmRemoveFromTeam}
+        onCancel={() => setRemoveFromTeam(null)}
+      >
+        <ConfirmTarget>{removeFromTeam?.name}</ConfirmTarget> will leave {department.name} but stay in the workspace
+        and their other teams. Their issues stay.
+      </ConfirmDialog>
+
       {/* Add Existing Member or Invite to Team Modal */}
       <Modal open={inviteModalOpen} onClose={() => !teamInvite.sending && setInviteModalOpen(false)}>
         <ModalDialog
@@ -912,7 +992,7 @@ export default function TeamWorkspaceView({
             <InviteRowsEditor
               rows={teamInvite.rows}
               disabled={teamInvite.sending}
-              canInviteLeads={canInviteLeads}
+              roleOptions={roleOptions}
               onUpdate={teamInvite.updateRow}
               onAdd={teamInvite.addRow}
               onRemove={teamInvite.removeRow}
@@ -959,3 +1039,12 @@ export default function TeamWorkspaceView({
     </Box>
   );
 }
+
+const teamActionSx = {
+  minHeight: 24,
+  px: 1,
+  fontSize: linearTokens.typography.fontSize.micro,
+  fontWeight: 500,
+  color: linearTokens.colors.textTertiary,
+  '&:hover': { bgcolor: linearTokens.colors.hover, color: linearTokens.colors.textPrimary },
+};

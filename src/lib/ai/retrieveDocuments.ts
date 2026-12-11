@@ -20,6 +20,8 @@ export async function getUserWorkspaceAccessContext(
 ): Promise<{
   isMember: boolean;
   isCeo: boolean;
+  isLead: boolean;
+  leadDeptIds: Set<string>;
   role: string;
   userDeptIds: Set<string>;
   userProjIds: Set<string>;
@@ -34,7 +36,7 @@ export async function getUserWorkspaceAccessContext(
   ] = await Promise.all([
     supabaseAdmin
       .from('workspaces')
-      .select('ceo_id')
+      .select('*')
       .eq('id', workspaceId)
       .maybeSingle(),
     supabaseAdmin
@@ -45,7 +47,7 @@ export async function getUserWorkspaceAccessContext(
       .maybeSingle(),
     supabaseAdmin
       .from('department_members')
-      .select('department_id')
+      .select('*')
       .eq('workspace_id', workspaceId)
       .eq('user_id', userId),
     supabaseAdmin
@@ -59,12 +61,20 @@ export async function getUserWorkspaceAccessContext(
       .eq('workspace_id', workspaceId),
   ]);
 
+  // Managers (master admin, CEO, admins) see everything shared in the workspace.
+  // The field keeps its old name because callers use it as "sees everything".
+  const isMasterAdmin = Boolean(ws?.master_admin_id && ws.master_admin_id === userId);
   const isCeo =
+    isMasterAdmin ||
     ws?.ceo_id === userId ||
     wsMember?.role === 'ceo' ||
+    wsMember?.role === 'admin' ||
     wsMember?.role === 'owner';
   const isMember = Boolean(isCeo || wsMember);
-  const role = isCeo ? 'ceo' : String(wsMember?.role || 'member');
+  const role = ws?.ceo_id === userId || wsMember?.role === 'ceo' ? 'ceo' : String(wsMember?.role || (isMasterAdmin ? 'admin' : 'member'));
+  const leadDeptIds = new Set<string>(
+    (deptRows || []).filter((r: any) => r.is_lead).map((r: any) => String(r.department_id))
+  );
 
   const userDeptIds = new Set<string>(
     [
@@ -84,6 +94,8 @@ export async function getUserWorkspaceAccessContext(
     isMember,
     isCeo,
     role,
+    isLead: leadDeptIds.size > 0,
+    leadDeptIds,
     userDeptIds,
     userProjIds,
     projDeptMap,

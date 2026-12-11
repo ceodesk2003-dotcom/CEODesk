@@ -9,7 +9,7 @@ import {
   Button,
   Tooltip,
 } from '@mui/joy';
-import { linearTokens } from '../../theme/linearTheme';
+import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNavigate } from '../../utils/navigation';
 import {
@@ -89,8 +89,11 @@ export default function LinearShell() {
   const { currentWorkspace, currentUser, capabilities, signOut } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const ceoMode = capabilities?.role === 'ceo';
-  const adminMode = capabilities?.role === 'admin';
+  // Master admin, CEO and admins run the whole workspace. Everyone else (team
+  // leads and members) works inside the teams they belong to.
+  const isManager = Boolean(capabilities?.isManager);
+  const teamScoped = !isManager;
+  const runsTeams = isManager || Boolean(capabilities?.isLead);
   const [modLabel, setModLabel] = useState<'Cmd' | 'Ctrl'>('Cmd');
   useEffect(() => {
     setModLabel(getModKeyLabel());
@@ -118,6 +121,8 @@ export default function LinearShell() {
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [expandedTeamIds, setExpandedTeamIds] = useState<Record<string, boolean>>({});
   const [teamTab, setTeamTab] = useState<'overview' | 'projects' | 'channel' | 'tasks'>('overview');
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [highlightedSource, setHighlightedSource] = useState<{
     snippet: string;
     title?: string;
@@ -306,12 +311,12 @@ export default function LinearShell() {
   const myTeamNames: string[] = currentMemberRecord?.departmentNames || (currentMemberRecord?.departmentName ? [currentMemberRecord.departmentName] : []);
   const myTeamLabel = myTeamNames.length > 0 ? myTeamNames.join(', ') : null;
 
-  // Scope Admin ("CEO of their team(s)") strictly to the teams they belong to
+  // Team leads and members see only the teams they belong to.
   const myDepartmentIds: string[] = currentMemberRecord?.departmentIds || (currentMemberRecord?.departmentId ? [currentMemberRecord.departmentId] : []);
-  const visibleDepartments = adminMode
+  const visibleDepartments = teamScoped
     ? departments.filter((d) => myDepartmentIds.includes(d.id))
     : departments;
-  const visibleProjects = adminMode
+  const visibleProjects = teamScoped
     ? projects.filter(
         (p) =>
           (p.department_id && myDepartmentIds.includes(p.department_id)) ||
@@ -319,7 +324,7 @@ export default function LinearShell() {
       )
     : projects;
   const visibleProjectIdSet = new Set(visibleProjects.map((p) => p.id));
-  const visibleIssues = adminMode
+  const visibleIssues = teamScoped
     ? issues.filter(
         (i) =>
           (i.department_id && myDepartmentIds.includes(i.department_id)) ||
@@ -332,7 +337,7 @@ export default function LinearShell() {
           i.createdByUid === currentUid
       )
     : issues;
-  const visibleMembers = adminMode
+  const visibleMembers = teamScoped
     ? members.filter((m) => {
         if (m.uid === currentUid) return true;
         const mDepts: string[] = m.departmentIds || (m.departmentId ? [m.departmentId] : []);
@@ -340,14 +345,14 @@ export default function LinearShell() {
       })
     : members;
 
-  // Ensure admin's selectedDepartment stays within their own teams
+  // Keep the selected team within the teams this person can see.
   useEffect(() => {
-    if (adminMode && visibleDepartments.length > 0) {
+    if (teamScoped && visibleDepartments.length > 0) {
       if (!selectedDepartment || !myDepartmentIds.includes(selectedDepartment.id)) {
         setSelectedDepartment(visibleDepartments[0]);
       }
     }
-  }, [adminMode, visibleDepartments.length, selectedDepartment?.id]);
+  }, [teamScoped, visibleDepartments.length, selectedDepartment?.id]);
 
   const handleCreateTeam = async (teamNameInput?: string) => {
     const finalName = (teamNameInput ?? newTeamName).trim();
@@ -670,11 +675,11 @@ export default function LinearShell() {
             onClick={() => setActiveView('notifications')}
           />
 
-          {/* Executive Rollup Radar (CEO = Workspace-wide, Admin = Team-scoped) */}
-          {(ceoMode || adminMode) && (
+          {/* Rollup: workspace-wide for managers, their own teams for leads */}
+          {runsTeams && (
             <SidebarItem
               icon={<FolderOutlinedIcon sx={{ fontSize: 16 }} />}
-              label={ceoMode ? 'Projects & Rollup' : 'Team Dashboard'}
+              label={isManager ? 'Projects & Rollup' : 'Team dashboard'}
               shortcut={`${modLabel}+P`}
               active={activeView === 'projects'}
               onClick={() => setActiveView('projects')}
@@ -683,12 +688,12 @@ export default function LinearShell() {
 
           <SidebarItem
             icon={<ViewKanbanOutlinedIcon sx={{ fontSize: 16 }} />}
-            label={ceoMode || capabilities?.role === 'admin' ? 'Issues & Tasks' : 'My Issues & Tasks'}
+            label={runsTeams ? 'Issues & Tasks' : 'My issues & tasks'}
             shortcut={`${modLabel}+I`}
             active={activeView === 'issues' || activeView === 'bugs'}
             onClick={() => {
               setSelectedProjectFilter(null);
-              setIssueScope(ceoMode || capabilities?.role === 'admin' ? 'all' : 'mine');
+              setIssueScope(runsTeams ? 'all' : 'mine');
               setActiveView('issues');
             }}
           />
@@ -704,7 +709,7 @@ export default function LinearShell() {
           {capabilities?.canUseGodsEye && (
             <SidebarItem
               icon={<VisibilityOutlinedIcon sx={{ fontSize: 16, transform: 'rotate(90deg)' }} />}
-              label={ceoMode ? 'GodsEye (CEO AI)' : 'GodsEye AI'}
+              label={isManager ? 'GodsEye (CEO AI)' : 'GodsEye AI'}
               active={activeView === 'godseye'}
               onClick={() => setActiveView('godseye')}
             />
@@ -724,7 +729,7 @@ export default function LinearShell() {
               >
                 TEAMS
               </Typography>
-              {ceoMode && capabilities?.canManageWorkspace && (
+              {isManager && (
                 <Tooltip title="Create Team">
                   <IconButton
                     size="sm"
@@ -754,19 +759,19 @@ export default function LinearShell() {
                   ))}
                 </Box>
               ) : visibleDepartments.length === 0 ? (
-                <Typography {...(ceoMode && capabilities?.canManageWorkspace ? pressable() : {})}
+                <Typography {...(isManager ? pressable() : {})}
                   level="body-xs"
-                  onClick={() => ceoMode && capabilities?.canManageWorkspace && setShowCreateTeamModal(true)}
+                  onClick={() => isManager && setShowCreateTeamModal(true)}
                   sx={{
                     px: 1,
                     py: 0.5,
                     color: linearTokens.colors.textMuted,
                     fontSize: linearTokens.typography.fontSize.mini,
-                    cursor: ceoMode && capabilities?.canManageWorkspace ? 'pointer' : 'default',
-                    '&:hover': ceoMode && capabilities?.canManageWorkspace ? { color: linearTokens.colors.textSecondary } : {},
+                    cursor: isManager ? 'pointer' : 'default',
+                    '&:hover': isManager ? { color: linearTokens.colors.textSecondary } : {},
                   }}
                 >
-                  {ceoMode && capabilities?.canManageWorkspace ? '+ Create first team' : adminMode ? 'No teams assigned' : 'No teams yet'}
+                  {isManager ? '+ Create first team' : 'No teams assigned yet'}
                 </Typography>
               ) : (
                 visibleDepartments.map((dept) => {
@@ -818,7 +823,7 @@ export default function LinearShell() {
                           />
                         </Box>
 
-                        {ceoMode && capabilities?.canManageWorkspace && (
+                        {isManager && (
                           <>
                             <Tooltip title="Rename Team">
                               <IconButton
@@ -1020,15 +1025,14 @@ export default function LinearShell() {
                 level="body-xs"
                 sx={{
                   color: linearTokens.colors.textTertiary,
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  letterSpacing: '0.04em',
+                  fontSize: linearTokens.typography.fontSize.micro,
+                  fontWeight: 500,
                 }}
               >
                 {(() => {
-                  if (ceoMode) return 'EXECUTIVE / CEO';
-                  const displayTitle = (currentMemberRecord?.UsersTitle || currentUser?.jobTitle || 'MEMBER').toUpperCase();
-                  return myTeamLabel ? `${myTeamLabel.toUpperCase()} · ${displayTitle}` : displayTitle;
+                  const access = capabilities?.accessLabel || 'Member';
+                  if (isManager) return access;
+                  return myTeamLabel ? `${access}, ${myTeamLabel}` : access;
                 })()}
               </Typography>
             </Box>
@@ -1038,13 +1042,8 @@ export default function LinearShell() {
             <IconButton
               size="sm"
               variant="plain"
-              onClick={async () => {
-                try {
-                  await signOut();
-                } finally {
-                  navigate('/auth/signin', { replace: true });
-                }
-              }}
+              aria-label="Sign out"
+              onClick={() => setSignOutConfirmOpen(true)}
               sx={{
                 color: linearTokens.colors.textMuted,
                 minHeight: 24,
@@ -1182,7 +1181,7 @@ export default function LinearShell() {
               initialIssueId={selectedIssueFromNotification}
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
-              initialScope={ceoMode || adminMode ? issueScope : undefined}
+              initialScope={runsTeams ? issueScope : undefined}
               projects={visibleProjects}
               departments={visibleDepartments}
               members={visibleMembers}
@@ -1363,11 +1362,15 @@ export default function LinearShell() {
                 onOpenCreateTeam={() => setShowCreateTeamModal(true)}
                 onOpenInvite={() => setShowTeammateModal(true)}
                 onDeleteTeam={handleDeleteTeam}
-                onMembersUpdated={(updated) => {
-                  setMembers(updated);
-                  if (currentWorkspace?.id) {
-                    setWorkspaceCacheField(currentWorkspace.id, 'members', updated);
-                  }
+                onMemberChanged={(uid, patch) => {
+                  // Patch the full list: admins only see part of it on this screen.
+                  setMembers((prev) => {
+                    const next = patch
+                      ? prev.map((m) => (m.uid === uid ? { ...m, ...patch } : m))
+                      : prev.filter((m) => m.uid !== uid);
+                    if (currentWorkspace?.id) setWorkspaceCacheField(currentWorkspace.id, 'members', next);
+                    return next;
+                  });
                 }}
               />
             </Box>
@@ -1581,10 +1584,7 @@ export default function LinearShell() {
               type="submit"
               disabled={!newTeamName.trim() || creatingTeam}
               sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
+                ...primaryButtonSx,
               }}
             >
               {creatingTeam ? 'Creating...' : 'Create Team'}
@@ -1604,6 +1604,28 @@ export default function LinearShell() {
         onCancel={() => setTeamToDelete(null)}
       >
         <ConfirmTarget>{teamToDelete?.name}</ConfirmTarget> will be deleted, along with its channel messages and shared files. Its projects and issues stay but won't belong to a team. This can't be undone.
+      </ConfirmDialog>
+
+      {/* Sign Out Confirmation Modal */}
+      <ConfirmDialog
+        open={signOutConfirmOpen}
+        title="Sign out?"
+        confirmLabel="Sign out"
+        busyLabel="Signing out…"
+        busy={signingOut}
+        onConfirm={async () => {
+          setSigningOut(true);
+          try {
+            await signOut();
+          } finally {
+            setSigningOut(false);
+            setSignOutConfirmOpen(false);
+            navigate('/auth/signin', { replace: true });
+          }
+        }}
+        onCancel={() => !signingOut && setSignOutConfirmOpen(false)}
+      >
+        Are you sure you want to sign out of CEODesk?
       </ConfirmDialog>
 
       {/* Rename Team Modal */}
@@ -1650,10 +1672,7 @@ export default function LinearShell() {
               type="submit"
               disabled={!renameTeamValue.trim() || renamingTeam}
               sx={{
-                bgcolor: linearTokens.colors.buttonPrimaryBg,
-                color: linearTokens.colors.buttonPrimaryText,
-                fontWeight: 600,
-                '&:hover': { bgcolor: linearTokens.colors.buttonPrimaryHover },
+                ...primaryButtonSx,
               }}
             >
               {renamingTeam ? 'Saving...' : 'Save Name'}

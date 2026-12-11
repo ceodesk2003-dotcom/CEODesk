@@ -228,19 +228,23 @@ export async function getUserWorkspaces(userId) {
       role,
       department_id,
       last_accessed_at,
-      workspaces:workspace_id (
-        id,
-        name,
-        description,
-        company_size,
-        industry,
-        ceo_id,
-        created_by
-      )
+      workspaces:workspace_id (*)
     `)
     .eq('user_id', userId);
 
   if (error) throw error;
+
+  // Teams this person leads, per workspace. '*' keeps this working before the
+  // is_lead column exists (older databases simply have no leads).
+  const { data: teamRows } = await supabase
+    .from('department_members')
+    .select('*')
+    .eq('user_id', userId);
+  const ledByWorkspace: Record<string, string[]> = {};
+  (teamRows || []).forEach((row: any) => {
+    if (!row.is_lead) return;
+    (ledByWorkspace[row.workspace_id] ||= []).push(row.department_id);
+  });
 
   const workspacesMap = {};
   (data || []).forEach(item => {
@@ -256,6 +260,8 @@ export async function getUserWorkspaces(userId) {
         lastAccessedDate: item.last_accessed_at,
         CeoUid: item.workspaces.ceo_id,
         createdByUid: item.workspaces.created_by,
+        masterAdminUid: item.workspaces.master_admin_id || item.workspaces.created_by || null,
+        leadDepartmentIds: ledByWorkspace[item.workspaces.id] || [],
       };
     }
   });
@@ -286,6 +292,7 @@ export async function getWorkspaceDetails(workspaceId) {
     companySize: data.company_size,
     CeoUid: data.ceo_id,
     createdByUid: data.created_by,
+    masterAdminUid: data.master_admin_id || data.created_by || null,
     Departments: (departments || []).map(d => ({
       id: d.id,
       name: d.name,
@@ -734,8 +741,7 @@ export async function getTeamMembers(workspaceId) {
     supabase
       .from('department_members')
       .select(`
-        user_id,
-        department_id,
+        *,
         departments:department_id (
           id,
           name
@@ -747,8 +753,10 @@ export async function getTeamMembers(workspaceId) {
   if (error) throw error;
 
   const userDeptsMap: Record<string, { id: string; name: string }[]> = {};
+  const userLeadMap: Record<string, string[]> = {};
   (deptMembers || []).forEach((dm: any) => {
     if (!userDeptsMap[dm.user_id]) userDeptsMap[dm.user_id] = [];
+    if (dm.is_lead && dm.department_id) (userLeadMap[dm.user_id] ||= []).push(dm.department_id);
     if (dm.department_id) {
       userDeptsMap[dm.user_id].push({
         id: dm.department_id,
@@ -778,6 +786,7 @@ export async function getTeamMembers(workspaceId) {
       departmentNames: joinedDepts.map(d => d.name),
       departmentId: joinedDepts[0]?.id || null,
       departmentName: joinedDepts[0]?.name || null,
+      leadDepartmentIds: userLeadMap[row.user_id] || [],
     };
   });
 }
@@ -812,90 +821,109 @@ export async function updateTeammateRole(workspaceId, uid, nextRole: 'ceo' | 'ad
     .eq('user_id', uid);
 
   if (error) throw error;
-
-  if (nextRole === 'ceo') {
-    await supabase
-      .from('workspaces')
-      .update({ ceo_id: uid, updated_at: new Date().toISOString() })
-      .eq('id', workspaceId);
-  }
+  // Only the member's role changes. Workspace ownership (workspaces.ceo_id) is
+  // deliberately left alone: giving someone the CEO role must not hand them the workspace.
   return true;
 }
 
-export async function setTeammateDepartments(workspaceId, uid, departmentIds: string[]) {
-  const cleanIds = Array.from(new Set((departmentIds || []).filter(Boolean)));
+/**
+ * Adds and removes one person's team memberships. Only the listed teams are
+ * touched, so editing someone never drops them from teams you can't see.
+ */
+export async function updateMemberTeams(
+  workspaceId: string,
+  uid: string,
+  { add = [], remove = [] }: { add?: string[]; remove?: string[] }
+) {
+  const toAdd = Array.from(new Set(add.filter(Boolean)));
+  const toRemove = Array.from(new Set(remove.filter(Boolean))).filter((id) => !toAdd.includes(id));
 
-  const { error: delError } = await supabase
-    .from('department_members')
-    .delete()
-    .eq('workspace_id', workspaceId)
-    .eq('user_id', uid);
-
-  if (delError) throw delError;
-
-  if (cleanIds.length > 0) {
-    const { error: insError } = await supabase
+  if (toRemove.length > 0) {
+    const { error } = await supabase
       .from('department_members')
-      .insert(
-        cleanIds.map(deptId => ({
-          workspace_id: workspaceId,
-          department_id: deptId,
-          user_id: uid,
-        }))
-      );
-    if (insError) throw insError;
+      .delete()
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', uid)
+      .in('department_id', toRemove);
+    if (error) throw error;
   }
 
-  // Keep primary department_id synced for backwards compatibility
+  if (toAdd.length > 0) {
+    const { error } = await supabase
+      .from('department_members')
+      .upsert(
+        toAdd.map((deptId) => ({ workspace_id: workspaceId, department_id: deptId, user_id: uid })),
+        { onConflict: 'department_id,user_id', ignoreDuplicates: true }
+      );
+    if (error) throw error;
+  }
+
+  // Keep the legacy primary department_id in step (best effort: leads may not
+  // be allowed to edit someone else's membership row).
+  const { data: remaining } = await supabase
+    .from('department_members')
+    .select('department_id')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', uid);
   await supabase
     .from('workspace_members')
-    .update({ department_id: cleanIds[0] || null })
+    .update({ department_id: remaining?.[0]?.department_id || null })
     .eq('workspace_id', workspaceId)
     .eq('user_id', uid);
 
   return true;
 }
 
-export async function updateTeammateDepartment(workspaceId, uid, departmentId) {
-  return setTeammateDepartments(workspaceId, uid, departmentId ? [departmentId] : []);
+/** Sets someone's teams to exactly `departmentIds`, changing only what differs from `currentIds`. */
+export async function setTeammateDepartments(
+  workspaceId: string,
+  uid: string,
+  departmentIds: string[],
+  currentIds: string[] = []
+) {
+  const next = new Set(departmentIds.filter(Boolean));
+  const prev = new Set(currentIds.filter(Boolean));
+  return updateMemberTeams(workspaceId, uid, {
+    add: [...next].filter((id) => !prev.has(id)),
+    remove: [...prev].filter((id) => !next.has(id)),
+  });
 }
 
-export async function addTeammateToTeam(workspaceId, uid, data) {
-  const deptIds: string[] = Array.isArray(data.departmentIds)
-    ? data.departmentIds.filter(Boolean)
-    : data.departmentId
-    ? [data.departmentId]
-    : [];
-
-  const payload: any = {
-    workspace_id: workspaceId,
-    user_id: uid,
-    job_title: data.jobTitle || 'Employee',
-    role: data.role || 'member',
-  };
-  if (deptIds.length > 0) {
-    payload.department_id = deptIds[0];
-  }
-
+/** Makes someone a lead of a team (adding them to it first if needed), or takes the lead away. */
+export async function setTeamLead(workspaceId: string, departmentId: string, uid: string, isLead: boolean) {
   const { error } = await supabase
-    .from('workspace_members')
-    .upsert(payload, {
-      onConflict: 'workspace_id,user_id',
-    });
-
+    .from('department_members')
+    .upsert(
+      { workspace_id: workspaceId, department_id: departmentId, user_id: uid, is_lead: isLead },
+      { onConflict: 'department_id,user_id' }
+    );
   if (error) throw error;
-
-  if (data.role === 'ceo') {
-    await supabase
-      .from('workspaces')
-      .update({ ceo_id: uid, updated_at: new Date().toISOString() })
-      .eq('id', workspaceId);
-  }
-
-  if (deptIds.length > 0) {
-    await setTeammateDepartments(workspaceId, uid, deptIds);
-  }
   return true;
+}
+
+/** Hands master admin to another member. Allowed for the master admin and the CEO. */
+export async function transferMasterAdmin(workspaceId: string, newMasterUid: string) {
+  const { error } = await supabase.rpc('transfer_master_admin', {
+    ws_id: workspaceId,
+    new_master: newMasterUid,
+  });
+  if (error) throw error;
+  return true;
+}
+
+/** Permanently deletes a workspace and everything in it. Master admin or CEO only. */
+export async function deleteWorkspace(workspaceId: string) {
+  const { error, count } = await supabase
+    .from('workspaces')
+    .delete({ count: 'exact' })
+    .eq('id', workspaceId);
+  if (error) throw error;
+  if (!count) throw new Error('Only the master admin or the CEO can delete this workspace.');
+  return true;
+}
+
+export async function updateTeammateDepartment(workspaceId, uid, departmentId, currentIds: string[] = []) {
+  return setTeammateDepartments(workspaceId, uid, departmentId ? [departmentId] : [], currentIds);
 }
 
 export async function getTeamMemberCount(workspaceId) {
@@ -1462,6 +1490,7 @@ export async function createInvitation({
   role = 'member',
   departmentId = null,
   departmentIds = [],
+  leadDepartmentIds = [],
   invitedBy = null,
 }: {
   workspaceId: string;
@@ -1470,10 +1499,13 @@ export async function createInvitation({
   role?: string;
   departmentId?: string | null;
   departmentIds?: string[];
+  /** Teams the person will lead once they join (they also join these teams). */
+  leadDepartmentIds?: string[];
   invitedBy?: string | null;
 }) {
+  const cleanLeadIds = Array.from(new Set((leadDepartmentIds || []).filter(Boolean)));
   const cleanDeptIds = Array.from(
-    new Set([...(departmentIds || []), ...(departmentId ? [departmentId] : [])].filter(Boolean))
+    new Set([...(departmentIds || []), ...(departmentId ? [departmentId] : []), ...cleanLeadIds].filter(Boolean))
   );
 
   const allowedRole = role === 'ceo' ? 'ceo' : role === 'admin' ? 'admin' : 'member';
@@ -1487,6 +1519,7 @@ export async function createInvitation({
       role: allowedRole,
       department_id: cleanDeptIds[0] || null,
       department_ids: cleanDeptIds,
+      ...(cleanLeadIds.length > 0 ? { lead_department_ids: cleanLeadIds } : {}),
       // The database replaces this with a random token (see trg_set_invitation_token).
       token: 'pending',
       status: 'pending',

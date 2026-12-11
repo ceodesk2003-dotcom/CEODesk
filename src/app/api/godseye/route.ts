@@ -28,9 +28,10 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
-    if (!accessCtx.isCeo && accessCtx.role !== 'admin') {
+    // Managers ask about the whole workspace; team leads about the teams they belong to.
+    if (!accessCtx.isCeo && !accessCtx.isLead) {
       return NextResponse.json(
-        { error: 'Forbidden: GodsEye AI is only enabled for CEO and Admin roles.' },
+        { error: 'GodsEye is available to the master admin, CEO, admins and team leads.' },
         { status: 403 }
       );
     }
