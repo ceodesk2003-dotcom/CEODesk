@@ -57,7 +57,7 @@ function SignIn() {
       )}
       <AuthLayout
         title="Sign in"
-        intro="Use the Google account your workspace knows you by."
+        intro="Continue with the Google account you use for CEODesk."
         error={error}
         onBack={() => navigate('/')}
         footer={

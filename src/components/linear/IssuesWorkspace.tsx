@@ -9,10 +9,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import QuickIssueModal from './QuickIssueModal';
 import IssueDetailDrawer from './IssueDetailDrawer';
-import { getModKeyLabel } from '../../lib/keyboardShortcuts';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { localDate } from '../../lib/dates';
-import { personLabels } from '../../lib/people';
+import { PersonChip } from '../ui/People';
+import Kbd from '../ui/Kbd';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
 
@@ -61,6 +61,13 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
     </TextButton>
   );
 }
+
+// Finished work shown on request rises in, so it doesn't just appear.
+const revealSx = {
+  animation: 'ceodeskReveal 200ms cubic-bezier(0.23, 1, 0.32, 1)',
+  '@keyframes ceodeskReveal': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+  '@media (prefers-reduced-motion: reduce)': { animation: 'ceodeskRevealFade 150ms ease', '@keyframes ceodeskRevealFade': { from: { opacity: 0 }, to: { opacity: 1 } } },
+};
 
 const dot = (color: string) => (
   <Box aria-hidden component="span" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: color, flexShrink: 0 }} />
@@ -124,7 +131,7 @@ export default function IssuesWorkspace({
   }, [initialTypeFilter]);
 
   useEffect(() => {
-    if (initialProjectId) setProjectFilter(initialProjectId);
+    setProjectFilter(initialProjectId || 'all');
   }, [initialProjectId]);
 
   useEffect(() => {
@@ -148,9 +155,8 @@ export default function IssuesWorkspace({
 
   const memberMap = useMemo(() => {
     const map: Record<string, any> = {};
-    // Same-named people get their job title, so rows say which one owns it.
-    const labels = personLabels(members);
-    members.forEach((m) => (map[m.uid] = { ...m, name: labels.get(m.uid) || m.name }));
+    // Rows show the plain name; hovering it shows the job title.
+    members.forEach((m) => (map[m.uid] = m));
     return map;
   }, [members]);
 
@@ -179,6 +185,13 @@ export default function IssuesWorkspace({
       ),
     [filteredIssues]
   );
+  // A count per status under the title. It counts what the list shows, so it
+  // follows Mine / Everyone, the project and the other filters.
+  const statusSummary = useMemo(
+    () => STATUSES.map((s) => ({ status: s, count: filteredIssues.filter((i) => i.status === s.id).length })),
+    [filteredIssues]
+  );
+
   const closedCount = groups.filter((g) => CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
   const openCount = groups.filter((g) => !CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
   // Finished work folds away only when there's open work to look at first.
@@ -280,6 +293,25 @@ export default function IssuesWorkspace({
           matchesHighlightSnippet(`${issue.issue_key || ''} ${issue.title || ''} ${issue.description || ''}`, highlightSnippet))
     );
 
+  // "Sunny Patil, assigned by Santosh Patil". Someone who gave the task to
+  // themselves is named once.
+  const ownerLine = (issue: any, owner: any) => {
+    if (!owner) return <span>No owner</span>;
+    const assignerId = issue.reporter_id || issue.created_by;
+    const assigner = assignerId && assignerId !== owner.uid ? memberMap[assignerId] : null;
+    return (
+      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, rowGap: 0.5, minWidth: 0 }}>
+        <PersonChip person={owner} name={`${owner.name || owner.email}${assigner ? ',' : ''}`} size={16} />
+        {assigner && (
+          <>
+            <span>assigned by</span>
+            <PersonChip person={assigner} name={assigner.name || assigner.email} size={16} />
+          </>
+        )}
+      </Box>
+    );
+  };
+
   const renderRow = (issue: any) => {
     const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
     const project = issue.project_id ? projectMap[issue.project_id] : null;
@@ -298,8 +330,8 @@ export default function IssuesWorkspace({
           columnGap: 2,
           mx: -2,
           px: 2,
-          py: 1,
-          minHeight: 52,
+          py: 1.75,
+          minHeight: 68,
           borderRadius: t.radii.sm,
           cursor: 'pointer',
           bgcolor: highlighted || issue.id === selectedIssueId ? t.colors.active : 'transparent',
@@ -349,17 +381,20 @@ export default function IssuesWorkspace({
           </Box>
           <Box
             sx={{
-              mt: 0.25,
+              mt: 0.75,
               display: 'flex',
               flexWrap: 'wrap',
-              columnGap: 2,
+              alignItems: 'center',
+              columnGap: 2.5,
+              rowGap: 0.5,
+              lineHeight: 1.5,
               fontSize: t.typography.fontSize.small,
               letterSpacing: t.typography.tracking.small,
               color: t.colors.textTertiary,
             }}
           >
             {issue.issue_type === 'bug' && typeFilter !== 'bug' && <Box component="span" sx={{ color: t.colors.risk }}>Error</Box>}
-            <span>{owner ? owner.name || owner.email : 'No owner'}</span>
+            {ownerLine(issue, owner)}
             {project && <span>{project.name}</span>}
             {due && <Box component="span" sx={{ color: due.risk ? t.colors.risk : undefined }}>{due.text}</Box>}
           </Box>
@@ -424,7 +459,12 @@ export default function IssuesWorkspace({
     <Button
       size="sm"
       onClick={() => openCreate(typeFilter === 'bug' ? 'bug' : typeFilter === 'todo' ? 'todo' : 'feature')}
-      title={initialTypeFilter === 'bug' ? `Report an error (${getModKeyLabel()} E)` : 'New task (C)'}
+      endDecorator={
+        <Kbd
+          id={initialTypeFilter === 'bug' ? 'reportError' : 'newTask'}
+          sx={{ ml: 0.25, '& kbd': { bgcolor: 'rgba(0,0,0,0.08)', color: 'inherit', opacity: 0.7 } }}
+        />
+      }
       sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}
     >
       {initialTypeFilter === 'bug' ? 'Report an error' : 'New task'}
@@ -443,7 +483,7 @@ export default function IssuesWorkspace({
                 flex: 1,
                 overflowY: 'auto',
                 px: { xs: 2.5, md: 6, lg: 10 },
-                pt: { xs: 3, md: 6 },
+                pt: { xs: 4, md: 9 },
                 pb: 12,
                 // The list reads best at one width: keep the title, filters and rows on the same edges.
                 ...(viewMode === 'list' ? { '& > *': { maxWidth: 960 } } : null),
@@ -464,6 +504,46 @@ export default function IssuesWorkspace({
             >
               {title}
             </Typography>
+            {issues.length > 0 && (
+              <Box
+                aria-label="Tasks by status"
+                sx={{
+                  // Its own line under the title: seven statuses don't fit beside it.
+                  order: 3,
+                  flexBasis: '100%',
+                  mt: 1,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  columnGap: 3,
+                  rowGap: 1,
+                  fontSize: t.typography.fontSize.small,
+                  letterSpacing: t.typography.tracking.small,
+                  lineHeight: 1.5,
+                  color: t.colors.textTertiary,
+                }}
+              >
+                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                  Total
+                  <Box component="span" sx={{ color: t.colors.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
+                    {filteredIssues.length}
+                  </Box>
+                </Box>
+                {statusSummary.map(({ status, count }) => (
+                  <Box
+                    component="span"
+                    key={status.id}
+                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap', opacity: count === 0 ? 0.55 : 1 }}
+                  >
+                    {dot(status.color)}
+                    {status.label}
+                    <Box component="span" sx={{ color: count ? t.colors.textPrimary : undefined, fontVariantNumeric: 'tabular-nums' }}>
+                      {count}
+                    </Box>
+                  </Box>
+                ))}
+              </Box>
+            )}
             {newButton}
           </Box>
         )}
@@ -493,10 +573,9 @@ export default function IssuesWorkspace({
                 </Menu>
               </Dropdown>
             )}
-            <Box sx={{ display: { xs: 'none', md: 'block' } }}>
-              <Toggle on={viewMode === 'board'} onClick={() => setViewMode(viewMode === 'board' ? 'list' : 'board')}>
-                Board
-              </Toggle>
+            <Box sx={{ display: 'flex', ml: 1.5 }} role="group" aria-label="Show as">
+              <Toggle on={viewMode === 'list'} onClick={() => setViewMode('list')}>List</Toggle>
+              <Toggle on={viewMode === 'board'} onClick={() => setViewMode('board')}>Board</Toggle>
             </Box>
             {embedded && <Box sx={{ ml: 1.5 }}>{newButton}</Box>}
           </Box>
@@ -535,14 +614,14 @@ export default function IssuesWorkspace({
               {groups
                 .filter((g) => closedVisible || !CLOSED.has(g.status.id))
                 .map((g) => (
-                  <Box component="section" key={g.status.id} aria-label={g.status.label} sx={{ mb: 5 }}>
+                  <Box component="section" key={g.status.id} aria-label={g.status.label} sx={{ mb: 7, ...(showClosed && CLOSED.has(g.status.id) ? revealSx : null) }}>
                     <Typography
                       component="h2"
                       sx={{
                         display: 'flex',
                         alignItems: 'center',
                         gap: 1.25,
-                        mb: 1,
+                        mb: 1.5,
                         fontWeight: t.typography.weights.normal,
                         fontSize: t.typography.fontSize.small,
                         letterSpacing: t.typography.tracking.small,
@@ -563,12 +642,24 @@ export default function IssuesWorkspace({
               )}
             </Box>
           ) : (
-            /* Board: one column per status */
-            <Box sx={{ display: 'flex', gap: 3, overflowX: 'auto', pb: 2, mx: { md: -1 }, px: { md: 1 } }}>
-              {STATUSES.map((col) => {
+            /* Board: one column per status that has tasks. Columns wrap onto the
+               next row instead of scrolling sideways. */
+            <Box sx={{ maxWidth: 1280 }}>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))',
+                columnGap: 3,
+                rowGap: 6,
+                alignItems: 'start',
+              }}
+            >
+              {STATUSES.filter(
+                (col) => filteredIssues.some((i) => i.status === col.id) && (closedVisible || !CLOSED.has(col.id))
+              ).map((col) => {
                 const colIssues = filteredIssues.filter((i) => i.status === col.id);
                 return (
-                  <Box component="section" aria-label={col.label} key={col.id} sx={{ width: 264, flexShrink: 0 }}>
+                  <Box component="section" aria-label={col.label} key={col.id} sx={{ minWidth: 0, ...(showClosed && CLOSED.has(col.id) ? revealSx : null) }}>
                     <Typography
                       component="h2"
                       sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
@@ -577,7 +668,7 @@ export default function IssuesWorkspace({
                       {col.label}
                       <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>{colIssues.length}</Box>
                     </Typography>
-                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                       {colIssues.map((issue) => {
                         const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
                         const due = dueText(issue.due_date, issue.status);
@@ -586,7 +677,7 @@ export default function IssuesWorkspace({
                             key={issue.id}
                             onClick={() => setSelectedIssueId(issue.id)}
                             sx={{
-                              p: 1.5,
+                              p: 2,
                               bgcolor: issue.id === selectedIssueId ? t.colors.active : t.colors.subtle,
                               borderRadius: t.radii.md,
                               cursor: 'pointer',
@@ -619,9 +710,9 @@ export default function IssuesWorkspace({
                             >
                               {issue.title}
                             </Box>
-                            <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', columnGap: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                            <Box sx={{ mt: 1.25, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 0.5, lineHeight: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                               <span>{issue.issue_key}</span>
-                              <span>{owner ? owner.name || owner.email : 'No owner'}</span>
+                              {ownerLine(issue, owner)}
                               {due && <Box component="span" sx={{ color: due.risk ? t.colors.risk : undefined }}>{due.text}</Box>}
                             </Box>
                             <Box sx={{ mt: 0.5, ml: -1 }} onClick={(e) => e.stopPropagation()}>
@@ -634,6 +725,21 @@ export default function IssuesWorkspace({
                   </Box>
                 );
               })}
+            </Box>
+            {/* Finished work folds away, as in the list, so the board stays about what's moving. */}
+            {closedCount > 0 && openCount > 0 && (
+              <TextButton onClick={() => setShowClosed((v) => !v)} aria-expanded={showClosed} sx={{ mt: 6, ml: -1 }}>
+                {showClosed ? 'Hide finished and canceled' : `Show ${closedCount} finished and canceled`}
+              </TextButton>
+            )}
+            {(() => {
+              const empty = STATUSES.filter((col) => !filteredIssues.some((i) => i.status === col.id)).map((c) => c.label);
+              return empty.length > 0 ? (
+                <Typography sx={{ mt: closedCount > 0 && openCount > 0 ? 2 : 6, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                  Nothing in {empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(', ')} or ${empty[empty.length - 1]}`}.
+                </Typography>
+              ) : null;
+            })()}
             </Box>
           )}
         </Box>

@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../../components/ui/TextButton';
+import AuthLayout from '../../components/auth/AuthLayout';
 import { WorkspaceSelectionSkeleton } from '../../components/linear/ShimmerSkeleton';
 
 const WorkspaceSelection = () => {
@@ -142,121 +143,81 @@ const WorkspaceSelection = () => {
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   return (
-    <Box
-      component="main"
-      sx={{
-        minHeight: '100dvh',
-        display: 'flex',
-        flexDirection: 'column',
-        bgcolor: t.colors.canvas,
-        px: { xs: 2.5, md: 6, lg: 10 },
-        py: { xs: 2.5, md: 4 },
-      }}
+    <AuthLayout
+      width={560}
+      title={workspaces.length > 0 ? 'Choose a workspace' : 'You’re not in a workspace yet'}
+      intro={
+        workspaces.length === 0
+          ? 'Start one for your company, or ask someone to invite you to theirs.'
+          : currentUser?.email
+          ? `Signed in as ${currentUser.email}.`
+          : undefined
+      }
+      error={error}
+      navItems={[{ label: signingOut ? 'Signing out…' : 'Sign out', onClick: handleSignOut, disabled: signingOut }]}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, minHeight: 44 }}>
-        <Typography sx={{ fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
-          CEODesk
-        </Typography>
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, minWidth: 0 }}>
-          {currentUser?.name && (
-            <Typography noWrap sx={{ display: { xs: 'none', sm: 'block' }, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-              {currentUser.name}
-            </Typography>
-          )}
-          <TextButton onClick={handleSignOut} disabled={signingOut} sx={{ mr: -1 }}>
-            {signingOut ? 'Signing out' : 'Sign out'}
-          </TextButton>
-        </Box>
-      </Box>
-
-      <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', py: 6 }}>
-        <Box sx={{ width: '100%', maxWidth: 560, mx: { xs: 0, sm: 'auto' } }}>
-          <Typography
-            component="h1"
-            sx={{
-              fontSize: { xs: '1.5rem', md: t.typography.fontSize.lead },
-              fontWeight: t.typography.weights.normal,
-              letterSpacing: t.typography.tracking.lead,
-              color: t.colors.textPrimary,
-            }}
-          >
-            {workspaces.length > 0 ? 'Choose a workspace' : 'You’re not in a workspace yet'}
-          </Typography>
-          {workspaces.length === 0 && (
-            <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
-              Start one for your company, or ask someone to invite you to theirs.
-            </Typography>
-          )}
-          {error && (
-            <Typography role="alert" sx={{ mt: 2, fontSize: t.typography.fontSize.regular, color: t.colors.risk }}>
-              {error}
-            </Typography>
-          )}
-
-          <Box sx={{ mt: 4 }}>
-            {workspaces.map((workspace) => {
-              const count = memberCounts[workspace.id];
-              const opening = selectingWorkspaceId === workspace.id;
-              return (
-                <Box
-                  key={workspace.id}
-                  component="button"
-                  type="button"
-                  disabled={Boolean(selectingWorkspaceId)}
-                  aria-busy={opening || undefined}
-                  onClick={() => handleSelectWorkspace(workspace)}
-                  sx={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1fr) auto',
-                    alignItems: 'baseline',
-                    columnGap: 2,
-                    width: 'calc(100% + 32px)',
-                    mx: -2,
-                    px: 2,
-                    py: 1.5,
-                    border: 'none',
-                    borderRadius: t.radii.sm,
-                    bgcolor: opening ? t.colors.active : 'transparent',
-                    color: 'inherit',
-                    font: 'inherit',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    transition: `background-color ${t.motion.fast} ease`,
-                    '@media (hover: hover)': { '&:hover:not(:disabled)': { bgcolor: t.colors.subtle } },
-                    '&:disabled': { cursor: 'default' },
-                    '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
-                  }}
-                >
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ fontSize: t.typography.fontSize.body, letterSpacing: t.typography.tracking.body, color: t.colors.textPrimary, overflowWrap: 'anywhere' }}>
-                      {workspace.companyName || 'Untitled workspace'}
-                    </Typography>
-                    {workspace.companyDescription && (
-                      <Typography sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {workspace.companyDescription}
-                      </Typography>
-                    )}
-                  </Box>
-                  <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                    {opening ? 'Opening…' : count !== undefined ? plural(count, 'person', 'people') : ''}
+      <Box>
+        {workspaces.map((workspace) => {
+          const count = memberCounts[workspace.id];
+          const opening = selectingWorkspaceId === workspace.id;
+          return (
+            <Box
+              key={workspace.id}
+              component="button"
+              type="button"
+              disabled={Boolean(selectingWorkspaceId)}
+              aria-busy={opening || undefined}
+              onClick={() => handleSelectWorkspace(workspace)}
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'baseline',
+                columnGap: 2,
+                width: 'calc(100% + 32px)',
+                mx: -2,
+                px: 2,
+                py: 1.5,
+                border: 'none',
+                borderRadius: t.radii.sm,
+                bgcolor: opening ? t.colors.active : 'transparent',
+                color: 'inherit',
+                font: 'inherit',
+                textAlign: 'left',
+                cursor: 'pointer',
+                transition: `background-color ${t.motion.fast} ease`,
+                '@media (hover: hover)': { '&:hover:not(:disabled)': { bgcolor: t.colors.subtle } },
+                '&:disabled': { cursor: 'default' },
+                '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: t.typography.fontSize.body, letterSpacing: t.typography.tracking.body, color: t.colors.textPrimary, overflowWrap: 'anywhere' }}>
+                  {workspace.companyName || 'Untitled workspace'}
+                </Typography>
+                {workspace.companyDescription && (
+                  <Typography sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {workspace.companyDescription}
                   </Typography>
-                </Box>
-              );
-            })}
-          </Box>
-
-          {workspaces.length > 0 ? (
-            <TextButton onClick={handleCreateWorkspace} sx={{ mt: 2, ml: -1 }}>
-              Create another workspace
-            </TextButton>
-          ) : (
-            <Button size="sm" onClick={handleCreateWorkspace} sx={{ ...primaryButtonSx, mt: 1, minHeight: 40, px: 2.5 }}>
-              Create a workspace
-            </Button>
-          )}
-        </Box>
+                )}
+              </Box>
+              <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                {opening ? 'Opening…' : count !== undefined ? plural(count, 'person', 'people') : ''}
+              </Typography>
+            </Box>
+          );
+        })}
       </Box>
-    </Box>
+
+      {workspaces.length > 0 ? (
+        <TextButton onClick={handleCreateWorkspace} sx={{ mt: 2, ml: -1 }}>
+          Create another workspace
+        </TextButton>
+      ) : (
+        <Button onClick={handleCreateWorkspace} sx={{ ...primaryButtonSx, minHeight: 44, px: 3, fontSize: t.typography.fontSize.regular }}>
+          Create a workspace
+        </Button>
+      )}
+    </AuthLayout>
   );
 };
 

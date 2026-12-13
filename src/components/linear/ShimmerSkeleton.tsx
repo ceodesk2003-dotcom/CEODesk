@@ -104,26 +104,30 @@ export function ListRowsSkeleton({ rows = 5 }: { rows?: number }) {
 }
 
 export function WorkspaceSelectionSkeleton() {
-  // Same frame as the workspace list, so nothing jumps when it loads.
+  // Same frame as the workspace list (AuthLayout), so nothing jumps when it loads.
+  const narrow = '@media (max-width: 960px)';
+  const phone = '@media (max-width: 520px)';
   return (
-    <Box
-      aria-busy="true"
-      aria-label="Loading your workspaces"
-      sx={{
-        minHeight: '100dvh',
-        display: 'flex',
-        flexDirection: 'column',
-        bgcolor: linearTokens.colors.canvas,
-        px: { xs: 2.5, md: 6, lg: 10 },
-        py: { xs: 2.5, md: 4 },
-      }}
-    >
-      <Box sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>
+    <Box aria-busy="true" aria-label="Loading your workspaces" sx={{ minHeight: '100dvh', bgcolor: linearTokens.colors.canvas }}>
+      <Box
+        sx={{
+          position: 'fixed', top: 124, left: 80,
+          [narrow]: { position: 'static', px: 4, pt: 4, minHeight: 44, display: 'flex', alignItems: 'center' },
+          [phone]: { px: 3, pt: 2.5 },
+        }}
+      >
         <ShimmerBox width={72} height={14} />
       </Box>
-      <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', py: 6 }}>
-        <Box sx={{ width: '100%', maxWidth: 560, mx: { xs: 0, sm: 'auto' }, display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <ShimmerBox width={240} height={26} />
+      <Box
+        sx={{
+          ml: '34vw', pt: '128px', pr: 10,
+          [narrow]: { ml: 0, pt: 9, px: 4 },
+          [phone]: { pt: 7, px: 3 },
+        }}
+      >
+        <Box sx={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <ShimmerBox width={320} height={34} />
+          <Box sx={{ height: 16 }} />
           {[0, 1].map((i) => (
             <Box key={i} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
               <ShimmerBox width="45%" height={15} />

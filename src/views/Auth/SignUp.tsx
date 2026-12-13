@@ -105,7 +105,6 @@ const SignUp = () => {
       setLoading(true);
       await respondToInvitation(tokenParam, 'rejected');
       setInviteDeclined(true);
-      setError('You declined this invitation.');
     } catch (err) {
       console.error('Failed to decline invitation:', err);
       setError('Couldn’t decline the invitation. Try again.');
@@ -114,18 +113,28 @@ const SignUp = () => {
     }
   };
 
+  // A link that can't be used (not found, used, expired, declined) gets a way
+  // forward instead of a dead button: sign up without it.
+  const inviteUnusable = Boolean(tokenParam) && (inviteDeclined || (!invite && Boolean(error)));
+  const checkingInvite = Boolean(tokenParam) && !invite && !error;
+
+  let title = 'Create your account';
+  let intro: string | undefined =
+    'Sign up with your Google account, then set up a workspace for your company. Joining your team instead? Open the invitation link they sent you.';
+  if (tokenParam) {
+    title = invite && !inviteDeclined ? `Join ${invite.workspaceName}` : 'Join a workspace';
+    if (inviteDeclined) intro = 'You declined this invitation.';
+    else if (invite) intro = `Continue with Google as ${invite.email}. You’ll join as ${invite.jobTitle || 'a team member'}.`;
+    else if (checkingInvite) intro = 'Checking your invitation…';
+    else intro = undefined;
+  }
+
   return (
     <RedirectIfAuthenticated>
       <AuthLayout
-        title={tokenParam ? (invite ? `Join ${invite.workspaceName}` : 'Join a workspace') : 'Create your account'}
-        intro={
-          tokenParam && invite
-            ? `Continue with Google as ${invite.email}. You’ll join as ${invite.jobTitle || 'a team member'}.`
-            : tokenParam
-            ? 'Checking your invitation…'
-            : 'Sign up with Google. You can start a workspace or join one next.'
-        }
-        error={error}
+        title={title}
+        intro={intro}
+        error={inviteDeclined ? undefined : error}
         onBack={() => navigate('/')}
         footer={
           <>
@@ -136,13 +145,24 @@ const SignUp = () => {
           </>
         }
       >
-        <GoogleButton
-          loading={loading}
-          disabled={loading || inviteDeclined || (Boolean(tokenParam) && !invite)}
-          onClick={handleGoogleSignUp}
-        >
-          {tokenParam ? 'Accept and continue with Google' : 'Continue with Google'}
-        </GoogleButton>
+        {inviteUnusable ? (
+          <GoogleButton
+            onClick={() => {
+              window.sessionStorage.removeItem('invitedToken');
+              window.sessionStorage.removeItem('invitedWorkspaceId');
+              window.sessionStorage.removeItem('invitedPosition');
+              setError('');
+              navigate('/auth/signup');
+            }}
+            plain
+          >
+            Sign up without an invitation
+          </GoogleButton>
+        ) : (
+          <GoogleButton loading={loading} disabled={loading || checkingInvite} onClick={handleGoogleSignUp}>
+            {tokenParam ? 'Accept and continue with Google' : 'Continue with Google'}
+          </GoogleButton>
+        )}
         {tokenParam && invite && !inviteDeclined && (
           <TextButton onClick={declineInvite} disabled={loading} sx={{ mt: 1.5, ml: -1 }}>
             Decline the invitation

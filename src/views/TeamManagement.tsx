@@ -1,7 +1,7 @@
 'use client';
+import { PersonAvatar } from '../components/ui/People';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Avatar,
   Box,
   Button,
   Chip,
@@ -716,7 +716,6 @@ function MemberRow({
 }) {
   const name = member.name || member.email || 'Unknown';
   const role: Role = member.role || 'member';
-  const avatarUrl = member.avatarUrl || member.avatar_url || undefined;
   const teamIds: string[] = member.departmentIds || [];
   const leadIds: string[] = (member.leadDepartmentIds || []).filter((id: string) => teamIds.includes(id));
   const memberTeams = departments.filter((d) => teamIds.includes(d.id));
@@ -751,7 +750,7 @@ function MemberRow({
         gap: { xs: 1, md: 2 },
         alignItems: 'center',
         px: 1,
-        py: 1.25,
+        py: 1.75,
         borderRadius: t.radii.sm,
         opacity: busy ? 0.6 : 1,
         transition: 'opacity 0.15s ease, background-color 120ms ease',
@@ -760,14 +759,7 @@ function MemberRow({
     >
       {/* Person */}
       <Box role="cell" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-        <Avatar
-          src={avatarUrl}
-          alt=""
-          slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-          sx={{ width: 30, height: 30, fontSize: t.typography.fontSize.mini, bgcolor: t.colors.buttonInvertBg, color: t.colors.textSecondary }}
-        >
-          {name.charAt(0).toUpperCase()}
-        </Avatar>
+        <PersonAvatar person={member} name={name} size={30} />
         <Box sx={{ minWidth: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
             <Typography level="body-sm" noWrap sx={{ color: t.colors.textPrimary, fontWeight: 500 }}>

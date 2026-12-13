@@ -1,5 +1,6 @@
 'use client';
 
+import { PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
@@ -206,11 +207,10 @@ export default function IssueDetailDrawer({
   const typeToken = linearTokens.colors.issueType[issue.issue_type] || linearTokens.colors.issueType.feature;
   // Same-named people stay apart in the closed Owner field too.
   const ownerLabels = personLabels(members);
+  // The plain name; hovering it shows the job title.
   const personLabel = (uid?: string | null) => {
     const m = uid ? members.find((x) => x.uid === uid) : null;
-    if (!m) return null;
-    const pos = m.jobTitle || m.job_title || m.UsersTitle;
-    return `${m.name || m.email}${pos ? `, ${pos}` : ''}`;
+    return m ? m.name || m.email : null;
   };
   const statusToken = linearTokens.colors.status[issue.status] || linearTokens.colors.status.todo;
 
@@ -388,7 +388,7 @@ export default function IssueDetailDrawer({
           top: 0,
           right: 0,
           bottom: 0,
-          width: { xs: '100%', md: '520px' },
+          width: { xs: '100%', md: '560px' },
           zIndex: 1301,
           bgcolor: t.colors.elevated,
           boxShadow: t.shadows.commandMenu,
@@ -410,8 +410,8 @@ export default function IssueDetailDrawer({
         {/* Top line: which task, and the two things you can do to the panel */}
         <Box
           sx={{
-            px: { xs: 2.5, md: 4 },
-            pt: 2,
+            px: { xs: 2.5, md: 5 },
+            pt: 3,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -446,14 +446,14 @@ export default function IssueDetailDrawer({
           </Box>
         </Box>
 
-        <Box sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: { xs: 2.5, md: 4 }, pt: 3, pb: 4 }}>
+        <Box sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: { xs: 2.5, md: 5 }, pt: 4, pb: 6 }}>
           <Typography
             component="h2"
             sx={{
               fontSize: t.typography.fontSize.title3,
-              fontWeight: t.typography.weights.medium,
+              fontWeight: t.typography.weights.normal,
               letterSpacing: t.typography.tracking.title,
-              lineHeight: t.typography.lineHeight.tight,
+              lineHeight: 1.35,
               color: t.colors.textPrimary,
               overflowWrap: 'anywhere',
             }}
@@ -464,11 +464,11 @@ export default function IssueDetailDrawer({
           {/* Properties: label, value. Values are plain text until you point at them. */}
           <Box
             sx={{
-              mt: 3,
+              mt: 4,
               display: 'grid',
-              gridTemplateColumns: '104px minmax(0, 1fr)',
+              gridTemplateColumns: '112px minmax(0, 1fr)',
               columnGap: 2,
-              rowGap: 0.25,
+              rowGap: 0.75,
               alignItems: 'center',
             }}
           >
@@ -511,18 +511,23 @@ export default function IssueDetailDrawer({
                   value={issue.assignee_id || ''}
                   onChange={(_, val) => handleFieldChange('assignee_id', val)}
                   aria-label="Owner"
+                  startDecorator={issue.assignee_id ? <PersonAvatar uid={issue.assignee_id} size={18} tooltip={false} /> : undefined}
                   sx={quietFieldSx}
                 >
                   <Option value="">No owner</Option>
                   {members.map((m) => (
                     <Option key={m.uid} value={m.uid} label={ownerLabels.get(m.uid) || m.email}>
-                      {personLabel(m.uid)}
+                      <PersonChip uid={m.uid} name={ownerLabels.get(m.uid) || m.email} size={18} tooltip={false} />
                     </Option>
                   ))}
                 </Select>
               ) : (
-                <Typography sx={{ ...valueTextSx, color: issue.assignee_id ? t.colors.textPrimary : t.colors.textTertiary }}>
-                  {personLabel(issue.assignee_id) || 'No owner'}
+                <Typography component="div" sx={{ ...valueTextSx, color: issue.assignee_id ? t.colors.textPrimary : t.colors.textTertiary }}>
+                  {issue.assignee_id && personLabel(issue.assignee_id) ? (
+                    <PersonChip uid={issue.assignee_id} name={personLabel(issue.assignee_id) || undefined} size={18} />
+                  ) : (
+                    'No owner'
+                  )}
                 </Typography>
               )}
             </Property>
@@ -590,14 +595,14 @@ export default function IssueDetailDrawer({
             </Property>
 
             <Property label="Assigned by">
-              <Typography sx={{ ...valueTextSx, color: assignedBy ? t.colors.textSecondary : t.colors.textTertiary }}>
-                {assignedBy || 'Unknown'}
+              <Typography component="div" sx={{ ...valueTextSx, color: assignedBy ? t.colors.textSecondary : t.colors.textTertiary }}>
+                {assignedBy ? <PersonChip uid={issue.reporter_id || issue.created_by} name={assignedBy} size={18} /> : 'Unknown'}
               </Typography>
             </Property>
           </Box>
 
           {/* Description */}
-          <Box sx={{ mt: 5 }}>
+          <Box sx={{ mt: 6 }}>
             <Typography component={canEditAllFields ? 'label' : 'h3'} htmlFor={canEditAllFields ? `desc-${issue.id}` : undefined} sx={{ ...labelSx, display: 'block', lineHeight: 1.5, mb: 1 }}>
               Description
             </Typography>
@@ -633,7 +638,7 @@ export default function IssueDetailDrawer({
                 sx={{
                   fontSize: t.typography.fontSize.regular,
                   letterSpacing: t.typography.tracking.regular,
-                  lineHeight: t.typography.lineHeight.body,
+                  lineHeight: 1.6,
                   color: description ? t.colors.textSecondary : t.colors.textTertiary,
                   whiteSpace: 'pre-wrap',
                   overflowWrap: 'anywhere',
@@ -684,7 +689,7 @@ export default function IssueDetailDrawer({
                 No replies yet.
               </Typography>
             ) : (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
                 {comments.map((c) => {
                   const isHighlighted = matchesHighlightSnippet(c.body, highlightSnippet);
                   return (
@@ -700,8 +705,9 @@ export default function IssueDetailDrawer({
                         transition: `background-color 600ms ease-out`,
                       }}
                     >
-                      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 0.5 }}>
-                        <Typography sx={{ fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 0.75 }}>
+                        <Typography component="div" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
+                          <PersonAvatar uid={c.author_id} name={c.author_name} size={20} />
                           {c.author_name}
                         </Typography>
                         <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
@@ -711,9 +717,10 @@ export default function IssueDetailDrawer({
                       <Typography
                         component="div"
                         sx={{
+                          pl: 3.5,
                           fontSize: t.typography.fontSize.regular,
                           letterSpacing: t.typography.tracking.regular,
-                          lineHeight: t.typography.lineHeight.body,
+                          lineHeight: 1.6,
                           color: t.colors.textSecondary,
                           whiteSpace: 'pre-wrap',
                           overflowWrap: 'anywhere',

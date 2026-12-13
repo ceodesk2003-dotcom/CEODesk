@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import Welcome from '@/views/Auth/Welcome';
+import Landing from '@/views/Landing/Landing';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from '@/utils/navigation';
 import { linearTokens } from '@/theme/linearTheme';
@@ -23,5 +23,5 @@ export default function Home() {
   if (loading || currentUser) {
     return <div style={{ minHeight: '100dvh', backgroundColor: linearTokens.colors.canvas }} />;
   }
-  return <Welcome />;
+  return <Landing />;
 }

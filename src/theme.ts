@@ -96,12 +96,39 @@ const fieldRoot = (prefix: 'Input' | 'Textarea' | 'Select') => ({
   },
 });
 
+// Motion. One ease-out for things arriving; durations stay short because
+// these surfaces are used many times a day. Exits are instant.
+const easeOut = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const reduced = '@media (prefers-reduced-motion: reduce)';
+
+// A popup grows out of the side next to whatever opened it. `scale` (not
+// `transform`) so it never fights the positioning transform Joy sets.
+const popIn = (ms: number) => ({
+  animation: `ceodeskPopIn ${ms}ms ${easeOut}`,
+  '@keyframes ceodeskPopIn': { from: { opacity: 0, scale: '0.97' }, to: { opacity: 1, scale: '1' } },
+  transformOrigin: 'top center',
+  '&[data-popper-placement^="top"]': { transformOrigin: 'bottom center' },
+  '&[data-popper-placement^="bottom-end"]': { transformOrigin: 'top right' },
+  '&[data-popper-placement^="bottom-start"]': { transformOrigin: 'top left' },
+  '&[data-popper-placement^="top-end"]': { transformOrigin: 'bottom right' },
+  '&[data-popper-placement^="top-start"]': { transformOrigin: 'bottom left' },
+  [reduced]: { animationName: 'ceodeskFadeIn', '@keyframes ceodeskFadeIn': { from: { opacity: 0 }, to: { opacity: 1 } } },
+});
+
 const popupSurface = {
   backgroundColor: c.elevated,
   border: 'none',
   borderRadius: linearTokens.radii.md,
   boxShadow: linearTokens.shadows.elevated,
   padding: '4px',
+  ...popIn(150),
+};
+
+// Pressing a solid button gives way slightly under the finger.
+const pressable = {
+  transition: `background-color ${motion}, color ${motion}, opacity ${motion}, transform 160ms ${easeOut}`,
+  '&:active:not(:disabled)': { transform: 'scale(0.97)' },
+  [reduced]: { '&:active:not(:disabled)': { transform: 'none', opacity: 0.85 } },
 };
 
 const listItem = {
@@ -139,8 +166,7 @@ const theme = extendTheme({
           borderRadius: linearTokens.radii.sm,
           fontWeight: 500,
           boxShadow: 'none',
-          transition: `background-color ${motion}, color ${motion}, opacity ${motion}`,
-          '&:active': { opacity: 0.85 },
+          ...pressable,
         },
       },
     },
@@ -148,7 +174,7 @@ const theme = extendTheme({
       styleOverrides: {
         root: {
           borderRadius: linearTokens.radii.sm,
-          transition: `background-color ${motion}, color ${motion}`,
+          ...pressable,
         },
       },
     },
@@ -212,6 +238,8 @@ const theme = extendTheme({
         backdrop: {
           backgroundColor: 'rgba(0, 0, 0, 0.5)',
           backdropFilter: 'none',
+          animation: `ceodeskBackdropIn 200ms ease`,
+          '@keyframes ceodeskBackdropIn': { from: { opacity: 0 }, to: { opacity: 1 } },
         },
       },
     },
@@ -223,6 +251,10 @@ const theme = extendTheme({
           borderRadius: linearTokens.radii.lg,
           boxShadow: linearTokens.shadows.commandMenu,
           color: c.textPrimary,
+          // Dialogs settle in from slightly smaller. (The ⌘K palette opts out.)
+          animation: `ceodeskDialogIn 200ms ${easeOut}`,
+          '@keyframes ceodeskDialogIn': { from: { opacity: 0, scale: '0.96' }, to: { opacity: 1, scale: '1' } },
+          [reduced]: { animationName: 'ceodeskDialogFade', '@keyframes ceodeskDialogFade': { from: { opacity: 0 }, to: { opacity: 1 } } },
         },
       },
     },
@@ -250,6 +282,7 @@ const theme = extendTheme({
           color: c.textSecondary,
           boxShadow: linearTokens.shadows.medium,
           fontSize: linearTokens.typography.fontSize.mini,
+          ...popIn(125),
         },
       },
     },

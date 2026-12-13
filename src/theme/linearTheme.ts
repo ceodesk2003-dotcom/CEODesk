@@ -192,9 +192,11 @@ export const primaryButtonSx = {
   borderRadius: '6px',
   border: 'none',
   boxShadow: 'none',
-  transition: 'background-color 120ms ease, opacity 120ms ease',
+  transition: 'background-color 120ms ease, opacity 120ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1)',
   '&:hover': { bgcolor: '#ffffff' },
-  '&:active': { opacity: 0.85 },
+  // Gives way slightly under the finger; just dims when motion is reduced.
+  '&:active:not(:disabled)': { transform: 'scale(0.97)' },
+  '@media (prefers-reduced-motion: reduce)': { '&:active:not(:disabled)': { transform: 'none', opacity: 0.85 } },
   '&.Mui-disabled': { bgcolor: '#2a2a2e', color: '#7d7d81' },
 } as const;
 

@@ -7,7 +7,6 @@
  */
 
 import { isOnLocalDate, localDate } from '../dates';
-import { personLabels } from '../people';
 
 export type HomeRole = 'manager' | 'lead' | 'member';
 
@@ -17,6 +16,8 @@ export type HomeItem = {
   mark: 'done' | 'reported' | 'risk' | 'plan';
   title: string;
   who: string | null;
+  /** The person's id, for their photo. */
+  whoId?: string | null;
   team: string | null;
   /** A short red word in front of the facts, e.g. "Blocked". */
   flag?: string;
@@ -126,7 +127,9 @@ export function buildHome(input: Input): HomeData {
   const yesterday = localDate(timeZone, -1, now);
 
   // Two people can share a name; the label tells them apart.
-  const nameOf = personLabels(members);
+  // Plain names: rows show the face and hovering says the job title.
+  const nameOf = new Map<string, string>();
+  for (const m of members || []) if (m?.uid) nameOf.set(m.uid, (m.name || '').trim() || (m.email ? String(m.email).split('@')[0] : 'Someone'));
   const teamOf = new Map<string, string>();
   for (const d of departments) if (d?.id) teamOf.set(d.id, d.name);
 
@@ -165,6 +168,7 @@ export function buildHome(input: Input): HomeData {
       mark: 'done' as const,
       title: String(i.title || '').trim() || 'Untitled task',
       who: who(i.assignee_id),
+      whoId: i.assignee_id || null,
       team: issueTeam(i),
       side: 'Task done',
       issueId: i.id,
@@ -178,6 +182,7 @@ export function buildHome(input: Input): HomeData {
         mark: 'reported' as const,
         title: firstLine(r.done_summary),
         who: who(r.user_id),
+        whoId: r.user_id || null,
         team: team(r.department_id),
         side: 'Reported',
         report: r,
@@ -237,6 +242,7 @@ export function buildHome(input: Input): HomeData {
       mark: 'risk',
       title: String(i.title || '').trim() || 'Untitled task',
       who: who(i.assignee_id) || 'No owner',
+      whoId: i.assignee_id || null,
       team: issueTeam(i),
       flag,
       reason,
@@ -265,6 +271,7 @@ export function buildHome(input: Input): HomeData {
       mark: 'risk',
       title: firstLine(r.blockers) || firstLine(r.done_summary) || 'No details given',
       who: who(r.user_id),
+      whoId: r.user_id || null,
       team: team(r.department_id),
       flag: r.mood === 'blocked' ? 'Blocked' : 'At risk',
       reason: r.mood === 'blocked' ? 'blocked' : 'at risk',
@@ -304,6 +311,7 @@ export function buildHome(input: Input): HomeData {
       mark: 'plan' as const,
       title: firstLine(r.next_summary),
       who: who(r.user_id),
+      whoId: r.user_id || null,
       team: team(r.department_id),
       side: 'Planned',
       report: r,

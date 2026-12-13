@@ -81,7 +81,7 @@ export default function CompanyChannels({
 
   if (!currentChannel) {
     return (
-      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 } }}>
+      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
         <EmptyState>Channels appear here once you’re in a team.</EmptyState>
       </Box>
     );

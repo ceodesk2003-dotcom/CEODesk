@@ -1,5 +1,6 @@
 'use client';
 
+import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Modal, ModalDialog, Option, Select, Textarea, Typography } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
@@ -137,6 +138,8 @@ export default function EodReportsView({
   const [editingReport, setEditingReport] = useState<any | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // True only right after a new update is sent, so the confirmation animates then and not on page load.
+  const [justSent, setJustSent] = useState(false);
   const [reportToDelete, setReportToDelete] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
   const highlightedRef = useRef<HTMLDivElement | null>(null);
@@ -259,6 +262,7 @@ export default function EodReportsView({
         }
       }
       toast.success(editingReport ? 'Update saved.' : 'Update sent.');
+      setJustSent(!editingReport);
       closeComposer();
     } catch (err) {
       toast.error(err, "Couldn't save your update. Your text is still here.");
@@ -353,7 +357,7 @@ export default function EodReportsView({
   const showComposer = composerOpen || (weeksBack === 0 && !myTodayReport);
   const labelSx = {
     display: 'block',
-    mb: 0.5,
+    mb: 1,
     fontSize: t.typography.fontSize.small,
     letterSpacing: t.typography.tracking.small,
     color: t.colors.textTertiary,
@@ -389,7 +393,7 @@ export default function EodReportsView({
       : `${new Date(`${from}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })} to ${new Date(`${to}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 }, pb: 12 }}>
+    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
       <Box sx={{ maxWidth: 760 }}>
         <Typography
           component="h1"
@@ -400,7 +404,27 @@ export default function EodReportsView({
 
         {/* Your update */}
         {weeksBack === 0 && !showComposer && myTodayReport && (
-          <Box sx={{ mt: 1, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
+          <Box
+            sx={{
+              mt: 1, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1,
+              ...(justSent && {
+                animation: 'ceodeskSentIn 300ms cubic-bezier(0.23, 1, 0.32, 1)',
+                '@keyframes ceodeskSentIn': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'none' } },
+                '@media (prefers-reduced-motion: reduce)': { animation: 'ceodeskSentFade 200ms ease', '@keyframes ceodeskSentFade': { from: { opacity: 0 }, to: { opacity: 1 } } },
+              }),
+            }}
+          >
+            {justSent && (
+              <Box
+                aria-hidden
+                sx={{
+                  width: 6, height: 6, borderRadius: '50%', bgcolor: t.colors.done, alignSelf: 'center',
+                  animation: 'ceodeskDotPop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms both',
+                  '@keyframes ceodeskDotPop': { from: { opacity: 0, transform: 'scale(0.3)' }, to: { opacity: 1, transform: 'scale(1)' } },
+                  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+                }}
+              />
+            )}
             <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
               You sent today’s update.
             </Typography>
@@ -415,7 +439,7 @@ export default function EodReportsView({
                 : 'Your update for today'}
             </Typography>
 
-            <Box sx={{ mt: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <Box sx={{ mt: 3, display: 'flex', flexDirection: 'column', gap: 3 }}>
               <Box>
                 <Typography component="label" htmlFor="eod-done" sx={labelSx}>What you finished</Typography>
                 <Textarea
@@ -430,7 +454,7 @@ export default function EodReportsView({
                   sx={{ ...fieldSx, color: t.colors.textPrimary }}
                 />
               </Box>
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3 }}>
                 <Box>
                   <Typography component="label" htmlFor="eod-next" sx={labelSx}>Next</Typography>
                   <Textarea slotProps={{ textarea: { id: 'eod-next' } }} minRows={2} maxRows={6} placeholder="Optional" value={nextSummary} onChange={(e) => setNextSummary(e.target.value)} variant="plain" sx={{ ...fieldSx, color: t.colors.textSecondary }} />
@@ -442,7 +466,7 @@ export default function EodReportsView({
               </Box>
             </Box>
 
-            <Box sx={{ mt: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box sx={{ mt: 3.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
               <Box role="radiogroup" aria-label="How it’s going" sx={{ display: 'flex', ml: -1 }}>
                 {MOODS.map((m) => {
                   const on = mood === m.id;
@@ -473,7 +497,7 @@ export default function EodReportsView({
         )}
 
         {/* The week */}
-        <Box component="section" aria-labelledby="eod-week-title" sx={{ mt: { xs: 8, md: 10 } }}>
+        <Box component="section" aria-labelledby="eod-week-title" sx={{ mt: { xs: 10, md: 14 } }}>
           <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
             <Typography id="eod-week-title" component="h2" sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
               {weekLabel}
@@ -533,8 +557,9 @@ export default function EodReportsView({
                   {d.teams.map((team) => (
                     <Box key={team.id || 'none'} sx={{ mt: 3 }}>
                       {(departments.length > 1 || !team.id) && (
-                        <Typography component="h4" sx={{ mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                        <Typography component="h4" sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                           {team.name}
+                          <AvatarStack uids={team.reports.map((r) => r.user_id)} size={18} />
                         </Typography>
                       )}
 
@@ -556,7 +581,7 @@ export default function EodReportsView({
                                   width: 'calc(100% + 32px)',
                                   mx: -2,
                                   px: 2,
-                                  py: 0.75,
+                                  py: 1.25,
                                   border: 'none',
                                   bgcolor: 'transparent',
                                   font: 'inherit',
@@ -572,7 +597,7 @@ export default function EodReportsView({
                                 <Typography sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textPrimary }}>
                                   {issue.title}
                                   <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                                    {owner ? owner.name || owner.email : 'No owner'}
+                                    {owner ? <PersonChip person={owner} name={owner.name || owner.email} size={16} /> : 'No owner'}
                                   </Box>
                                 </Typography>
                               </Box>
@@ -592,7 +617,7 @@ export default function EodReportsView({
                         const textSx = {
                           fontSize: t.typography.fontSize.regular,
                           letterSpacing: t.typography.tracking.regular,
-                          lineHeight: t.typography.lineHeight.body,
+                          lineHeight: 1.6,
                           whiteSpace: 'pre-wrap' as const,
                           overflowWrap: 'anywhere' as const,
                         };
@@ -605,7 +630,7 @@ export default function EodReportsView({
                             sx={{
                               mx: -2,
                               px: 2,
-                              py: 1.5,
+                              py: 2.25,
                               borderRadius: t.radii.sm,
                               bgcolor: highlighted ? t.colors.active : 'transparent',
                               transition: 'background-color 600ms ease-out',
@@ -615,8 +640,9 @@ export default function EodReportsView({
                               },
                             }}
                           >
-                            <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5 }}>
-                              <Typography sx={{ fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5 }}>
+                              <Typography component="div" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
+                                <PersonAvatar uid={r.user_id} name={author?.name || author?.email || 'Former member'} size={24} />
                                 {author?.name || author?.email || 'Former member'}
                                 {isOwn && <Box component="span" sx={{ fontWeight: t.typography.weights.normal, color: t.colors.textTertiary }}> (you)</Box>}
                               </Typography>
@@ -632,15 +658,15 @@ export default function EodReportsView({
                                 </Box>
                               )}
                             </Box>
-                            <Typography sx={{ ...textSx, mt: 0.5, color: t.colors.textSecondary }}>{r.done_summary}</Typography>
+                            <Typography sx={{ ...textSx, mt: 1, pl: { sm: 4 }, color: t.colors.textSecondary }}>{r.done_summary}</Typography>
                             {r.next_summary && (
-                              <Typography sx={{ ...textSx, mt: 1, color: t.colors.textTertiary }}>
+                              <Typography sx={{ ...textSx, mt: 1.5, pl: { sm: 4 }, color: t.colors.textTertiary }}>
                                 <Box component="span" sx={{ color: t.colors.textSecondary }}>Next </Box>
                                 {r.next_summary}
                               </Typography>
                             )}
                             {r.blockers && (
-                              <Typography sx={{ ...textSx, mt: 1, color: t.colors.textTertiary }}>
+                              <Typography sx={{ ...textSx, mt: 1.5, pl: { sm: 4 }, color: t.colors.textTertiary }}>
                                 <Box component="span" sx={{ color: t.colors.risk }}>In the way </Box>
                                 {r.blockers}
                               </Typography>

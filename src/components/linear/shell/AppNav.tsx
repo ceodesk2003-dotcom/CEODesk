@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { Box, Dropdown, MenuButton, Menu, MenuItem, ListDivider, Typography } from '@mui/joy';
+import Kbd from '../../ui/Kbd';
+import type { ShortcutId } from '../../../lib/keyboardShortcuts';
 import { linearTokens as t } from '../../../theme/linearTheme';
 
 export type NavView =
@@ -25,7 +27,11 @@ export type NavLink = {
   match?: NavView[];
   /** A small number after the word, such as unread notifications. */
   count?: number;
+  /** Its keyboard shortcut, shown beside the word. */
+  shortcut?: ShortcutId;
   show?: boolean;
+  /** Overrides the view match, when a place is decided by more than the view. */
+  active?: boolean;
   /**
    * Places inside this one (e.g. each team). The link then opens and closes
    * the list instead of going to a page of its own.
@@ -34,13 +40,14 @@ export type NavLink = {
   onSelectItem?: (id: string) => void;
   /** Said in the list when there are no items. */
   emptyText?: string;
-  /** One quiet action at the end of the list, such as "New team". */
-  itemAction?: { label: string; run: () => void };
+  /** One quiet action at the end of the list, such as "New team" or "All projects". */
+  itemAction?: { label: string; run: () => void; active?: boolean };
 };
 
-type MenuEntry = { id: string; label: string; hint?: string; run: () => void; show?: boolean } | 'divider';
+type MenuEntry = { id: string; label: string; hint?: string; shortcut?: ShortcutId; run: () => void; show?: boolean } | 'divider';
 
-const isActive = (link: NavLink, view: NavView) => link.view === view || Boolean(link.match?.includes(view));
+const isActive = (link: NavLink, view: NavView) =>
+  link.active !== undefined ? link.active : link.view === view || Boolean(link.match?.includes(view));
 const countText = (n: number) => (n > 99 ? '99+' : String(n));
 
 /**
@@ -56,6 +63,7 @@ export default function AppNav({
   workspaceName,
   accessLabel,
   menu,
+  onOpenPalette,
 }: {
   activeView: NavView;
   groups: NavLink[][];
@@ -64,6 +72,8 @@ export default function AppNav({
   workspaceName: string;
   accessLabel?: string | null;
   menu: MenuEntry[];
+  /** Shows "Search" at the top of the nav, with its shortcut. */
+  onOpenPalette?: () => void;
 }) {
   const visibleGroups = groups.map((g) => g.filter((l) => l.show !== false)).filter((g) => g.length > 0);
   const allLinks = visibleGroups.flat();
@@ -101,8 +111,13 @@ export default function AppNav({
     whiteSpace: 'nowrap',
     transition: `color ${t.motion.fast} ease, background-color ${t.motion.fast} ease`,
     '@media (hover: hover)': { '&:hover': { color: t.colors.textPrimary, bgcolor: t.colors.hover } },
+    // Keys stay readable but step back until you point at the link.
+    '& .nav-kbd': { opacity: 0.6, transition: `opacity ${t.motion.fast} ease` },
+    '&:hover .nav-kbd, &:focus-visible .nav-kbd': { opacity: 1 },
     ...focusSx,
   });
+  const navKbd = (id?: ShortcutId, ml: 'auto' | number = 'auto') =>
+    id ? <Kbd id={id} compact className="nav-kbd" sx={{ ml }} /> : null;
 
   // Joy's Menu marks its direct children (first/last), so menus get flat
   // arrays of items, never fragments.
@@ -119,7 +134,8 @@ export default function AppNav({
       ) : (
         <MenuItem key={entry.id} onClick={entry.run} sx={{ justifyContent: 'space-between', gap: 3, minHeight: 36 }}>
           <span>{entry.label}</span>
-          {entry.hint && (
+          {entry.shortcut && <Kbd id={entry.shortcut} />}
+          {!entry.shortcut && entry.hint && (
             <Typography component="span" sx={{ fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
               {entry.hint}
             </Typography>
@@ -149,6 +165,12 @@ export default function AppNav({
         }}
       >
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
+          {onOpenPalette && (
+            <Box component="button" type="button" onClick={onOpenPalette} sx={linkSx(false)}>
+              Search
+              {navKbd('palette')}
+            </Box>
+          )}
           {visibleGroups.map((group, gi) => (
             <Box component="ul" key={gi} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
               {group.map((l) => {
@@ -168,11 +190,12 @@ export default function AppNav({
                         sx={linkSx(false)}
                       >
                         {l.label}
+                        {navKbd(l.shortcut)}
                         <Box
                           component="span"
                           aria-hidden
                           sx={{
-                            ml: 'auto',
+                            ml: l.shortcut ? 0.5 : 'auto',
                             width: 6,
                             height: 6,
                             borderRight: `1.25px solid currentColor`,
@@ -183,7 +206,18 @@ export default function AppNav({
                           }}
                         />
                       </Box>
-                      {open && (
+                      {/* Unrolls under its heading: rows animate 0fr → 1fr, so no height is measured. */}
+                      <Box
+                        inert={!open || undefined}
+                        sx={{
+                          display: 'grid',
+                          gridTemplateRows: open ? '1fr' : '0fr',
+                          opacity: open ? 1 : 0,
+                          transition: `grid-template-rows 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms cubic-bezier(0.23, 1, 0.32, 1)`,
+                          '@media (prefers-reduced-motion: reduce)': { transition: 'opacity 150ms ease' },
+                        }}
+                      >
+                        <Box sx={{ minHeight: 0, overflow: 'hidden' }}>
                         <Box component="ul" id={listId} sx={{ listStyle: 'none', m: 0, mt: 0.25, mb: 0.75, p: 0, pl: 1.5, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
                           {l.items.length === 0 && l.emptyText && (
                             <Box component="li" sx={{ py: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'normal' }}>
@@ -209,15 +243,17 @@ export default function AppNav({
                               <Box
                                 component="button"
                                 type="button"
+                                aria-current={l.itemAction.active ? 'page' : undefined}
                                 onClick={l.itemAction.run}
-                                sx={{ ...linkSx(false), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
+                                sx={{ ...linkSx(Boolean(l.itemAction.active)), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
                               >
                                 {l.itemAction.label}
                               </Box>
                             </li>
                           )}
                         </Box>
-                      )}
+                        </Box>
+                      </Box>
                     </li>
                   );
                 }
@@ -240,6 +276,7 @@ export default function AppNav({
                           {countText(l.count!)}
                         </Box>
                       )}
+                      {navKbd(l.shortcut, l.count ? 1 : 'auto')}
                     </Box>
                   </li>
                 );
@@ -353,7 +390,17 @@ export default function AppNav({
                       </MenuItem>
                     )),
                     ...(l.itemAction
-                      ? [<MenuItem key={`a-${l.view}`} onClick={l.itemAction.run} sx={{ minHeight: 44, color: t.colors.textTertiary }}>{l.itemAction.label}</MenuItem>]
+                      ? [
+                          <MenuItem
+                            key={`a-${l.view}`}
+                            selected={Boolean(l.itemAction.active)}
+                            aria-current={l.itemAction.active ? 'page' : undefined}
+                            onClick={l.itemAction.run}
+                            sx={{ minHeight: 44, color: l.itemAction.active ? undefined : t.colors.textTertiary }}
+                          >
+                            {l.itemAction.label}
+                          </MenuItem>,
+                        ]
                       : []),
                   ];
                 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect } from 'react';
 import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
@@ -245,11 +246,28 @@ export default function QuickIssueModal({
             }}
           >
             <Typography component="span" sx={labelSx}>Owner</Typography>
-            <Select variant="plain" size="sm" aria-label="Owner" value={assigneeId} onChange={(_, val) => setAssigneeId((val as string) || '')} sx={fieldSx}>
+            <Select
+              variant="plain"
+              size="sm"
+              aria-label="Owner"
+              value={assigneeId}
+              onChange={(_, val) => setAssigneeId((val as string) || '')}
+              startDecorator={assigneeId ? <PersonAvatar uid={assigneeId} size={18} tooltip={false} /> : undefined}
+              sx={fieldSx}
+            >
               <Option value="">No owner</Option>
               {ownerOptions.map((m) => (
-                <Option key={m.uid} value={m.uid}>
-                  {m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
+                <Option
+                  key={m.uid}
+                  value={m.uid}
+                  label={m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
+                >
+                  <PersonChip
+                    person={m}
+                    name={m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
+                    size={18}
+                    tooltip={false}
+                  />
                 </Option>
               ))}
             </Select>

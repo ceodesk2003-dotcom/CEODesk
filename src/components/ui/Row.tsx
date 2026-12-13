@@ -54,7 +54,7 @@ export default function Row({
         width: { xs: 'calc(100% + 32px)', md: hang ? 'calc(100% + 56px)' : 'calc(100% + 32px)' },
         ml: { xs: -2, md: hang ? -5 : -2 },
         px: 2,
-        py: 1.5,
+        py: 2,
         border: 'none',
         borderRadius: t.radii.sm,
         bgcolor: 'transparent',
@@ -86,11 +86,13 @@ export default function Row({
         {facts.length > 0 && (
           <Box
             sx={{
-              mt: 0.5,
+              mt: 0.875,
               display: 'flex',
               flexWrap: 'wrap',
-              columnGap: 2,
-              rowGap: 0.25,
+              alignItems: 'center',
+              columnGap: 2.5,
+              rowGap: 0.5,
+              lineHeight: 1.5,
               fontSize: t.typography.fontSize.small,
               letterSpacing: t.typography.tracking.small,
               color: t.colors.textTertiary,

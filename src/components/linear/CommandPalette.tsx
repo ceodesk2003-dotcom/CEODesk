@@ -1,15 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Modal, ModalDialog, Input, Box, Typography } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { getModKeyLabel, isEditableTarget, isModPressed } from '../../lib/keyboardShortcuts';
+import { isEditableTarget, isModPressed, type ShortcutId } from '../../lib/keyboardShortcuts';
+import Kbd from '../ui/Kbd';
 
 type Command = {
   id: string;
   label: string;
-  shortcut?: string;
+  shortcut?: ShortcutId;
   run: () => void;
   show?: boolean;
 };
@@ -20,9 +21,11 @@ type Command = {
  * Global keys handled here:
  *   ⌘K / Shift+Space  open or close this palette
  *   C                 new task          ⌘E  report an error
- *   G then H/N/T/I    Home, Notifications, Teams, Issues
  *   /                 Ask GodsEye
- *   ⌘J Reports · ⌘I Issues · ⌘P Projects · ⌘D Docs · ⌘U Notifications
+ *   ?                 Keyboard shortcuts
+ *   ⌘O Home · ⌘U Notifications · ⌘I Tasks · ⌘G Teams
+ *   ⌘P Projects · ⌘J Reports · ⌘D Docs
+ *   (Ctrl instead of ⌘ on Windows and Linux.)
  */
 export default function CommandPalette({
   open,
@@ -33,6 +36,7 @@ export default function CommandPalette({
   onOpenInvite,
   onAskGodsEye,
   onSwitchWorkspace,
+  onOpenShortcuts,
 }: {
   open: boolean;
   onClose: (shouldOpen?: boolean) => void;
@@ -42,16 +46,11 @@ export default function CommandPalette({
   onOpenInvite?: () => void;
   onAskGodsEye?: () => void;
   onSwitchWorkspace?: () => void;
+  onOpenShortcuts?: () => void;
 }) {
   const { capabilities } = useAuth();
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [mod, setMod] = useState<'⌘' | 'Ctrl+'>('⌘');
-  const gPressedAt = useRef(0);
-
-  useEffect(() => {
-    setMod(getModKeyLabel() === 'Cmd' ? '⌘' : 'Ctrl+');
-  }, []);
 
   const canCreate = Boolean(capabilities?.canCreateIssue);
   const runsTeams = Boolean(capabilities?.isManager || capabilities?.isLead);
@@ -90,6 +89,12 @@ export default function CommandPalette({
         if (key === 'e' && canCreate && onTriggerReportBug) {
           e.preventDefault();
           onTriggerReportBug();
+        } else if (key === 'o') {
+          e.preventDefault();
+          go('home');
+        } else if (key === 'g') {
+          e.preventDefault();
+          go('teams');
         } else if (key === 'j') {
           e.preventDefault();
           go('eod');
@@ -110,22 +115,14 @@ export default function CommandPalette({
       }
 
       // Single keys: only when not typing.
+      if (!editable && plain && e.key === '?' && onOpenShortcuts) {
+        e.preventDefault();
+        onOpenShortcuts();
+        return;
+      }
       if (editable || !plain || e.shiftKey) return;
       const key = e.key.toLowerCase();
 
-      if (Date.now() - gPressedAt.current < 900) {
-        gPressedAt.current = 0;
-        const target = { h: 'home', n: 'notifications', t: 'teams', i: 'issues' }[key];
-        if (target) {
-          e.preventDefault();
-          go(target);
-        }
-        return;
-      }
-      if (key === 'g') {
-        gPressedAt.current = Date.now();
-        return;
-      }
       if (key === 'c' && canCreate && onTriggerCreateIssue) {
         e.preventDefault();
         onTriggerCreateIssue();
@@ -138,7 +135,7 @@ export default function CommandPalette({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, canCreate, runsTeams, canGodsEye]);
+  }, [open, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenShortcuts, canCreate, runsTeams, canGodsEye]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -158,30 +155,33 @@ export default function CommandPalette({
       fn?.();
     };
     const list: Command[] = [
-      { id: 'home', label: 'Home', shortcut: 'G H', run: view('home') },
-      { id: 'create_issue', label: 'New task', shortcut: 'C', run: action(onTriggerCreateIssue), show: canCreate },
-      { id: 'report_bug', label: 'Report an error', shortcut: `${mod}E`, run: action(onTriggerReportBug), show: canCreate },
-      { id: 'notifications', label: 'Notifications', shortcut: 'G N', run: view('notifications') },
-      { id: 'teams', label: 'Teams', shortcut: 'G T', run: view('teams') },
-      { id: 'issues', label: 'Tasks', shortcut: 'G I', run: view('issues') },
-      { id: 'projects', label: 'Projects', shortcut: `${mod}P`, run: view('projects'), show: runsTeams },
-      { id: 'eod', label: 'Reports', shortcut: `${mod}J`, run: view('eod') },
-      { id: 'documents', label: 'Docs', shortcut: `${mod}D`, run: view('documents') },
-      { id: 'godseye', label: 'Ask GodsEye', shortcut: '/', run: action(onAskGodsEye), show: canGodsEye && Boolean(onAskGodsEye) },
+      { id: 'home', label: 'Home', shortcut: 'home', run: view('home') },
+      { id: 'create_issue', label: 'New task', shortcut: 'newTask', run: action(onTriggerCreateIssue), show: canCreate },
+      { id: 'report_bug', label: 'Report an error', shortcut: 'reportError', run: action(onTriggerReportBug), show: canCreate },
+      { id: 'notifications', label: 'Notifications', shortcut: 'notifications', run: view('notifications') },
+      { id: 'teams', label: 'Teams', shortcut: 'teams', run: view('teams') },
+      { id: 'issues', label: 'Tasks', shortcut: 'tasks', run: view('issues') },
+      { id: 'projects', label: 'Projects', shortcut: 'projects', run: view('projects'), show: runsTeams },
+      { id: 'eod', label: 'Reports', shortcut: 'reports', run: view('eod') },
+      { id: 'documents', label: 'Docs', shortcut: 'docs', run: view('documents') },
+      { id: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', run: action(onAskGodsEye), show: canGodsEye && Boolean(onAskGodsEye) },
       { id: 'team', label: 'People', run: view('team'), show: Boolean(capabilities?.canManageWorkspace) },
       { id: 'invite', label: 'Invite people', run: action(onOpenInvite), show: Boolean(capabilities?.canManageWorkspace) },
       { id: 'switch', label: 'Switch workspace', run: action(onSwitchWorkspace), show: Boolean(onSwitchWorkspace) },
+      { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: action(onOpenShortcuts), show: Boolean(onOpenShortcuts) },
     ];
     return list.filter((c) => c.show !== false);
-  }, [onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, mod]);
+  }, [onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, onOpenShortcuts]);
 
   const filtered = commands.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
 
   return (
-    <Modal open={open} onClose={() => onClose(false)}>
+    // Opened from the keyboard many times a day: no entrance animation, it must feel instant.
+    <Modal open={open} onClose={() => onClose(false)} slotProps={{ backdrop: { sx: { animation: 'none' } } }}>
       <ModalDialog
         aria-label="Go to"
         sx={{
+          animation: 'none',
           width: 520,
           maxWidth: '92vw',
           maxHeight: '70vh',
@@ -217,10 +217,17 @@ export default function CommandPalette({
             bgcolor: 'transparent',
             fontSize: t.typography.fontSize.body,
             letterSpacing: t.typography.tracking.body,
-            '&:hover, &.Mui-focused': { borderColor: 'transparent' },
+            // The box is part of the dialog, not a field inside it: no border or
+            // rounded corners of its own (they clashed with the dialog's curve),
+            // just a line under it.
+            borderRadius: 0,
+            border: 'none',
+            borderBottom: `1px solid ${t.colors.borderSubtle}`,
+            '--Input-focusedThickness': '0px',
+            '&:hover, &.Mui-focused, &:focus-within': { borderColor: t.colors.borderSubtle },
           }}
         />
-        <Box role="listbox" sx={{ overflowY: 'auto', px: 1, pb: 1 }}>
+        <Box role="listbox" sx={{ overflowY: 'auto', px: 1, pt: 1, pb: 1 }}>
           {filtered.length === 0 ? (
             <Typography sx={{ px: 1.5, py: 1.5, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
               Nothing matches “{search}”.
@@ -248,14 +255,7 @@ export default function CommandPalette({
                 }}
               >
                 <span>{cmd.label}</span>
-                {cmd.shortcut && (
-                  <Typography
-                    component="span"
-                    sx={{ fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}
-                  >
-                    {cmd.shortcut}
-                  </Typography>
-                )}
+                {cmd.shortcut && <Kbd id={cmd.shortcut} />}
               </Box>
             ))
           )}

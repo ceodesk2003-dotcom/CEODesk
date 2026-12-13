@@ -1,0 +1,1687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CEODesk — Company Operating System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --canvas: #0e0e10;
+      --surface: #0e0e10;
+      --surface-elevated: #141417;
+      --ink-primary: #e6e6e6;
+      --ink-greeting: #dddddd;
+      --ink-secondary: #aaaaaa;
+      --ink-muted: #999999;
+      --ink-meta: #888888;
+      --ink-idle: #4b4b4e;
+
+      --rule-bar: #242426;
+      --rule-row: #202023;
+      --rule-table: #222222;
+      --rule-strong: #333333;
+      --card-border: rgba(255, 255, 255, 0.04);
+
+      --chip-bg: #202023;
+      --chip-ink: #8e8e8e;
+      --avatar-bg: #1a1a1c;
+      --avatar-ink: #cccccc;
+
+      --state-completed: #5d9e7c;
+      --state-progress: #d8b64a;
+      --state-risk: #e0574f;
+      --state-blocked: #d0564e;
+      --state-bug-high: #dc4c44;
+      --state-bug-med: #d9ad45;
+      --state-bug-low: #d2c54a;
+
+      --eyebrow-yesterday: #a793e0;
+      --eyebrow-today: #4aa3c7;
+
+      --team-b: #d94f45;
+      --team-c: #44a7c6;
+      --team-p: #d7c547;
+      --team-m: #d5823a;
+      --team-d: #926ad0;
+      --team-e: #59b592;
+      --team-a: #b84fc1;
+      --team-s: #5963dc;
+
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      background: var(--canvas);
+      color: var(--ink-primary);
+      font-family: var(--font);
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      background: var(--canvas);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    button {
+      font-family: inherit;
+      background: none;
+      border: none;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: 36px;
+      padding: 0 20px;
+      background: rgba(14, 14, 16, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--rule-bar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      height: 100%;
+    }
+
+    .brand-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink-primary);
+      font-weight: 500;
+      height: 100%;
+    }
+
+    .dot-active {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--eyebrow-yesterday);
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      height: 100%;
+    }
+
+    .nav-link {
+      color: var(--ink-secondary);
+      height: 100%;
+      display: inline-flex;
+      align-items: center;
+      transition: color 150ms ease;
+    }
+
+    .nav-link:hover {
+      color: var(--ink-primary);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 100%;
+    }
+
+    .topbar-action {
+      color: var(--ink-secondary);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      height: 100%;
+      transition: color 150ms ease;
+    }
+
+    .topbar-action:hover {
+      color: var(--ink-primary);
+    }
+
+    .topbar-cta {
+      background: var(--eyebrow-yesterday);
+      color: #0e0e10;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 11px;
+      border-radius: 20px;
+      transition: background 150ms ease;
+    }
+
+    .topbar-cta:hover {
+      background: #b9a8ea;
+    }
+
+    /* Main Column */
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Hero */
+    .hero {
+      padding-top: 88px;
+      padding-bottom: 56px;
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--eyebrow-yesterday);
+      margin-bottom: 18px;
+      opacity: 0;
+      animation: fadeIn 250ms ease 40ms forwards;
+    }
+
+    .hero-title {
+      font-size: 40px;
+      line-height: 46px;
+      font-weight: 500;
+      color: var(--ink-greeting);
+      letter-spacing: -0.9px;
+      max-width: 680px;
+      opacity: 0;
+      animation: fadeIn 280ms ease 80ms forwards;
+    }
+
+    .hero-sub {
+      margin-top: 18px;
+      font-size: 15px;
+      line-height: 24px;
+      color: var(--ink-secondary);
+      max-width: 580px;
+      opacity: 0;
+      animation: fadeIn 280ms ease 120ms forwards;
+    }
+
+    .hero-actions {
+      margin-top: 28px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      opacity: 0;
+      animation: fadeIn 280ms ease 160ms forwards;
+    }
+
+    .btn-primary {
+      background: var(--eyebrow-yesterday);
+      color: #0e0e10;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 9px 18px;
+      border-radius: 20px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 150ms ease;
+    }
+
+    .btn-primary:hover {
+      background: #b9a8ea;
+    }
+
+    .btn-secondary {
+      background: var(--chip-bg);
+      color: var(--ink-primary);
+      font-size: 13px;
+      font-weight: 400;
+      padding: 9px 18px;
+      border-radius: 20px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 150ms ease, color 150ms ease;
+    }
+
+    .btn-secondary:hover {
+      background: #27272b;
+      color: #ffffff;
+    }
+
+    /* Live Product Preview Frame */
+    .preview-shell {
+      margin-top: 56px;
+      border: 1px solid var(--rule-bar);
+      border-radius: 10px;
+      background: var(--canvas);
+      overflow: hidden;
+      opacity: 0;
+      animation: fadeIn 350ms ease 220ms forwards;
+    }
+
+    .preview-bar {
+      height: 34px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--rule-bar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--ink-meta);
+    }
+
+    .preview-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .preview-body {
+      padding: 28px 28px 32px;
+    }
+
+    .preview-greeting {
+      font-size: 22px;
+      line-height: 26px;
+      font-weight: 500;
+      color: var(--ink-greeting);
+      letter-spacing: -0.4px;
+    }
+
+    .briefing-box {
+      margin-top: 14px;
+      max-width: 760px;
+    }
+
+    .briefing-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--eyebrow-yesterday);
+      margin-bottom: 8px;
+      letter-spacing: 0.02em;
+    }
+
+    .briefing-text {
+      font-size: 14px;
+      line-height: 22px;
+      color: var(--ink-secondary);
+    }
+
+    .briefing-text strong {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    /* Sections */
+    .section-block {
+      margin-top: 96px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+
+    .section-intro {
+      max-width: 580px;
+    }
+
+    .section-title {
+      font-size: 22px;
+      line-height: 28px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.5px;
+    }
+
+    .section-desc {
+      margin-top: 8px;
+      font-size: 14px;
+      line-height: 22px;
+      color: var(--ink-secondary);
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 400;
+    }
+
+    .eyebrow.yesterday { color: var(--eyebrow-yesterday); }
+    .eyebrow.today { color: var(--eyebrow-today); }
+
+    .eyebrow-sq {
+      width: 7px;
+      height: 7px;
+      flex-shrink: 0;
+    }
+
+    .eyebrow.yesterday .eyebrow-sq { background: var(--eyebrow-yesterday); }
+    .eyebrow.today .eyebrow-sq { background: var(--eyebrow-today); }
+
+    /* Grids & Cards */
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .three-col-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 24px;
+      background: var(--canvas);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+      gap: 12px;
+    }
+
+    .card-heading {
+      font-size: 15px;
+      line-height: 20px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.3px;
+    }
+
+    .card-sub-tag {
+      font-size: 11px;
+      color: var(--ink-meta);
+      font-weight: 400;
+    }
+
+    .card-copy {
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink-secondary);
+      margin-bottom: 18px;
+    }
+
+    /* Rows */
+    .row-list {
+      list-style: none;
+    }
+
+    .row-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 13px 0;
+      min-height: 50px;
+      border-bottom: 1px solid var(--rule-row);
+      transition: border-color 150ms ease;
+    }
+
+    .row-item:last-child {
+      border-bottom: none;
+    }
+
+    .row-item:hover {
+      border-bottom-color: var(--rule-strong);
+    }
+
+    .row-main {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .status-col {
+      width: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .dot.completed { background: var(--state-completed); }
+    .dot.progress { background: var(--state-progress); }
+    .dot.blocked { background: var(--state-blocked); }
+    .dot.risk { background: var(--state-risk); }
+    .dot.idle { background: var(--ink-idle); }
+
+    .ring-cyan {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid var(--eyebrow-today);
+      flex-shrink: 0;
+    }
+
+    .row-title-wrap {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .row-title {
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-sub {
+      font-size: 12px;
+      color: var(--ink-meta);
+      margin-top: 2px;
+    }
+
+    .row-meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--ink-meta);
+    }
+
+    .meta-col {
+      min-width: 64px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    /* Badges, Chips, Avatars */
+    .team-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 500;
+      color: #ffffff;
+      padding: 2px 6px;
+      border-radius: 15px;
+      line-height: 14px;
+      min-width: 20px;
+      flex-shrink: 0;
+    }
+
+    .team-B { background: var(--team-b); }
+    .team-C { background: var(--team-c); }
+    .team-P { background: var(--team-p); color: #0e0e10; }
+    .team-M { background: var(--team-m); }
+    .team-D { background: var(--team-d); }
+    .team-E { background: var(--team-e); color: #0e0e10; }
+    .team-S { background: var(--team-s); }
+
+    .avatar {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--avatar-bg);
+      color: var(--avatar-ink);
+      font-size: 10px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--chip-bg);
+      color: var(--chip-ink);
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+
+    .tri {
+      width: 0;
+      height: 0;
+      border-left: 3px solid transparent;
+      border-right: 3px solid transparent;
+      border-bottom: 5px solid currentColor;
+      display: inline-block;
+    }
+
+    .tri.high { color: var(--state-bug-high); }
+    .tri.med { color: var(--state-bug-med); }
+
+    .state-text {
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .state-text.completed { color: var(--state-completed); }
+    .state-text.progress { color: var(--state-progress); }
+    .state-text.blocked { color: var(--state-blocked); }
+    .state-text.risk { color: var(--state-risk); }
+    .state-text.unassigned { color: var(--state-bug-med); }
+
+    /* Filter / View Toggle Pills */
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-pill {
+      font-size: 11px;
+      color: var(--ink-meta);
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: transparent;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .filter-pill:hover {
+      color: var(--ink-primary);
+    }
+
+    .filter-pill.active {
+      background: var(--chip-bg);
+      color: var(--ink-primary);
+    }
+
+    /* Mini Board View for Tasks Toggle */
+    .board-grid {
+      display: none;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .board-grid.active {
+      display: grid;
+    }
+
+    .board-col {
+      border: 1px solid var(--rule-row);
+      border-radius: 6px;
+      padding: 12px;
+      background: var(--surface-elevated);
+    }
+
+    .board-col-title {
+      font-size: 11px;
+      color: var(--ink-meta);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .board-card {
+      padding: 10px;
+      border: 1px solid var(--rule-row);
+      border-radius: 6px;
+      background: var(--canvas);
+      margin-bottom: 8px;
+    }
+
+    .board-card:last-child {
+      margin-bottom: 0;
+    }
+
+    .board-card-title {
+      font-size: 12px;
+      line-height: 17px;
+      color: var(--ink-primary);
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+
+    .board-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--ink-meta);
+    }
+
+    /* Weekly Progress Table */
+    .weekly-card {
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 24px;
+    }
+
+    .weekly-rule {
+      height: 1px;
+      background: var(--rule-strong);
+      margin: 14px 0 20px;
+      transform-origin: left;
+      transform: scaleX(0);
+      transition: transform 500ms ease;
+    }
+
+    .in-view .weekly-rule {
+      transform: scaleX(1);
+    }
+
+    .weekly-scroll {
+      overflow-x: auto;
+      padding-bottom: 6px;
+      scrollbar-width: thin;
+      scrollbar-color: #2a2a2e transparent;
+    }
+
+    .weekly-table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .weekly-table th {
+      text-align: right;
+      font-weight: 400;
+      color: var(--ink-secondary);
+      padding: 8px 12px 12px;
+      border-bottom: 1px solid var(--rule-table);
+      white-space: nowrap;
+    }
+
+    .weekly-table th:first-child {
+      text-align: left;
+      color: var(--ink-meta);
+      padding-left: 0;
+      width: 240px;
+    }
+
+    .weekly-table td {
+      text-align: right;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--rule-table);
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .weekly-table td:first-child {
+      text-align: left;
+      padding-left: 0;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .weekly-table td.zero { color: var(--ink-idle); }
+    .weekly-table td.alert-val { color: var(--state-risk); }
+    .weekly-table td.good-val { color: var(--state-completed); }
+
+    /* GodsEye Interactive Card */
+    .ai-demo-box {
+      border: 1px solid var(--rule-row);
+      border-radius: 8px;
+      background: var(--surface-elevated);
+      overflow: hidden;
+    }
+
+    .ai-demo-chips {
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-bottom: 1px solid var(--rule-row);
+    }
+
+    .ai-chip {
+      font-size: 11px;
+      color: var(--ink-secondary);
+      background: var(--chip-bg);
+      padding: 5px 10px;
+      border-radius: 20px;
+      transition: color 150ms ease, background 150ms ease;
+    }
+
+    .ai-chip:hover, .ai-chip.active {
+      color: var(--ink-primary);
+      background: #2a2a2f;
+    }
+
+    .ai-demo-answer {
+      padding: 16px 14px;
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink-secondary);
+    }
+
+    .ai-demo-answer strong {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    .ai-sources {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .source-tag {
+      font-size: 11px;
+      color: var(--eyebrow-yesterday);
+      background: rgba(167, 147, 224, 0.1);
+      padding: 2px 8px;
+      border-radius: 20px;
+    }
+
+    /* Role Cards */
+    .role-card {
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 24px;
+      background: var(--canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .role-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .role-desc {
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-secondary);
+    }
+
+    .role-scope {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--rule-row);
+      font-size: 11px;
+      color: var(--ink-meta);
+    }
+
+    /* Closing CTA & Footer */
+    .closing-band {
+      margin-top: 112px;
+      padding: 64px 0 88px;
+      border-top: 1px solid var(--rule-bar);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .closing-title {
+      font-size: 26px;
+      line-height: 32px;
+      font-weight: 500;
+      color: var(--ink-greeting);
+      letter-spacing: -0.5px;
+    }
+
+    .closing-sub {
+      margin-top: 8px;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--rule-bar);
+      padding: 24px 0 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink-meta);
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    /* Auth Modal (Matches Reference AI Modal) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+      z-index: 60;
+    }
+
+    .modal-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-panel {
+      width: 400px;
+      max-width: 100%;
+      background: var(--surface-elevated);
+      border: 1px solid var(--rule-strong);
+      border-radius: 10px;
+      padding: 24px;
+      transform: translateY(-6px);
+      transition: transform 180ms ease;
+    }
+
+    .modal-backdrop.open .modal-panel {
+      transform: translateY(0);
+    }
+
+    .modal-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .close-btn {
+      color: var(--ink-meta);
+      font-size: 18px;
+      line-height: 1;
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+
+    .close-btn:hover {
+      color: var(--ink-primary);
+      background: var(--chip-bg);
+    }
+
+    .field-group {
+      margin-bottom: 14px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-bottom: 6px;
+    }
+
+    .field-input {
+      width: 100%;
+      background: var(--canvas);
+      border: 1px solid var(--rule-bar);
+      border-radius: 6px;
+      padding: 10px 12px;
+      color: var(--ink-primary);
+      font-family: var(--font);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 150ms ease;
+    }
+
+    .field-input:focus {
+      border-color: var(--eyebrow-yesterday);
+    }
+
+    .modal-submit {
+      width: 100%;
+      margin-top: 6px;
+      justify-content: center;
+    }
+
+    .modal-switch {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--ink-meta);
+    }
+
+    .modal-switch button {
+      color: var(--ink-primary);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .two-col-grid, .three-col-grid, .board-grid.active {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .topbar { padding: 0 16px; }
+      .nav-links { display: none; }
+      .container { padding: 0 16px; }
+      .hero { padding-top: 56px; padding-bottom: 36px; }
+      .hero-title { font-size: 30px; line-height: 36px; }
+      .preview-body { padding: 20px 16px; }
+      .section-block { margin-top: 64px; }
+      .card, .weekly-card, .role-card { padding: 18px 16px; }
+      .hide-sm { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+      .hero-eyebrow, .hero-title, .hero-sub, .hero-actions, .preview-shell { opacity: 1; }
+      .weekly-rule { transform: scaleX(1); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="#top" class="brand-link">
+        <span class="dot-active" aria-hidden="true"></span>
+        <span>CEODesk</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#home" class="nav-link">Home</a>
+        <a href="#tasks" class="nav-link">Tasks &amp; teams</a>
+        <a href="#reports" class="nav-link">EOD reports</a>
+        <a href="#docs" class="nav-link">Docs &amp; GodsEye</a>
+        <a href="#roles" class="nav-link">Roles</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <button class="topbar-action" data-auth="signin" type="button">Sign in</button>
+      <button class="topbar-cta" data-auth="signup" type="button">Get started</button>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+
+    <!-- Hero -->
+    <section class="hero" aria-label="Introduction">
+      <div class="hero-eyebrow">
+        <span class="dot-active" style="width:6px;height:6px;" aria-hidden="true"></span>
+        <span>Company operating system</span>
+      </div>
+      <h1 class="hero-title">A calm place to run your company.</h1>
+      <p class="hero-sub">
+        CEODesk brings your tasks, teams, daily reports, and documents into one quiet workspace — with a short morning briefing written from your real work.
+      </p>
+      <div class="hero-actions">
+        <button class="btn-primary" data-auth="signup" type="button">Get started</button>
+        <button class="btn-secondary" data-auth="signin" type="button">Sign in</button>
+      </div>
+
+      <!-- Live Interface Preview of CEODesk Home -->
+      <div class="preview-shell" aria-label="CEODesk Home preview">
+        <div class="preview-bar">
+          <div class="preview-bar-left">
+            <span class="brand-link" style="font-size:11px;">
+              <span class="dot-active" style="width:6px;height:6px;" aria-hidden="true"></span>
+              CEODesk
+            </span>
+            <span style="color:var(--ink-primary);">Home</span>
+            <span class="hide-sm">My work</span>
+            <span class="hide-sm">Teams</span>
+            <span class="hide-sm">Docs</span>
+            <span class="hide-sm">Reports</span>
+          </div>
+          <span>GodsEye AI</span>
+        </div>
+
+        <div class="preview-body">
+          <div class="preview-greeting">Good Morning, Alex</div>
+          <div class="briefing-box">
+            <div class="briefing-label">
+              <span class="dot-active" style="width:6px;height:6px;" aria-hidden="true"></span>
+              <span>GodsEye Briefing · 8:00 AM</span>
+            </div>
+            <p class="briefing-text">
+              Yesterday your teams closed <strong>verified tasks</strong> and logged <strong>EOD accomplishments</strong> across Backend and Core. Two items need your attention today: <strong>payment gateway timeouts</strong> are still unassigned, and the <strong>schema migration</strong> is blocked waiting on sign-off.
+            </p>
+          </div>
+
+          <div class="two-col-grid" style="margin-top:28px;">
+            <div class="card" style="padding:20px;">
+              <div class="card-header" style="margin-bottom:10px;">
+                <span class="card-heading" style="font-size:14px;">Needs attention</span>
+                <span class="card-sub-tag">Blocked, bugs &amp; at risk</span>
+              </div>
+              <ul class="row-list">
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="ring-cyan"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Fix payment gateway timeout errors</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="chip"><span class="tri high"></span>High bug</span>
+                    <span class="team-badge team-B">B</span>
+                  </div>
+                </li>
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="dot blocked"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Migrate customer data to new schema</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="state-text blocked">Blocked</span>
+                    <span class="team-badge team-C">C</span>
+                  </div>
+                </li>
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="dot risk"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Complete feature flags implementation</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="state-text risk">At Risk</span>
+                    <span class="team-badge team-E">E</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            <div class="card" style="padding:20px;">
+              <div class="card-header" style="margin-bottom:10px;">
+                <span class="card-heading" style="font-size:14px;">Planned work</span>
+                <span class="eyebrow today" style="font-size:11px;"><span class="eyebrow-sq"></span>Today · from EOD</span>
+              </div>
+              <ul class="row-list">
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="dot progress"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Implement new caching strategy</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="meta-col hide-sm">Claire Wu</span>
+                    <span class="team-badge team-C">C</span>
+                  </div>
+                </li>
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="dot progress"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Refactor payment processing module</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="meta-col hide-sm">Maya Lin</span>
+                    <span class="team-badge team-B">B</span>
+                  </div>
+                </li>
+                <li class="row-item">
+                  <div class="row-main">
+                    <span class="status-col"><span class="dot progress"></span></span>
+                    <div class="row-title-wrap"><div class="row-title">Build real-time collaboration features</div></div>
+                  </div>
+                  <div class="row-meta">
+                    <span class="meta-col hide-sm">Nadia Okafor</span>
+                    <span class="team-badge team-M">M</span>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. HOME / MORNING BRIEFING -->
+    <section class="section-block" id="home" aria-labelledby="h-home">
+      <div class="section-header">
+        <div class="section-intro">
+          <h2 class="section-title" id="h-home">Every morning, a briefing from real work</h2>
+          <p class="section-desc">
+            Home opens with a short briefing written from what actually happened — what was finished or reported yesterday, what needs you today, and what your team plans to do next.
+          </p>
+        </div>
+        <span class="eyebrow yesterday"><span class="eyebrow-sq"></span>Home</span>
+      </div>
+
+      <div class="three-col-grid">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Yesterday</h3>
+            <span class="dot completed"></span>
+          </div>
+          <p class="card-copy" style="margin-bottom:0;">
+            See tasks closed in the task system alongside accomplishments your team reported at the end of the day.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Needs you</h3>
+            <span class="dot blocked"></span>
+          </div>
+          <p class="card-copy" style="margin-bottom:0;">
+            Blocked work, critical bugs, and people marked at risk surface automatically so nothing sits quietly stuck.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Planned today</h3>
+            <span class="dot progress"></span>
+          </div>
+          <p class="card-copy" style="margin-bottom:0;">
+            Know what each person plans to work on today, pulled directly from their daily updates.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. TASKS, ERRORS & TEAMS -->
+    <section class="section-block" id="tasks" aria-labelledby="h-tasks">
+      <div class="section-header">
+        <div class="section-intro">
+          <h2 class="section-title" id="h-tasks">Tasks, errors, and teams in one place</h2>
+          <p class="section-desc">
+            Every task and bug has an owner, status, priority, and due date. Switch between list or board view, and give each team its own home.
+          </p>
+        </div>
+        <span class="eyebrow today"><span class="eyebrow-sq"></span>Execution</span>
+      </div>
+
+      <div class="two-col-grid">
+        <!-- Tasks & Errors Card with List/Board Toggle -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Tasks and errors</h3>
+            <div class="filter-group" role="tablist" aria-label="Task view">
+              <button class="filter-pill active" data-view="list" type="button">List</button>
+              <button class="filter-pill" data-view="board" type="button">Board</button>
+            </div>
+          </div>
+          <p class="card-copy">
+            Track tasks and bugs together with clear ownership, priority, status, and due dates.
+          </p>
+
+          <!-- List View -->
+          <ul class="row-list" id="tasksListView">
+            <li class="row-item">
+              <div class="row-main">
+                <span class="status-col"><span class="ring-cyan"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Fix payment gateway timeout errors</div>
+                  <div class="row-sub">Bug · In progress</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="chip"><span class="tri high"></span>High</span>
+                <span class="avatar" title="Maya Lin">ML</span>
+                <span class="meta-col">Today</span>
+              </div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <span class="status-col"><span class="dot progress"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Review API v2 enterprise pricing terms</div>
+                  <div class="row-sub">Task · In review</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="chip"><span class="tri med"></span>Medium</span>
+                <span class="avatar" title="Alex">A</span>
+                <span class="meta-col">Tomorrow</span>
+              </div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <span class="status-col"><span class="dot completed"></span></span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Set up staging environment for payments</div>
+                  <div class="row-sub">Task · Done</div>
+                </div>
+              </div>
+              <div class="row-meta">
+                <span class="chip"><span class="tri med"></span>Medium</span>
+                <span class="avatar" title="Devon Brooks">DB</span>
+                <span class="meta-col">Mar 14</span>
+              </div>
+            </li>
+          </ul>
+
+          <!-- Board View -->
+          <div class="board-grid" id="tasksBoardView">
+            <div class="board-col">
+              <div class="board-col-title"><span class="dot idle"></span>Todo</div>
+              <div class="board-card">
+                <div class="board-card-title">Sign off on Q2 security audit scope</div>
+                <div class="board-card-foot"><span class="avatar">A</span><span>Mar 15</span></div>
+              </div>
+            </div>
+            <div class="board-col">
+              <div class="board-col-title"><span class="dot progress"></span>In progress</div>
+              <div class="board-card">
+                <div class="board-card-title">Fix payment gateway timeout errors</div>
+                <div class="board-card-foot"><span class="avatar">ML</span><span>Today</span></div>
+              </div>
+            </div>
+            <div class="board-col">
+              <div class="board-col-title"><span class="dot completed"></span>Done</div>
+              <div class="board-card">
+                <div class="board-card-title">Set up staging environment</div>
+                <div class="board-card-foot"><span class="avatar">DB</span><span>Mar 14</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Teams Card -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Teams</h3>
+            <span class="card-sub-tag">Tasks, projects, channel &amp; people</span>
+          </div>
+          <p class="card-copy">
+            Each team has its own tasks, projects, channel, and people — structured without extra noise.
+          </p>
+          <ul class="row-list">
+            <li class="row-item">
+              <div class="row-main">
+                <span class="team-badge team-B">B</span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Backend</div>
+                  <div class="row-sub">Payments, Infrastructure · #backend</div>
+                </div>
+              </div>
+              <div class="row-meta"><span>Tasks · Projects · People</span></div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <span class="team-badge team-C">C</span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Core</div>
+                  <div class="row-sub">API, Onboarding · #core</div>
+                </div>
+              </div>
+              <div class="row-meta"><span>Tasks · Projects · People</span></div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <span class="team-badge team-P">P</span>
+                <div class="row-title-wrap">
+                  <div class="row-title">Platform</div>
+                  <div class="row-sub">Data pipeline, Cloud · #platform</div>
+                </div>
+              </div>
+              <div class="row-meta"><span>Tasks · Projects · People</span></div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. END-OF-DAY REPORTS -->
+    <section class="section-block scroll-reveal" id="reports" aria-labelledby="h-reports">
+      <div class="section-header">
+        <div class="section-intro">
+          <h2 class="section-title" id="h-reports">Two-minute end-of-day reports</h2>
+          <p class="section-desc">
+            A short daily update — what got done, what's next, and any blockers — marked on track, at risk, or blocked. Managers see the week by day and team.
+          </p>
+        </div>
+        <div class="filter-group">
+          <span class="chip"><span class="dot completed"></span>On track</span>
+          <span class="chip"><span class="dot risk"></span>At risk</span>
+          <span class="chip"><span class="dot blocked"></span>Blocked</span>
+        </div>
+      </div>
+
+      <div class="weekly-card">
+        <div class="card-header" style="margin-bottom:0;">
+          <h3 class="card-heading">Weekly progress</h3>
+          <span class="card-sub-tag">Rolling 7 days · by team</span>
+        </div>
+        <div class="weekly-rule" aria-hidden="true"></div>
+
+        <div class="weekly-scroll">
+          <table class="weekly-table">
+            <thead>
+              <tr>
+                <th>Category &amp; Team</th>
+                <th>Today</th>
+                <th>Yesterday</th>
+                <th>2d ago</th>
+                <th>3d ago</th>
+                <th>4d ago</th>
+                <th>5d ago</th>
+                <th>6d ago</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="team-badge team-B">B</span> Completed tasks</td>
+                <td class="good-val">2</td><td>3</td><td>1</td><td>4</td><td>2</td><td>3</td><td>1</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-C">C</span> Completed tasks</td>
+                <td class="good-val">3</td><td>2</td><td>4</td><td>1</td><td>3</td><td>2</td><td>4</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-E">E</span> Reported accomplishments</td>
+                <td>3</td><td>1</td><td>2</td><td>3</td><td>1</td><td>2</td><td>3</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-B">B</span> Past blockers</td>
+                <td class="alert-val">1</td><td class="zero">0</td><td>2</td><td>1</td><td class="zero">0</td><td>1</td><td class="zero">0</td>
+              </tr>
+              <tr>
+                <td><span class="team-badge team-E">E</span> At-risk EOD reports</td>
+                <td class="alert-val">1</td><td>1</td><td class="zero">0</td><td>1</td><td>1</td><td class="zero">0</td><td>1</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. DOCS & GODSEYE AI -->
+    <section class="section-block" id="docs" aria-labelledby="h-docs">
+      <div class="section-header">
+        <div class="section-intro">
+          <h2 class="section-title" id="h-docs">Documents with clear access, and an AI that cites its sources</h2>
+          <p class="section-desc">
+            Link Google Drive files with exact visibility, and ask GodsEye anything across your company's work and documents.
+          </p>
+        </div>
+        <span class="eyebrow yesterday"><span class="eyebrow-sq"></span>Knowledge</span>
+      </div>
+
+      <div class="two-col-grid">
+        <!-- Docs Card -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-heading">Docs</h3>
+            <span class="card-sub-tag">Google Drive</span>
+          </div>
+          <p class="card-copy">
+            Link Google Drive files and choose who sees each one: the whole company, one team, one project, or only you.
+          </p>
+          <ul class="row-list">
+            <li class="row-item">
+              <div class="row-main">
+                <div class="row-title-wrap"><div class="row-title">Company handbook</div></div>
+              </div>
+              <div class="row-meta"><span class="chip">Whole company</span></div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <div class="row-title-wrap"><div class="row-title">Backend architecture notes</div></div>
+              </div>
+              <div class="row-meta"><span class="chip">One team · B</span></div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <div class="row-title-wrap"><div class="row-title">Payments failover plan</div></div>
+              </div>
+              <div class="row-meta"><span class="chip">One project</span></div>
+            </li>
+            <li class="row-item">
+              <div class="row-main">
+                <div class="row-title-wrap"><div class="row-title">Founder scratchpad</div></div>
+              </div>
+              <div class="row-meta"><span class="chip">Only you</span></div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- GodsEye AI Card -->
+        <div class="card" id="godseye">
+          <div class="card-header">
+            <h3 class="card-heading">GodsEye AI</h3>
+            <span class="card-sub-tag">Answers cite sources</span>
+          </div>
+          <p class="card-copy">
+            Ask about your company's tasks, end-of-day reports, and linked documents. Every answer cites where it came from.
+          </p>
+
+          <div class="ai-demo-box">
+            <div class="ai-demo-chips">
+              <button class="ai-chip active" data-ai-q="blockers" type="button">What is blocked today?</button>
+              <button class="ai-chip" data-ai-q="docs" type="button">Where is the failover plan?</button>
+              <button class="ai-chip" data-ai-q="eod" type="button">Who is at risk this week?</button>
+            </div>
+            <div class="ai-demo-answer" id="aiDemoAnswer">
+              <strong>Schema migration</strong> is blocked waiting on sign-off for Thursday's maintenance window, and <strong>payment gateway timeouts</strong> remain unassigned.
+              <div class="ai-sources">
+                <span class="source-tag">Task · Core</span>
+                <span class="source-tag">Bug · Backend</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. ROLES -->
+    <section class="section-block" id="roles" aria-labelledby="h-roles">
+      <div class="section-header">
+        <div class="section-intro">
+          <h2 class="section-title" id="h-roles">Everyone sees what fits their role</h2>
+          <p class="section-desc">
+            The same calm workspace adapts to what each person is responsible for.
+          </p>
+        </div>
+      </div>
+
+      <div class="three-col-grid">
+        <div class="role-card">
+          <h3 class="role-title">Founders &amp; admins</h3>
+          <p class="role-desc">See the whole company — every team, project, daily report, blocker, and company-wide document.</p>
+          <span class="role-scope">Scope · Whole company</span>
+        </div>
+        <div class="role-card">
+          <h3 class="role-title">Team leads</h3>
+          <p class="role-desc">See their teams — tasks, errors, weekly report trends, and team documents in one view.</p>
+          <span class="role-scope">Scope · Their teams</span>
+        </div>
+        <div class="role-card">
+          <h3 class="role-title">Members</h3>
+          <p class="role-desc">See their own work — assigned tasks, daily updates, and the projects and docs shared with them.</p>
+          <span class="role-scope">Scope · Their own work</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Closing CTA -->
+    <section class="closing-band" aria-label="Get started">
+      <div>
+        <h2 class="closing-title">Start with a calmer morning.</h2>
+        <p class="closing-sub">Create your workspace or sign in to your company.</p>
+      </div>
+      <div class="hero-actions" style="margin-top:0; opacity:1; animation:none;">
+        <button class="btn-primary" data-auth="signup" type="button">Get started</button>
+        <button class="btn-secondary" data-auth="signin" type="button">Sign in</button>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="site-footer">
+      <div class="brand-link">
+        <span class="dot-active" style="width:6px;height:6px;" aria-hidden="true"></span>
+        <span>CEODesk</span>
+      </div>
+      <div>Company operating system for founders and their teams.</div>
+    </footer>
+  </main>
+
+  <!-- Get Started / Sign In Modal -->
+  <div class="modal-backdrop" id="authBackdrop" aria-hidden="true">
+    <div class="modal-panel" role="dialog" aria-labelledby="authTitle">
+      <div class="modal-top">
+        <h3 class="modal-title" id="authTitle">Get started</h3>
+        <button class="close-btn" id="closeAuth" type="button" aria-label="Close">×</button>
+      </div>
+      <form id="authForm">
+        <div class="field-group" id="companyField">
+          <label class="field-label" for="companyInput">Company name</label>
+          <input class="field-input" id="companyInput" type="text" placeholder="Acme Inc." />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="emailInput">Work email</label>
+          <input class="field-input" id="emailInput" type="email" required placeholder="alex@company.com" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="passwordInput">Password</label>
+          <input class="field-input" id="passwordInput" type="password" required placeholder="••••••••" />
+        </div>
+        <button class="btn-primary modal-submit" id="authSubmitBtn" type="submit">Create account</button>
+      </form>
+      <div class="modal-switch" id="authSwitch">
+        Already have an account? <button type="button" data-auth="signin">Sign in</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // 1. Scroll reveal for Weekly Progress rule
+      const reveals = document.querySelectorAll('.scroll-reveal');
+      if ('IntersectionObserver' in window) {
+        const obs = new IntersectionObserver((entries) => {
+          entries.forEach((e) => {
+            if (e.isIntersecting) {
+              e.target.classList.add('in-view');
+              obs.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.15 });
+        reveals.forEach((el) => obs.observe(el));
+      } else {
+        reveals.forEach((el) => el.classList.add('in-view'));
+      }
+
+      // 2. Tasks List / Board view toggle
+      const viewBtns = document.querySelectorAll('[data-view]');
+      const listEl = document.getElementById('tasksListView');
+      const boardEl = document.getElementById('tasksBoardView');
+      viewBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          viewBtns.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const isBoard = btn.dataset.view === 'board';
+          listEl.style.display = isBoard ? 'none' : 'block';
+          boardEl.classList.toggle('active', isBoard);
+        });
+      });
+
+      // 3. GodsEye AI interactive preview
+      const aiAnswers = {
+        blockers: '<strong>Schema migration</strong> is blocked waiting on sign-off for Thursday\'s maintenance window, and <strong>payment gateway timeouts</strong> remain unassigned.<div class="ai-sources"><span class="source-tag">Task · Core</span><span class="source-tag">Bug · Backend</span></div>',
+        docs: 'The <strong>Payments failover plan</strong> is linked from Google Drive and scoped to the <strong>Payments</strong> project. Final sign-off is assigned to Alex.<div class="ai-sources"><span class="source-tag">Google Drive · Payments</span><span class="source-tag">Task · Backend</span></div>',
+        eod: '<strong>Liam Chen</strong> marked feature flags implementation <strong>At risk</strong> in yesterday\'s EOD report due to EU latency spikes.<div class="ai-sources"><span class="source-tag">EOD Report · Engineering</span></div>'
+      };
+      const aiChips = document.querySelectorAll('[data-ai-q]');
+      const aiAnswerEl = document.getElementById('aiDemoAnswer');
+      aiChips.forEach((chip) => {
+        chip.addEventListener('click', () => {
+          aiChips.forEach((c) => c.classList.remove('active'));
+          chip.classList.add('active');
+          aiAnswerEl.innerHTML = aiAnswers[chip.dataset.aiQ];
+        });
+      });
+
+      // 4. Auth Modal (Get started / Sign in)
+      const backdrop = document.getElementById('authBackdrop');
+      const authTitle = document.getElementById('authTitle');
+      const companyField = document.getElementById('companyField');
+      const submitBtn = document.getElementById('authSubmitBtn');
+      const authSwitch = document.getElementById('authSwitch');
+      const authForm = document.getElementById('authForm');
+
+      function openAuth(mode) {
+        const isSignup = mode === 'signup';
+        authTitle.textContent = isSignup ? 'Get started' : 'Sign in';
+        companyField.style.display = isSignup ? 'block' : 'none';
+        submitBtn.textContent = isSignup ? 'Create account' : 'Sign in';
+        authSwitch.innerHTML = isSignup
+          ? 'Already have an account? <button type="button" data-auth="signin">Sign in</button>'
+          : 'New to CEODesk? <button type="button" data-auth="signup">Get started</button>';
+        bindAuthTriggers(authSwitch);
+        backdrop.classList.add('open');
+        backdrop.setAttribute('aria-hidden', 'false');
+        setTimeout(() => {
+          (isSignup ? document.getElementById('companyInput') : document.getElementById('emailInput')).focus();
+        }, 60);
+      }
+
+      function closeAuth() {
+        backdrop.classList.remove('open');
+        backdrop.setAttribute('aria-hidden', 'true');
+      }
+
+      function bindAuthTriggers(root) {
+        root.querySelectorAll('[data-auth]').forEach((btn) => {
+          btn.addEventListener('click', () => openAuth(btn.dataset.auth));
+        });
+      }
+
+      bindAuthTriggers(document);
+      document.getElementById('closeAuth').addEventListener('click', closeAuth);
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeAuth(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAuth(); });
+
+      authForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitBtn.textContent = 'Continue to workspace →';
+        setTimeout(closeAuth, 700);
+      });
+    })();
+  </script>
+</body>
+</html>

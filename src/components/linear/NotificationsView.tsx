@@ -1,5 +1,6 @@
 'use client';
 
+import { PersonAvatar } from '../ui/People';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Box, Typography } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
@@ -78,8 +79,9 @@ export default function NotificationsView({
         hang={false}
         mark={n.type === 'eod_alert' ? 'risk' : isNew ? 'plan' : 'none'}
         title={
-          <Box component="span" sx={{ color: isNew ? t.colors.textPrimary : t.colors.textSecondary }}>
-            {n.title}
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, color: isNew ? t.colors.textPrimary : t.colors.textSecondary }}>
+            {n.actor_id && <PersonAvatar uid={n.actor_id} size={20} />}
+            <span>{n.title}</span>
           </Box>
         }
         meta={[n.body ? String(n.body).split('\n')[0].slice(0, 160) : null]}
@@ -89,7 +91,7 @@ export default function NotificationsView({
     ));
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 }, pb: 12 }}>
+    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
       <Box sx={{ maxWidth: 760 }}>
         <Typography
           component="h1"

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Box, Typography, Button, FormControl, FormLabel, Input, Avatar } from '@mui/joy';
+import { Box, Typography, Button, FormControl, FormLabel, Input } from '@mui/joy';
 import { useNavigate } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -31,8 +31,6 @@ const WorkspaceCreation = () => {
 
   // Step 2: Workspace state
   const [workspaceName, setWorkspaceName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugEdited, setSlugEdited] = useState(false);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [error, setError] = useState('');
 
@@ -57,30 +55,6 @@ const WorkspaceCreation = () => {
       }
     }
   }, [currentUser, userProfile]);
-
-  // Auto-slugify workspace name
-  const slugify = (text) => {
-    return text
-      .toString()
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, '-')
-      .replace(/[^\w\-]+/g, '')
-      .replace(/\-\-+/g, '-');
-  };
-
-  const handleWorkspaceNameChange = (e) => {
-    const val = e.target.value;
-    setWorkspaceName(val);
-    if (!slugEdited) {
-      setSlug(slugify(val));
-    }
-  };
-
-  const handleSlugChange = (e) => {
-    setSlugEdited(true);
-    setSlug(slugify(e.target.value));
-  };
 
   // Step 1: Save profile & Continue (Persists in Supabase and AuthContext state)
   const gmailAvatar =
@@ -114,53 +88,56 @@ const WorkspaceCreation = () => {
       }
     } catch (err: any) {
       console.error('Error updating profile:', err);
-    } finally {
       setSavingProfile(false);
-      const existingWsIds = Object.keys(workspaces || {});
-      const invitedWsId = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedWorkspaceId') : null;
-      const invitedToken = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedToken') : null;
-      let targetWsId = invitedWsId || (existingWsIds.length > 0 ? existingWsIds[0] : null);
-      if (targetWsId) {
-        const uid = currentUser?.uid || currentUser?.id;
-        if (invitedToken && uid) {
-          try {
-            // Workspace, role and teams come only from the stored invitation.
-            targetWsId = await acceptWorkspaceInvitation(invitedToken);
-            clearSessionCache();
-            const joinedWorkspaces = await getUserWorkspaces(uid);
-            if (typeof setWorkspaces === 'function') {
-              await setWorkspaces(joinedWorkspaces);
-            }
-          } catch (inviteErr: any) {
-            console.error('Failed to accept workspace invitation:', inviteErr);
-            targetWsId = existingWsIds.length > 0 ? existingWsIds[0] : null;
-            setError(inviteErr?.message || 'Could not join the workspace. Ask for a new invite.');
+      setError('Your profile wasn’t saved. Check your connection and try again.');
+      return;
+    }
+    setSavingProfile(false);
+
+    const existingWsIds = Object.keys(workspaces || {});
+    const invitedWsId = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedWorkspaceId') : null;
+    const invitedToken = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedToken') : null;
+    let targetWsId = invitedWsId || (existingWsIds.length > 0 ? existingWsIds[0] : null);
+    if (targetWsId) {
+      const uid = currentUser?.uid || currentUser?.id;
+      if (invitedToken && uid) {
+        try {
+          // Workspace, role and teams come only from the stored invitation.
+          targetWsId = await acceptWorkspaceInvitation(invitedToken);
+          clearSessionCache();
+          const joinedWorkspaces = await getUserWorkspaces(uid);
+          if (typeof setWorkspaces === 'function') {
+            await setWorkspaces(joinedWorkspaces);
           }
+        } catch (inviteErr: any) {
+          console.error('Failed to accept workspace invitation:', inviteErr);
+          targetWsId = existingWsIds.length > 0 ? existingWsIds[0] : null;
+          setError(inviteErr?.message || 'Could not join the workspace. Ask for a new invite.');
         }
-        if (typeof window !== 'undefined') {
-          window.sessionStorage.removeItem('invitedWorkspaceId');
-          window.sessionStorage.removeItem('invitedPosition');
-          window.sessionStorage.removeItem('invitedToken');
-          window.sessionStorage.removeItem('invitedRole');
-          window.sessionStorage.removeItem('invitedDepartmentIds');
-        }
-        if (!targetWsId) {
-          setStep(2);
-          return;
-        }
-        await setActiveWorkspace(targetWsId).catch(() => {});
-        navigate(`/workspace/${targetWsId}`);
+      }
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem('invitedWorkspaceId');
+        window.sessionStorage.removeItem('invitedPosition');
+        window.sessionStorage.removeItem('invitedToken');
+        window.sessionStorage.removeItem('invitedRole');
+        window.sessionStorage.removeItem('invitedDepartmentIds');
+      }
+      if (!targetWsId) {
+        setStep(2);
         return;
       }
-      setStep(2);
+      await setActiveWorkspace(targetWsId).catch(() => {});
+      navigate(`/workspace/${targetWsId}`);
+      return;
     }
+    setStep(2);
   };
 
   // Step 2: Create workspace
   const handleCreateWorkspace = async (e) => {
     if (e) e.preventDefault();
     if (!workspaceName.trim()) {
-      setError('Please enter a workspace name');
+      setError('Enter your company’s name.');
       return;
     }
 
@@ -177,7 +154,6 @@ const WorkspaceCreation = () => {
       const workspaceId = await createWorkspace({
         companyName: workspaceName.trim(),
         name: workspaceName.trim(),
-        slug: slug.trim() || slugify(workspaceName),
         userJobTitle: jobTitle.trim() || 'Admin',
       }, uid);
 
@@ -187,7 +163,7 @@ const WorkspaceCreation = () => {
       }
     } catch (err) {
       console.error('Error creating workspace:', err);
-      setError(err.message || 'Failed to create workspace. Please try again.');
+      setError(err?.message || 'The workspace wasn’t created. Try again.');
     } finally {
       setCreatingWorkspace(false);
     }
@@ -236,7 +212,7 @@ const WorkspaceCreation = () => {
     return (
       <AuthLayout
         title="Set up your profile"
-        intro="This is how your team will see you."
+        intro="Your name and title, as your team will see them."
         error={error}
         footer={footer}
       >
@@ -256,16 +232,6 @@ const WorkspaceCreation = () => {
               placeholder="Your full name"
               autoComplete="name"
               autoFocus
-              startDecorator={
-                gmailAvatar ? (
-                  <Avatar
-                    src={gmailAvatar}
-                    alt=""
-                    slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                    sx={{ width: 22, height: 22 }}
-                  />
-                ) : undefined
-              }
               sx={fieldSx}
             />
           </FormControl>
@@ -306,7 +272,7 @@ const WorkspaceCreation = () => {
   return (
     <AuthLayout
       title="Create a workspace"
-      intro="One place for your company’s teams, tasks and daily updates."
+      intro="This is your company’s home in CEODesk. You can invite your team as soon as it’s ready."
       error={error}
       footer={footer}
       onBack={
@@ -327,27 +293,12 @@ const WorkspaceCreation = () => {
           <FormLabel sx={labelSx}>Company name</FormLabel>
           <Input
             value={workspaceName}
-            onChange={handleWorkspaceNameChange}
+            onChange={(e) => setWorkspaceName(e.target.value)}
             placeholder="Acme Inc."
             autoComplete="organization"
             required
             autoFocus
             sx={fieldSx}
-          />
-        </FormControl>
-
-        <FormControl>
-          <FormLabel sx={labelSx}>Address</FormLabel>
-          <Input
-            value={slug}
-            onChange={handleSlugChange}
-            placeholder="acme"
-            startDecorator={
-              <Typography sx={{ color: t.colors.textTertiary, fontSize: t.typography.fontSize.regular, userSelect: 'none' }}>
-                ceodesk.app/
-              </Typography>
-            }
-            sx={{ ...fieldSx, '--Input-gap': '0px' }}
           />
         </FormControl>
 

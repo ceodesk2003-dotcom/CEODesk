@@ -124,7 +124,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
           display: 'flex',
           bgcolor: linearTokens.colors.canvas,
           px: { xs: 2.5, md: 6, lg: 10 },
-          pt: { xs: 3, md: 6 },
+          pt: { xs: 4, md: 9 },
         }}
       >
         <Box sx={{ width: '100%', maxWidth: 760 }}>
@@ -242,7 +242,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
       <Box
         ref={scrollBoxRef}
         onScroll={handleChatScroll}
-        sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: pagePx, pt: { xs: 3, md: 6 }, pb: 3, display: 'flex', flexDirection: 'column' }}
+        sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: pagePx, pt: { xs: 4, md: 9 }, pb: 3, display: 'flex', flexDirection: 'column' }}
       >
         {historyLoading && !chatStarted ? (
           <Box sx={column}>

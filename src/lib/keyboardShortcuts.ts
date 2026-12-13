@@ -40,3 +40,50 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   if (target.isContentEditable) return true;
   return Boolean(target.closest('[contenteditable="true"]'));
 }
+
+/**
+ * Every app-wide shortcut, in one place, so what's shown always matches what
+ * works. `then` means press one key after the other (G, then H); otherwise
+ * the keys are held together.
+ */
+export type ShortcutId =
+  | 'palette'
+  | 'shortcuts'
+  | 'home'
+  | 'notifications'
+  | 'tasks'
+  | 'teams'
+  | 'projects'
+  | 'reports'
+  | 'docs'
+  | 'godseye'
+  | 'newTask'
+  | 'reportError';
+
+export type Shortcut = { keys: string[]; then?: boolean };
+
+export function shortcutFor(id: ShortcutId, mac: boolean): Shortcut {
+  const mod = mac ? '⌘' : 'Ctrl';
+  const map: Record<ShortcutId, Shortcut> = {
+    palette: { keys: [mod, 'K'] },
+    shortcuts: { keys: ['?'] },
+    // ⌘H (hides the window on a Mac), ⌘T and ⌘N (new tab, new window) never
+    // reach the page, so Home and Teams use O and G.
+    home: { keys: [mod, 'O'] },
+    notifications: { keys: [mod, 'U'] },
+    tasks: { keys: [mod, 'I'] },
+    teams: { keys: [mod, 'G'] },
+    projects: { keys: [mod, 'P'] },
+    reports: { keys: [mod, 'J'] },
+    docs: { keys: [mod, 'D'] },
+    godseye: { keys: ['/'] },
+    newTask: { keys: ['C'] },
+    reportError: { keys: [mod, 'E'] },
+  };
+  return map[id];
+}
+
+/** "⌘ K": for titles and screen readers. */
+export function shortcutText(s: Shortcut): string {
+  return s.keys.join(s.then ? ' then ' : ' ');
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Box,
@@ -248,7 +249,7 @@ export default function ProjectsView({
   };
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: embedded ? { xs: 3, md: 5 } : { xs: 3, md: 6 }, pb: 12 }}>
+    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: embedded ? { xs: 3, md: 5 } : { xs: 4, md: 9 }, pb: 12 }}>
       <Box sx={{ maxWidth: 960 }}>
         <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: embedded ? 'flex-end' : 'space-between', gap: 2, flexWrap: 'wrap' }}>
           {!embedded && (
@@ -269,7 +270,8 @@ export default function ProjectsView({
         {visibleProjects.length > 0 && (
           <Typography
             sx={{
-              mt: embedded ? 0 : 1,
+              mt: embedded ? 0 : 1.5,
+              lineHeight: 1.55,
               fontSize: t.typography.fontSize.regular,
               letterSpacing: t.typography.tracking.regular,
               color: t.colors.textTertiary,
@@ -279,7 +281,7 @@ export default function ProjectsView({
           </Typography>
         )}
 
-        <Box sx={{ mt: { xs: 4, md: 6 } }}>
+        <Box sx={{ mt: { xs: 5, md: 7 } }}>
           {visibleProjects.length === 0 ? (
             <EmptyState
               actionLabel={canCreateHere ? 'New project' : undefined}
@@ -317,19 +319,24 @@ export default function ProjectsView({
                     rowGap: 0.5,
                     mx: -2,
                     px: 2,
-                    py: 2,
+                    py: 3.25,
                     borderRadius: t.radii.sm,
                     '@media (hover: hover)': {
                       '&:hover': { bgcolor: t.colors.subtle },
                       '& .project-actions': { opacity: 0 },
                       '&:hover .project-actions, &:focus-within .project-actions': { opacity: 1 },
                     },
+                    // While one of its menus is open, the row stays marked and its actions stay put.
+                    '&:has([aria-expanded="true"])': { bgcolor: t.colors.subtle },
+                    '&:has([aria-expanded="true"]) .project-actions': { opacity: 1 },
                   }}
                 >
                   <Box sx={{ minWidth: 0 }}>
                     <Typography
                       component="h2"
                       sx={{
+                        fontWeight: t.typography.weights.normal,
+                        lineHeight: 1.4,
                         fontSize: t.typography.fontSize.body,
                         letterSpacing: t.typography.tracking.body,
                         color: status === 'completed' ? t.colors.textSecondary : t.colors.textPrimary,
@@ -346,7 +353,8 @@ export default function ProjectsView({
                     {project.description && (
                       <Typography
                         sx={{
-                          mt: 0.25,
+                          mt: 0.75,
+                          lineHeight: 1.55,
                           fontSize: t.typography.fontSize.regular,
                           letterSpacing: t.typography.tracking.regular,
                           color: t.colors.textSecondary,
@@ -359,13 +367,19 @@ export default function ProjectsView({
                         {project.description}
                       </Typography>
                     )}
-                    <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small, color: t.colors.textTertiary }}>
+                    <Box sx={{ mt: 1.25, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2.5, rowGap: 0.75, lineHeight: 1.5, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small, color: t.colors.textTertiary }}>
                       {!embedded && dept && <span>{dept.name}</span>}
-                      <span>{lead ? `Led by ${lead.name || lead.email}` : 'No lead'}</span>
+                      {lead ? (
+                        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                          Led by <PersonChip person={lead} name={lead.name || lead.email} size={16} />
+                        </Box>
+                      ) : (
+                        <span>No lead</span>
+                      )}
                       <span>{open === 0 && done === 0 ? 'No tasks' : `${open} open, ${done} done`}</span>
                       {blocked > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{blocked} blocked</Box>}
                       {errors > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{plural(errors, 'error', 'errors')}</Box>}
-                      {memberIds.length > 0 && <span>{plural(memberIds.length, 'person', 'people')}</span>}
+                      {memberIds.length > 0 && <AvatarStack uids={memberIds} size={20} />}
                     </Box>
                   </Box>
 
@@ -397,7 +411,7 @@ export default function ProjectsView({
                                 }
                                 sx={{ justifyContent: 'space-between', gap: 2 }}
                               >
-                                <span>{m.name || m.email}</span>
+                                <PersonChip person={m} name={m.name || m.email} size={20} />
                                 <Box component="span" sx={{ fontSize: t.typography.fontSize.small, color: on ? t.colors.textPrimary : t.colors.textTertiary }}>
                                   {on ? 'On project' : 'Add'}
                                 </Box>
@@ -525,7 +539,7 @@ export default function ProjectsView({
                 {members
                   .filter((m) => m.uid !== currentUser?.uid)
                   .map((m) => (
-                    <Option key={m.uid} value={m.uid}>{m.name || m.email}</Option>
+                    <Option key={m.uid} value={m.uid} label={m.name || m.email}><PersonChip person={m} name={m.name || m.email} size={18} /></Option>
                   ))}
               </Select>
               <Typography component="span" sx={labelSx}>People</Typography>
@@ -544,7 +558,7 @@ export default function ProjectsView({
                 {teamFilteredMembers
                   .filter((m) => !newMemberIds.includes(m.uid))
                   .map((m) => (
-                    <Option key={m.uid} value={m.uid}>{m.name || m.email}</Option>
+                    <Option key={m.uid} value={m.uid} label={m.name || m.email}><PersonChip person={m} name={m.name || m.email} size={18} /></Option>
                   ))}
               </Select>
             </Box>
@@ -560,6 +574,7 @@ export default function ProjectsView({
                       onClick={() => setNewMemberIds(newMemberIds.filter((id) => id !== uid))}
                       sx={{ color: t.colors.textSecondary }}
                     >
+                      <PersonAvatar uid={uid} name={name} size={16} tooltip={false} sx={{ mr: 0.75 }} />
                       {name}
                       <Box component="span" aria-hidden sx={{ ml: 0.75, color: t.colors.textTertiary }}>×</Box>
                     </TextButton>

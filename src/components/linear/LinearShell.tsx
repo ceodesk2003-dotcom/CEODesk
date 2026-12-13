@@ -28,19 +28,20 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import { Modal, ModalDialog, Input } from '@mui/joy';
 import { setWorkspaceCacheField } from '../../lib/sessionCache';
-import { getModKeyLabel } from '../../lib/keyboardShortcuts';
 
 // Company OS Views
 import IssuesWorkspace from './IssuesWorkspace';
 import ProjectsView from './ProjectsView';
 import TeamWorkspaceView from './TeamWorkspaceView';
 import CompanyChannels from './CompanyChannels';
+import ShortcutsDialog from './ShortcutsDialog';
 import CommandPalette from './CommandPalette';
 import EodReportsView from './EodReportsView';
 import NotificationsView from './NotificationsView';
 import GodsEye, { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import TeamManagement from '../../views/TeamManagement';
 import AddTeammateModal from '../AddTeammateModal';
+import { PeopleProvider } from '../ui/People';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspaceData } from './shell/useWorkspaceData';
@@ -95,16 +96,13 @@ export default function LinearShell() {
   const isManager = Boolean(capabilities?.isManager);
   const teamScoped = !isManager;
   const runsTeams = isManager || Boolean(capabilities?.isLead);
-  const [modLabel, setModLabel] = useState<'Cmd' | 'Ctrl'>('Cmd');
-  useEffect(() => {
-    setModLabel(getModKeyLabel());
-  }, []);
 
   // Role-based initial view from centralized capabilities or URL parameters
   const [activeView, setActiveView] = useState<ActiveView>(
     () => readLocation().view || 'home'
   );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [showTeammateModal, setShowTeammateModal] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
@@ -525,6 +523,7 @@ export default function LinearShell() {
   const openIssueRecord = openIssueId ? issues.find((i) => i.id === openIssueId) || null : null;
 
   return (
+    <PeopleProvider members={members}>
     <Box
       sx={{
         display: 'flex',
@@ -540,7 +539,11 @@ export default function LinearShell() {
     >
       <AppNav
         activeView={activeView}
-        onNavigate={(view) => openView(view as ActiveView)}
+        onNavigate={(view) => {
+          // "Tasks" in the nav means every task, not the last project's.
+          if (view === 'issues') setSelectedProjectFilter(null);
+          openView(view as ActiveView);
+        }}
         userName={currentUser?.name || currentUser?.email || 'You'}
         workspaceName={workspaceName}
         accessLabel={
@@ -552,14 +555,21 @@ export default function LinearShell() {
         }
         groups={[
           [
-            { view: 'home', label: 'Home' },
-            { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount },
-            { view: 'issues', label: 'Tasks', match: ['bugs'] },
+            { view: 'home', label: 'Home', shortcut: 'home' },
+            { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount, shortcut: 'notifications' },
+            {
+              view: 'issues',
+              label: 'Tasks',
+              shortcut: 'tasks',
+              // A project's tasks belong to Projects in the nav.
+              active: (activeView === 'issues' || activeView === 'bugs') && !(runsTeams && selectedProjectFilter),
+            },
           ],
           [
             {
               view: 'teams',
               label: 'Teams',
+              shortcut: 'teams',
               match: ['teamview', 'channels'],
               // A list in the nav, not a page: pick a team and it opens.
               items: visibleDepartments.map((d: any) => ({
@@ -574,21 +584,43 @@ export default function LinearShell() {
               emptyText: loadingDepartments ? 'Loading…' : isManager ? 'No teams yet.' : 'You’re not in a team yet.',
               itemAction: isManager ? { label: 'New team', run: () => setShowCreateTeamModal(true) } : undefined,
             },
-            { view: 'projects', label: 'Projects', show: runsTeams },
-            { view: 'eod', label: 'Reports' },
-            { view: 'documents', label: 'Docs' },
+            {
+              view: 'projects',
+              label: 'Projects',
+              shortcut: 'projects',
+              show: runsTeams,
+              active: activeView === 'projects' || (activeView === 'issues' && Boolean(selectedProjectFilter)),
+              // Like Teams: a list in the nav. A project opens its tasks.
+              // Finished projects stay on the All projects page, out of the way.
+              items: visibleProjects
+                .filter((p: any) => p.status !== 'completed' || p.id === selectedProjectFilter)
+                .map((p: any) => ({
+                id: p.id,
+                label: p.name,
+                active: activeView === 'issues' && selectedProjectFilter === p.id,
+              })),
+              onSelectItem: (id: string) => {
+                setSelectedProjectFilter(id);
+                setActiveView('issues');
+              },
+              emptyText: 'No projects yet.',
+            },
+            { view: 'eod', label: 'Reports', shortcut: 'reports' },
+            { view: 'documents', label: 'Docs', shortcut: 'docs' },
           ],
-          [{ view: 'godseye', label: 'Ask GodsEye', show: Boolean(capabilities?.canUseGodsEye) }],
+          [{ view: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', show: Boolean(capabilities?.canUseGodsEye) }],
         ]}
         menu={[
           { id: 'team', label: 'People', run: () => openView('team'), show: Boolean(capabilities?.canManageWorkspace) },
           { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace) },
           'divider',
-          { id: 'palette', label: 'Go to…', hint: `${modLabel === 'Cmd' ? '⌘' : 'Ctrl+'}K`, run: () => setCommandPaletteOpen(true) },
+          { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true) },
+          { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: () => setShortcutsOpen(true) },
           { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection') },
           'divider',
           { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
         ]}
+        onOpenPalette={() => setCommandPaletteOpen(true)}
       />
 
       {/* Main Content Canvas */}
@@ -663,6 +695,7 @@ export default function LinearShell() {
               canUseGodsEye={Boolean(capabilities?.canUseGodsEye)}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
+              onInvite={capabilities?.canManageWorkspace ? () => setShowTeammateModal(true) : undefined}
             />
           )}
 
@@ -855,7 +888,7 @@ export default function LinearShell() {
           )}
 
           {activeView === 'team' && (
-            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 }, pb: 12 }}>
+            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
               <TeamManagement
                 initialMembers={visibleMembers}
                 initialDepartments={visibleDepartments}
@@ -993,6 +1026,13 @@ export default function LinearShell() {
       )}
 
       {/* Global Quick Find (Shift + Space) */}
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        canCreate={Boolean(capabilities?.canCreateIssue)}
+        runsTeams={runsTeams}
+        canGodsEye={Boolean(capabilities?.canUseGodsEye)}
+      />
       <CommandPalette
         open={commandPaletteOpen}
         onClose={(shouldOpen) => setCommandPaletteOpen(shouldOpen || false)}
@@ -1000,6 +1040,7 @@ export default function LinearShell() {
         onOpenInvite={() => setShowTeammateModal(true)}
         onAskGodsEye={() => openView('godseye')}
         onSwitchWorkspace={() => navigate('/workspace/selection')}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onTriggerCreateIssue={() => {
           setActiveView('issues');
           setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
@@ -1172,5 +1213,6 @@ export default function LinearShell() {
         </ModalDialog>
       </Modal>
     </Box>
+    </PeopleProvider>
   );
 }

@@ -9,11 +9,13 @@ import { supabase } from '../../lib/supabaseClient';
 import { buildHome, plainBriefing, HomeItem, HomeRole } from '../../lib/home/selectors';
 import Section from '../ui/Section';
 import Row from '../ui/Row';
+import { PersonChip } from '../ui/People';
 import EmptyState from '../ui/EmptyState';
 import TextButton from '../ui/TextButton';
 import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
 import { useHomeReports } from './useHomeReports';
+import Kbd from '../ui/Kbd';
 
 const LIST_LIMIT = 5;
 
@@ -35,6 +37,7 @@ export default function HomeView({
   canUseGodsEye,
   onOpenIssue,
   onOpenView,
+  onInvite,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -48,6 +51,8 @@ export default function HomeView({
   canUseGodsEye: boolean;
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
+  /** Opens the invite form; given only to people who may invite. */
+  onInvite?: () => void;
 }) {
   const { currentWorkspace, currentUser, timeZone } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
@@ -181,7 +186,7 @@ export default function HomeView({
                   {item.flag}
                 </Box>
               ) : null,
-              item.who,
+              item.who && item.whoId ? <PersonChip uid={item.whoId} name={item.who} size={16} /> : item.who,
               item.team,
             ]}
             side={item.side}
@@ -274,6 +279,8 @@ export default function HomeView({
                   '&:focus': { borderColor: t.colors.textTertiary },
                 }}
               />
+              {/* Says how to get here without the mouse; gone once you're in the box. */}
+              {!question && <Kbd id="godseye" sx={{ alignSelf: 'center', display: { xs: 'none', sm: 'inline-flex' } }} />}
             </Box>
             {(answer || askError) && (
               <Box aria-live="polite" sx={{ mt: 3 }}>
@@ -306,6 +313,16 @@ export default function HomeView({
         )}
 
         <Box aria-hidden={!revealed} sx={{ maxWidth: 680 }}>
+          {onInvite && members.length <= 1 && (
+            <Box sx={{ mt: 6, ...fade(revealed, 0) }}>
+              <Typography sx={{ fontSize: t.typography.fontSize.body, lineHeight: 1.6, letterSpacing: t.typography.tracking.body, color: t.colors.textSecondary }}>
+                You’re the only one here. This page fills up once your team joins and starts sharing what they did.
+              </Typography>
+              <TextButton onClick={onInvite} sx={{ mt: 1, ml: -1, color: t.colors.textPrimary }}>
+                Invite your team
+              </TextButton>
+            </Box>
+          )}
           <Box sx={fade(revealed, 0)}>
             <Section id="home-yesterday" label={home.lastDayLabel}>
               {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
@@ -321,7 +338,7 @@ export default function HomeView({
               {list(
                 home.planned,
                 { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
-                'No plans shared yet. They come from the “next” part of each EOD report.'
+                'No plans shared yet. They appear when people send their daily report.'
               )}
             </Section>
           </Box>
@@ -329,7 +346,7 @@ export default function HomeView({
           {reportStatus === 'error' && (
             <Box sx={{ mt: 6, display: 'flex', alignItems: 'baseline', gap: 1 }}>
               <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
-                EOD reports didn’t load, so reported work and plans are missing.
+                Daily reports didn’t load, so reported work and plans are missing.
               </Typography>
               <TextButton onClick={retry}>Retry</TextButton>
             </Box>

@@ -1,5 +1,6 @@
 'use client';
 
+import { PersonChip } from '../ui/People';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
@@ -1016,7 +1017,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 
   const pageSx = {
     px: { xs: 2.5, md: 6, lg: 10 },
-    pt: { xs: 3, md: 6 },
+    pt: { xs: 4, md: 9 },
     pb: 12,
     bgcolor: t.colors.canvas,
     color: t.colors.textPrimary,
@@ -1548,14 +1549,24 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   (highlightDocName && entry.name && entry.name.toLowerCase() === highlightDocName.toLowerCase())
               );
 
-              const meta: { text: string; color?: string }[] = [
+              const meta: { text: React.ReactNode; color?: string }[] = [
                 { text: typeWord },
                 // Team or project name; 'Company' would repeat on every row.
                 ...(activeFolderId || locationLabel(entry) === 'Company' ? [] : [{ text: locationLabel(entry) }]),
                 ...(entry.linkId ? [{ text: ACCESS_WORDS[visibility], color: visibility === 'private' ? t.colors.warn : undefined }] : []),
                 ...(!isFolder && entry.size ? [{ text: formatBytes(entry.size) }] : []),
                 ...(entry.modifiedTime ? [{ text: formatDate(entry.modifiedTime) }] : []),
-                ...(entry.uploaderName ? [{ text: `by ${entry.uploaderName}` }] : []),
+                ...(entry.uploaderName
+                  ? [
+                      {
+                        text: (
+                          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                            by <PersonChip uid={entry.userId} name={entry.uploaderName} size={16} />
+                          </Box>
+                        ),
+                      },
+                    ]
+                  : []),
                 ...(entry.duplicateCount
                   ? [{ text: `also in ${plural(entry.duplicateCount, 'other place')}` }]
                   : []),
@@ -1580,8 +1591,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     gap: 2,
                     mx: -2,
                     px: 2,
-                    py: 1.25,
-                    minHeight: 56,
+                    py: 1.75,
+                    minHeight: 68,
                     borderRadius: t.radii.sm,
                     cursor: 'pointer',
                     bgcolor: highlighted ? t.colors.active : 'transparent',
@@ -1591,6 +1602,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                       '& .doc-actions': { opacity: 0 },
                       '&:hover .doc-actions, &:focus-within .doc-actions': { opacity: 1 },
                     },
+                    // While its menu is open the row stays marked and "More" stays put,
+                    // so the menu never floats free of the file it acts on.
+                    '&:has([aria-expanded="true"])': { bgcolor: highlighted ? t.colors.active : t.colors.hover },
+                    '&:has([aria-expanded="true"]) .doc-actions': { opacity: 1 },
                   }}
                 >
                   <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -1630,10 +1645,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     </Box>
                     <Box
                       sx={{
-                        mt: 0.25,
+                        mt: 0.75,
                         display: 'flex',
                         flexWrap: 'wrap',
-                        columnGap: 2,
+                        alignItems: 'center',
+                        columnGap: 2.5,
+                        rowGap: 0.5,
+                        lineHeight: 1.5,
                         fontSize: t.typography.fontSize.small,
                         letterSpacing: t.typography.tracking.small,
                         color: t.colors.textTertiary,

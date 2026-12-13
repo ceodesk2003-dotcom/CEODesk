@@ -1,6 +1,7 @@
 'use client';
 
 
+import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useMemo } from 'react';
 import { Box, Typography, Button, Modal, ModalDialog, Input } from '@mui/joy';
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
@@ -207,7 +208,7 @@ export default function TeamWorkspaceView({
 
   if (!department) {
     return (
-      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 6 } }}>
+      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
         {departments.length === 0 ? (
           <EmptyState actionLabel={onCreateTeam ? 'Create the first team' : undefined} onAction={onCreateTeam}>
             {onCreateTeam ? 'No teams yet.' : 'You’re not in a team yet. Ask an admin to add you to one.'}
@@ -236,12 +237,11 @@ export default function TeamWorkspaceView({
   return (
     <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Who this team is, then where you can go in it */}
-      <Box sx={{ px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 2, md: 4 }, flexShrink: 0 }}>
+      <Box sx={{ px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, flexShrink: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2 }}>
         <Typography
           component="h1"
           sx={{
-            mt: { xs: 1, md: 2 },
             minWidth: 0,
             fontSize: t.typography.fontSize.title2,
             fontWeight: t.typography.weights.normal,
@@ -261,22 +261,39 @@ export default function TeamWorkspaceView({
         </Box>
         <Box
           sx={{
-            mt: 0.75,
+            mt: 1.75,
             display: 'flex',
             flexWrap: 'wrap',
+            alignItems: 'center',
             columnGap: 2.5,
+            rowGap: 0.5,
             fontSize: t.typography.fontSize.small,
             letterSpacing: t.typography.tracking.small,
             color: t.colors.textTertiary,
           }}
         >
-          <span>{teamMembers.length === 1 ? '1 person' : `${teamMembers.length} people`}</span>
-          {leads.length > 0 && <span>Led by {leads.map((m) => m.name || m.email).join(', ')}</span>}
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+            <AvatarStack people={teamMembers} size={22} max={6} />
+            {teamMembers.length === 1 ? '1 person' : `${teamMembers.length} people`}
+          </Box>
+          {leads.length > 0 && (
+            <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+              Led by
+              {leads.length === 1 ? (
+                <PersonChip person={leads[0]} name={leads[0].name || leads[0].email} size={16} />
+              ) : (
+                <>
+                  <AvatarStack people={leads} size={16} />
+                  {leads.map((m) => m.name || m.email).join(', ')}
+                </>
+              )}
+            </Box>
+          )}
           <span>{openCount} open {openCount === 1 ? 'task' : 'tasks'}</span>
           {blockedCount > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{blockedCount} blocked</Box>}
         </Box>
 
-        <Box role="tablist" aria-label={`${department.name} sections`} sx={{ mt: 3, ml: -1, display: 'flex', flexWrap: 'wrap' }}>
+        <Box role="tablist" aria-label={`${department.name} sections`} sx={{ mt: 4, ml: -1, display: 'flex', flexWrap: 'wrap', columnGap: 0.5 }}>
           {TABS.map((tab) => {
             const on = activeTab === tab.id;
             return (
@@ -365,7 +382,7 @@ export default function TeamWorkspaceView({
                         columnGap: 2,
                         mx: -2,
                         px: 2,
-                        py: 1.25,
+                        py: 1.75,
                         borderRadius: t.radii.sm,
                         '@media (hover: hover)': {
                           '&:hover': { bgcolor: t.colors.subtle },
@@ -374,17 +391,20 @@ export default function TeamWorkspaceView({
                         },
                       }}
                     >
-                      <Box sx={{ minWidth: 0 }}>
+                      <Box sx={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                        <PersonAvatar person={m} size={32} />
+                        <Box sx={{ minWidth: 0 }}>
                         <Typography sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textPrimary }}>
                           {m.name || m.email}
                           {m.uid === currentUid && (
                             <Box component="span" sx={{ color: t.colors.textTertiary }}> (you)</Box>
                           )}
                         </Typography>
-                        <Box sx={{ mt: 0.25, display: 'flex', flexWrap: 'wrap', columnGap: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                        <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, lineHeight: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                           {role && <span>{role}</span>}
-                          {title && <span>{title}</span>}
+                          {title && title.trim().toLowerCase() !== (role || '').toLowerCase() && <span>{title}</span>}
                           <span>{open === 0 ? 'No open tasks' : `${open} open ${open === 1 ? 'task' : 'tasks'}`}</span>
+                        </Box>
                         </Box>
                       </Box>
                       {canAct && (
@@ -472,9 +492,10 @@ export default function TeamWorkspaceView({
                 {nonTeamMembers.map((m) => (
                   <Box
                     key={m.uid}
-                    sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, py: 0.75 }}
+                    sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.25 }}
                   >
-                    <Box sx={{ minWidth: 0 }}>
+                    <PersonAvatar person={m} size={28} />
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
                       <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {m.name || m.email}
                       </Typography>

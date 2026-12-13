@@ -1,7 +1,8 @@
 /**
  * How to show a person's name so two people with the same name can be told
- * apart. A unique name is shown as it is; a shared one gets the job title, or
- * the start of the email address when the titles match too.
+ * apart in pickers, where there's nothing to hover. A unique name is shown as
+ * it is; a shared one gets " · job title", or the start of the email address
+ * when the titles match too. Lists show the plain name: hovering it says who.
  */
 
 type Person = { uid?: string; name?: string | null; email?: string | null; jobTitle?: string | null };
@@ -30,7 +31,7 @@ export function personLabels(members: Person[]): Map<string, string> {
     const titlesDiffer = new Set(titles).size === group.length && titles.every(Boolean);
     for (const m of group) {
       const extra = titlesDiffer ? m.jobTitle!.trim() : emailName(m.email);
-      labels.set(m.uid!, extra ? `${m.name} (${extra})` : m.name!);
+      labels.set(m.uid!, extra ? `${m.name} · ${extra}` : m.name!);
     }
   }
   return labels;

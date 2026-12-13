@@ -1,7 +1,8 @@
 'use client';
 
+import { PersonAvatar } from './ui/People';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, Box, Button, IconButton, Tooltip, Typography } from '@mui/joy';
+import { Box, Button, IconButton, Tooltip, Typography } from '@mui/joy';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import {
@@ -503,7 +504,6 @@ function MessageRow({
   const { message, startsGroup, pending } = item;
   const name = message.message_by || 'Unknown';
   const member = message.message_by_uid ? members.find((m) => m.uid === message.message_by_uid) : null;
-  const avatarUrl = member?.avatarUrl || member?.avatar_url || undefined;
   const time = formatTime(message.timestamp);
 
   return (
@@ -515,9 +515,9 @@ function MessageRow({
         gap: `${GUTTER}px`,
         px: 1,
         mx: -1,
-        pt: startsGroup ? 1 : 0.25,
+        pt: startsGroup ? 1.5 : 0.5,
         pb: 0.25,
-        mt: startsGroup ? 0.5 : 0,
+        mt: startsGroup ? 1.25 : 0,
         borderRadius: t.radii.sm,
         bgcolor: isHighlighted ? t.colors.active : 'transparent',
         transition: 'background-color 0.6s ease-out',
@@ -528,22 +528,12 @@ function MessageRow({
       {/* Left gutter: avatar on the first message of a group, time on hover for the rest */}
       <Box sx={{ width: AVATAR, flexShrink: 0, display: 'flex', justifyContent: 'center' }}>
         {startsGroup ? (
-          <Avatar
-            src={avatarUrl}
-            alt=""
-            slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-            sx={{
-              width: AVATAR,
-              height: AVATAR,
-              mt: '2px',
-              fontSize: t.typography.fontSize.small,
-              fontWeight: 600,
-              bgcolor: t.colors.buttonInvertBg,
-              color: t.colors.textSecondary,
-            }}
-          >
-            {name.trim().charAt(0).toUpperCase()}
-          </Avatar>
+          <PersonAvatar
+            person={member || undefined}
+            name={name}
+            size={AVATAR}
+            sx={{ mt: '2px' }}
+          />
         ) : (
           <Typography
             className="chat-gutter-time"
@@ -564,7 +554,7 @@ function MessageRow({
 
       <Box sx={{ flex: 1, minWidth: 0 }}>
         {startsGroup && (
-          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', mb: 0.25 }}>
+          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.25, flexWrap: 'wrap', mb: 0.5 }}>
             <Typography sx={{ fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
               {name}
             </Typography>
@@ -589,7 +579,7 @@ function MessageRow({
           sx={{
             fontSize: t.typography.fontSize.regular,
             letterSpacing: t.typography.tracking.regular,
-            lineHeight: 1.55,
+            lineHeight: 1.6,
             color: t.colors.textSecondary,
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',

@@ -6,6 +6,12 @@
   box-sizing: border-box;
 }
 
+/* Hierarchy comes from size and brightness, never bold. A heading that
+   doesn't set its own weight stays regular instead of the browser's bold. */
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 400;
+}
+
 /* Keyboard focus must always be visible. Mouse clicks don't show a ring
    (:focus-visible), and Joy components draw their own focus styles. */
 :focus-visible {

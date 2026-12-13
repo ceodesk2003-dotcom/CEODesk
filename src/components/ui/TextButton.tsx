@@ -5,8 +5,14 @@ import { Box } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 
 /**
- * A word that does something: grey at rest, bright on hover. No fill, no border.
- * Use for secondary actions ("and 9 more", "Retry", "Close").
+ * A word that does something. No fill, no border, but never mistaken for text:
+ *
+ * - An action ("and 9 more", "Retry", "Edit") is underlined faintly, and the
+ *   line brightens on hover. Underlined means "this does something".
+ * - One option of a set (Mine / Everyone, tabs, On track / At risk), marked by
+ *   aria-pressed, aria-selected, aria-checked or role tab/radio, isn't
+ *   underlined at rest; the chosen one carries a solid line instead, so the
+ *   set reads as a switch.
  */
 type TextButtonProps = {
   children: React.ReactNode;
@@ -23,6 +29,27 @@ const TextButton = React.forwardRef<HTMLElement, TextButtonProps>(function TextB
   { children, onClick, href, sx, ownerState: _ownerState, ...rest }: TextButtonProps & { ownerState?: unknown },
   ref
 ) {
+  const r = rest as any;
+  const isOption =
+    r['aria-pressed'] !== undefined ||
+    r['aria-selected'] !== undefined ||
+    r['aria-checked'] !== undefined ||
+    r.role === 'tab' ||
+    r.role === 'radio';
+  const chosen = isOption && [r['aria-pressed'], r['aria-selected'], r['aria-checked']].some((v) => v === true || v === 'true');
+  const lineSx = isOption
+    ? {
+        textDecorationLine: chosen ? 'underline' : 'none',
+        textDecorationThickness: '1.5px',
+        textUnderlineOffset: '7px',
+        textDecorationColor: 'currentColor',
+      }
+    : {
+        textDecorationLine: 'underline',
+        textDecorationThickness: '1px',
+        textUnderlineOffset: '4px',
+        textDecorationColor: 'rgba(255, 255, 255, 0.22)',
+      };
   return (
     <Box
       ref={ref as any}
@@ -39,14 +66,20 @@ const TextButton = React.forwardRef<HTMLElement, TextButtonProps>(function TextB
         border: 'none',
         borderRadius: t.radii.sm,
         bgcolor: 'transparent',
-        color: t.colors.textTertiary,
+        color: isOption ? t.colors.textTertiary : t.colors.textSecondary,
         font: 'inherit',
         fontSize: t.typography.fontSize.small,
         letterSpacing: t.typography.tracking.small,
-        textDecoration: 'none',
+        ...lineSx,
         cursor: 'pointer',
-        transition: `color ${t.motion.fast} ease`,
-        '@media (hover: hover)': { '&:hover': { color: t.colors.textPrimary } },
+        transition: `color ${t.motion.fast} ease, text-decoration-color ${t.motion.fast} ease, opacity 100ms ease`,
+        // Dims while pressed, so the click is felt.
+        '&:active:not(:disabled)': { opacity: 0.7 },
+        // A menu trigger stays lit while its menu is open.
+        '&[aria-expanded="true"]': { color: t.colors.textPrimary, textDecorationColor: 'currentColor' },
+        '@media (hover: hover)': {
+          '&:hover:not(:disabled)': { color: t.colors.textPrimary, textDecorationColor: isOption && !chosen ? 'transparent' : 'currentColor' },
+        },
         '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
         '&:disabled': { opacity: 0.5, cursor: 'default' },
         ...sx,
