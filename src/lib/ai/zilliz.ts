@@ -143,6 +143,9 @@ export async function ensureDocumentChunksCollection(): Promise<{
         description: 'Company workspace isolation ID',
         data_type: DataType.VarChar,
         max_length: 128,
+        // Each company's pieces are stored together, so a search only reads
+        // that company's data. Can only be set when the collection is created.
+        is_partition_key: true,
       },
       {
         name: 'document_id',
@@ -422,6 +425,7 @@ export async function ensureConversationChunksCollection(): Promise<{
         description: 'Workspace isolation ID',
         data_type: DataType.VarChar,
         max_length: 128,
+        is_partition_key: true,
       },
       {
         name: 'chunk_id',
@@ -611,5 +615,29 @@ export async function deleteConversationChunksByIds(
 
   if (res.status?.error_code && res.status.error_code !== 'Success') {
     throw new Error(`Zilliz conversation delete failed: ${res.status.reason}`);
+  }
+}
+
+// ==============================================================================
+// WORKSPACE DELETION
+// ==============================================================================
+
+/**
+ * Removes everything a deleted workspace left in both collections (document
+ * pieces and conversation memory). Supabase's copies are removed by the
+ * database itself (migration 38).
+ */
+export async function deleteWorkspaceVectors(workspaceId: string): Promise<void> {
+  if (!workspaceId) return;
+  const existing = await listCollections();
+  const client = getMilvusClient();
+  const filter = `workspace_id == "${sanitizeFilterValue(workspaceId)}"`;
+
+  for (const collection of [ZILLIZ_COLLECTION_NAME, ZILLIZ_CONVERSATION_COLLECTION_NAME]) {
+    if (!existing.includes(collection)) continue;
+    const res = await client.delete({ collection_name: collection, filter });
+    if (res.status?.error_code && res.status.error_code !== 'Success') {
+      throw new Error(`Zilliz delete for workspace failed in ${collection}: ${res.status.reason}`);
+    }
   }
 }

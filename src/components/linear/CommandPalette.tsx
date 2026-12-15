@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Modal, ModalDialog, Input, Box, Typography } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { isEditableTarget, isModPressed, type ShortcutId } from '../../lib/keyboardShortcuts';
+import { isEditableTarget, isModPressed, isOverlayOpen, type ShortcutId } from '../../lib/keyboardShortcuts';
 import Kbd from '../ui/Kbd';
 
 type Command = {
@@ -16,7 +16,7 @@ type Command = {
 };
 
 /**
- * ⌘K (or Shift + Space): find any page or action.
+ * ⌘K: find any page or action.
  *
  * Global keys handled here:
  *   ⌘K / Shift+Space  open or close this palette
@@ -64,13 +64,9 @@ export default function CommandPalette({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
-      const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
 
       // Open / close the palette
-      if (
-        (isModPressed(e) && e.key.toLowerCase() === 'k') ||
-        (e.shiftKey && e.code === 'Space' && plain && !editable)
-      ) {
+      if (isModPressed(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         onClose(!open);
         return;
@@ -86,9 +82,26 @@ export default function CommandPalette({
 
       if (isModPressed(e)) {
         const key = e.key.toLowerCase();
-        if (key === 'e' && canCreate && onTriggerReportBug) {
+        // ⌘/ only opens the shortcut list over the page, so it's safe anywhere.
+        if ((key === '/' || e.code === 'Slash') && onOpenShortcuts) {
+          e.preventDefault();
+          onOpenShortcuts();
+          return;
+        }
+        // Everything else switches pages or opens a window. While someone is
+        // typing, or a dialog or panel is open, leave the keys alone: ⌘B/I/U
+        // stay bold/italic/underline and no draft is thrown away.
+        if (editable || isOverlayOpen()) return;
+        if (key === 'b' && canCreate && onTriggerReportBug) {
           e.preventDefault();
           onTriggerReportBug();
+        } else if (key === 'e' && canGodsEye && onAskGodsEye) {
+          e.preventDefault();
+          onAskGodsEye();
+        } else if (key === 'a' && canCreate && onTriggerCreateIssue) {
+          // Outside text boxes only (checked above): in a box, ⌘A still selects all.
+          e.preventDefault();
+          onTriggerCreateIssue();
         } else if (key === 'o') {
           e.preventDefault();
           go('home');
@@ -112,25 +125,6 @@ export default function CommandPalette({
           go('notifications');
         }
         return;
-      }
-
-      // Single keys: only when not typing.
-      if (!editable && plain && e.key === '?' && onOpenShortcuts) {
-        e.preventDefault();
-        onOpenShortcuts();
-        return;
-      }
-      if (editable || !plain || e.shiftKey) return;
-      const key = e.key.toLowerCase();
-
-      if (key === 'c' && canCreate && onTriggerCreateIssue) {
-        e.preventDefault();
-        onTriggerCreateIssue();
-        return;
-      }
-      if (e.key === '/' && canGodsEye && onAskGodsEye) {
-        e.preventDefault();
-        onAskGodsEye();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -161,6 +155,7 @@ export default function CommandPalette({
       { id: 'notifications', label: 'Notifications', shortcut: 'notifications', run: view('notifications') },
       { id: 'teams', label: 'Teams', shortcut: 'teams', run: view('teams') },
       { id: 'issues', label: 'Tasks', shortcut: 'tasks', run: view('issues') },
+      { id: 'channels', label: 'Channels', run: view('channels') },
       { id: 'projects', label: 'Projects', shortcut: 'projects', run: view('projects'), show: runsTeams },
       { id: 'eod', label: 'Reports', shortcut: 'reports', run: view('eod') },
       { id: 'documents', label: 'Docs', shortcut: 'docs', run: view('documents') },

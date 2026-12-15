@@ -4,9 +4,32 @@ import {
   getValidDriveTokenForUser,
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+import {
+  canUserAccessDocument,
+  getUserWorkspaceAccessContext,
+  validateDocumentScope,
+} from '../../../../lib/ai/retrieveDocuments';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** GodsEye keeps its own copy of a document's scope; keep it in step with the link. */
+async function syncIndexedDocumentScope(link: any) {
+  if (!link?.id || !link.workspace_id) return;
+  const refs = [link.id, link.drive_file_id].filter(Boolean);
+  const { error } = await supabaseAdmin
+    .from('ai_documents')
+    .update({
+      visibility: link.visibility || 'company',
+      department_id: link.department_id || null,
+      project_id: link.project_id || null,
+    })
+    .eq('workspace_id', link.workspace_id)
+    .in('source_ref', refs);
+  if (error) console.warn('[google-drive/status] AI scope sync warning:', error.message);
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -15,7 +38,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const workspaceId = request.nextUrl.searchParams.get('workspaceId') || 'default';
+    const workspaceId = request.nextUrl.searchParams.get('workspaceId') || '';
+    if (!UUID_REGEX.test(workspaceId)) {
+      return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 });
+    }
+    const ctx = await getUserWorkspaceAccessContext(workspaceId, user.id);
+    if (!ctx.isMember) {
+      return NextResponse.json({ error: 'You are not a member of this workspace.' }, { status: 403 });
+    }
 
     let connected = false;
     let googleEmail: string | null = null;
@@ -53,68 +83,25 @@ export async function GET(request: NextRequest) {
       throw linksError;
     }
 
-    // Determine user's departments, projects, and role in this workspace
-    const [{ data: deptRows }, { data: projRows }, { data: wsMember }, { data: allProjects }] = await Promise.all([
-      supabaseAdmin
-        .from('department_members')
-        .select('department_id')
-        .eq('workspace_id', workspaceId)
-        .eq('user_id', user.id),
-      supabaseAdmin
-        .from('project_members')
-        .select('project_id')
-        .eq('workspace_id', workspaceId)
-        .eq('user_id', user.id),
-      supabaseAdmin
-        .from('workspace_members')
-        .select('role')
-        .eq('workspace_id', workspaceId)
-        .eq('user_id', user.id)
-        .maybeSingle(),
-      supabaseAdmin
-        .from('projects')
-        .select('id, department_id')
-        .eq('workspace_id', workspaceId),
-    ]);
-
-    const userDeptIds = new Set((deptRows || []).map((r: any) => r.department_id).filter(Boolean));
-    const userProjIds = new Set((projRows || []).map((r: any) => r.project_id).filter(Boolean));
-    // Only workspace owner / CEO gets unrestricted access across all teams & projects;
-    // team admins are scoped to their own teams/projects + company-wide docs.
-    const isAdmin = wsMember?.role === 'owner' || wsMember?.role === 'ceo';
-
-    const projDeptMap: Record<string, string> = {};
-    (allProjects || []).forEach((p: any) => {
-      if (p.id && p.department_id) projDeptMap[p.id] = p.department_id;
-    });
-
-    // Enforce Visibility Restrictions:
-    // - Admin: full access
-    // - Uploader: always sees their own uploads
-    // - Company: visible to all workspace members
-    // - Team: restricted to members of that department
-    // - Project: restricted to project members or teams involved in that project
-    // - Private: strictly uploader only
-    const visibleLinks = (links || []).filter((link: any) => {
-      if (isAdmin) return true;
-      if (link.user_id === user.id) return true;
-
-      const visibility = link.visibility || 'company';
-      if (visibility === 'company') return true;
-      if (visibility === 'team') {
-        return link.department_id && userDeptIds.has(link.department_id);
-      }
-      if (visibility === 'project') {
-        if (!link.project_id) return false;
-        const isDirectMember = userProjIds.has(link.project_id);
-        const isTeamInvolved = projDeptMap[link.project_id] && userDeptIds.has(projDeptMap[link.project_id]);
-        return Boolean(isDirectMember || isTeamInvolved);
-      }
-      if (visibility === 'private') {
-        return link.user_id === user.id;
-      }
-      return true;
-    });
+    // Same rule GodsEye uses: managers see everything but private links,
+    // others see company links, their teams', their projects' and their own.
+    const visibleLinks = (links || []).filter((link: any) =>
+      canUserAccessDocument(
+        {
+          workspace_id: link.workspace_id,
+          owner_id: link.user_id,
+          visibility: link.visibility || 'company',
+          department_id: link.department_id || null,
+          project_id: link.project_id || null,
+        },
+        workspaceId,
+        user.id,
+        ctx
+      )
+    );
+    const userDeptIds = ctx.userDeptIds;
+    const userProjIds = ctx.userProjIds;
+    const isAdmin = ctx.isCeo;
 
     return NextResponse.json({
       connected,
@@ -142,11 +129,18 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const workspaceId: string = body.workspaceId || 'default';
+    const workspaceId: string = String(body.workspaceId || '');
     const items = Array.isArray(body.items) ? body.items : [];
 
+    if (!UUID_REGEX.test(workspaceId)) {
+      return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 });
+    }
     if (items.length === 0) {
       return NextResponse.json({ error: 'No items provided.' }, { status: 400 });
+    }
+    const ctx = await getUserWorkspaceAccessContext(workspaceId, user.id);
+    if (!ctx.isMember) {
+      return NextResponse.json({ error: 'You are not a member of this workspace.' }, { status: 403 });
     }
 
     const saved = [];
@@ -156,9 +150,15 @@ export async function POST(request: NextRequest) {
         item.mimeType === 'application/vnd.google-apps.folder';
 
       const scope = item.scope || (item.departmentId ? 'team' : item.projectId ? 'project' : 'company');
-      const visibility = item.visibility || (scope === 'company' ? 'company' : scope === 'team' ? 'team' : scope === 'project' ? 'project' : 'company');
-      const departmentId = item.departmentId || null;
-      const projectId = item.projectId || null;
+      const checked = validateDocumentScope(ctx, {
+        visibility: item.visibility || (scope === 'team' ? 'team' : scope === 'project' ? 'project' : 'company'),
+        departmentId: item.departmentId,
+        projectId: item.projectId,
+      });
+      if ('error' in checked) {
+        return NextResponse.json({ error: checked.error }, { status: 403 });
+      }
+      const { visibility, departmentId, projectId } = checked;
       const uploaderName = item.uploaderName || user.email?.split('@')[0] || 'User';
 
       const basePayload: any = {
@@ -190,7 +190,11 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
 
       if (existing) {
-        // Update scope/visibility/department/project if provided
+        // Someone else's link stays as they set it; only they or a manager can change it.
+        if (existing.user_id !== user.id && !ctx.isCeo) {
+          saved.push(existing);
+          continue;
+        }
         const { data: updated } = await supabaseAdmin
           .from('google_drive_links')
           .update({
@@ -203,6 +207,7 @@ export async function POST(request: NextRequest) {
           .eq('id', existing.id)
           .select('*')
           .single();
+        if (updated) await syncIndexedDocumentScope(updated);
         saved.push(updated || existing);
       } else {
         // Try insert with hierarchy & visibility columns first, fallback if columns not yet migrated
@@ -270,11 +275,38 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Missing link id' }, { status: 400 });
     }
 
+    const { data: link, error: linkErr } = await supabaseAdmin
+      .from('google_drive_links')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (linkErr) throw linkErr;
+    if (!link) {
+      return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
+    }
+
+    const ctx = await getUserWorkspaceAccessContext(String(link.workspace_id), user.id);
+    if (!ctx.isMember || (link.user_id !== user.id && !ctx.isCeo)) {
+      return NextResponse.json(
+        { error: 'Only the person who added this document can change it.' },
+        { status: 403 }
+      );
+    }
+
+    const checked = validateDocumentScope(ctx, {
+      visibility: visibility !== undefined ? visibility : link.visibility,
+      departmentId: departmentId !== undefined ? departmentId : link.department_id,
+      projectId: projectId !== undefined ? projectId : link.project_id,
+    });
+    if ('error' in checked) {
+      return NextResponse.json({ error: checked.error }, { status: 403 });
+    }
+
     const updates: any = {};
     if (scope !== undefined) updates.scope = scope;
-    if (visibility !== undefined) updates.visibility = visibility;
-    if (departmentId !== undefined) updates.department_id = departmentId;
-    if (projectId !== undefined) updates.project_id = projectId;
+    if (visibility !== undefined) updates.visibility = checked.visibility;
+    if (departmentId !== undefined) updates.department_id = checked.departmentId;
+    if (projectId !== undefined) updates.project_id = checked.projectId;
     if (name !== undefined) updates.name = name;
 
     const { data, error } = await supabaseAdmin
@@ -285,6 +317,7 @@ export async function PATCH(request: NextRequest) {
       .single();
 
     if (error) throw error;
+    await syncIndexedDocumentScope(data);
     return NextResponse.json({ link: data });
   } catch (err: any) {
     console.error('[google-drive/status PATCH] Error:', err);

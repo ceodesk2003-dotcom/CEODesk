@@ -52,7 +52,7 @@ const PINGS: { from: string; text: string; time: string }[] = [
 const BENEFITS: { title: string; body: string }[] = [
   {
     title: 'Know what’s going on without a meeting.',
-    body: 'Every morning, one page shows what got done, what’s stuck and what needs you.',
+    body: 'The meeting you used to hold every morning is already written down.',
   },
   {
     title: 'Find anything without asking anyone.',
@@ -356,10 +356,10 @@ export default function Landing() {
       <main className={styles.main}>
         {/* 1. Once upon a time: a world they recognise */}
         <header>
-          <h1 className={styles.headline}>Everyone is busy. Nothing is moving.</h1>
+          <h1 className={styles.headline}>Your team loses a day every week waiting on answers.</h1>
           <p className={styles.lede}>
-            For companies whose people lose hours every day to waiting for replies, searching for files and chasing
-            updates.
+            Who’s on this? Is it done? Where’s the file? Every question stops two people: the one asking and the one who
+            knows.
           </p>
           <Pings />
         </header>
@@ -372,7 +372,8 @@ export default function Landing() {
           <Days />
           <p className={styles.story}>
             None of it feels like much. A reply here, a file there, one more update.{' '}
-            <span className={styles.bright}>Added up, it’s half the day.</span>
+            <span className={styles.bright}>Added up, it’s half the day.</span> You can always raise more money. Nobody
+            can sell you back those hours.
           </p>
           <div className={styles.proof}>
             <p className={styles.proofNumber}>25%</p>
@@ -407,7 +408,8 @@ export default function Landing() {
             CEODesk is the operating system for your company.
           </h2>
           <p className={styles.story}>
-            One place where everyone sees what’s done, what’s stuck and what’s next, without waiting for anyone.
+            Between a plan and the work sit a hundred small delays. CEODesk clears them out of the way, so plans turn into
+            work, not into more meetings.
           </p>
           <Days withCeodesk />
 
@@ -449,8 +451,8 @@ export default function Landing() {
             Keep work moving.
           </h2>
           <p className={styles.story}>
-            Everyone knows what’s done, what’s stuck and what’s next. Nobody waits on anybody. Every hour goes to the
-            work.
+            Your team didn’t join to send reminders. They joined to build something.{' '}
+            <span className={styles.bright}>They deserve a product as good as they are.</span>
           </p>
         </section>
 
@@ -474,7 +476,6 @@ export default function Landing() {
           <p className={styles.identity}>
             For companies that are focused, relentless, and would rather be doing.
           </p>
-          <p className={styles.moat}>How fast you act is the one thing no one can copy. Let’s fight slowness together.</p>
 
           <button type="button" className={styles.big} onClick={signUp}>
             Get started

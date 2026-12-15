@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  getDepartments,
   getAllUsersInWorkspace,
+  subscribeToWorkspacePeople,
   subscribeToWorkspaceProjects,
   subscribeToWorkspaceIssues,
   subscribeToWorkspaceInvitations,
@@ -14,7 +14,7 @@ import { useToast } from '../../../contexts/ToastContext';
 /**
  * Loads everything the workspace shell shows: teams, members, projects, issues
  * and pending invitations. Shows cached data instantly, then refreshes it, and
- * keeps projects/issues/invitations live.
+ * keeps teams/members/projects/issues/invitations live.
  *
  * Switching workspace discards answers that arrive for the previous one, so a
  * slow request can't fill the new workspace with the old workspace's data.
@@ -26,6 +26,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
   const [members, setMembers] = useState<any[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [projects, setProjects] = useState<any[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(true);
   const [issues, setIssues] = useState<any[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(true);
   // False while the list still comes from the saved copy; true once the live list arrives.
@@ -42,31 +43,44 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       setDepartments(cached.departments);
       setLoadingDepartments(false);
     }
-    getDepartments(workspaceId)
-      .then((depts) => {
-        if (!current) return;
-        const list = depts || [];
-        if (list.length > 0) setWorkspaceCacheField(workspaceId, 'departments', list);
-        setDepartments(list);
-      })
-      .catch((err) => current && toast.error(err, "Couldn't load your teams."))
-      .finally(() => current && setLoadingDepartments(false));
-
     if (cached.members && cached.members.length > 0) {
       setMembers(cached.members);
       setLoadingMembers(false);
     }
-    getAllUsersInWorkspace(workspaceId)
-      .then((users) => {
+    // Teams and people stay live, so someone added, removed or moved shows up
+    // in every open session without a reload.
+    const unsubPeople = subscribeToWorkspacePeople(
+      workspaceId,
+      (users) => {
         if (!current) return;
         const list = users || [];
         if (list.length > 0) setWorkspaceCacheField(workspaceId, 'members', list);
         setMembers(list);
-      })
-      .catch((err) => current && toast.error(err, "Couldn't load workspace members."))
-      .finally(() => current && setLoadingMembers(false));
+        setLoadingMembers(false);
+      },
+      (depts) => {
+        if (!current) return;
+        const list = depts || [];
+        if (list.length > 0) setWorkspaceCacheField(workspaceId, 'departments', list);
+        setDepartments(list);
+        setLoadingDepartments(false);
+      },
+      (what, err) => {
+        if (!current) return;
+        if (what === 'members') {
+          toast.error(err, "Couldn't load workspace members.");
+          setLoadingMembers(false);
+        } else {
+          toast.error(err, "Couldn't load your teams.");
+          setLoadingDepartments(false);
+        }
+      }
+    );
 
-    if (cached.projects) setProjects(cached.projects);
+    if (cached.projects) {
+      setProjects(cached.projects);
+      setLoadingProjects(false);
+    }
     if (cached.issues) {
       setIssues(cached.issues);
       setLoadingIssues(false);
@@ -77,6 +91,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       const list = projs || [];
       setWorkspaceCacheField(workspaceId, 'projects', list);
       setProjects(list);
+      setLoadingProjects(false);
     });
     const unsubIssues = subscribeToWorkspaceIssues(workspaceId, (iss) => {
       const list = iss || [];
@@ -96,6 +111,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       unsubProjects?.();
       unsubIssues?.();
       unsubInvites?.();
+      unsubPeople?.();
     };
   }, [workspaceId, toast]);
 
@@ -127,6 +143,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
     setMembers,
     loadingMembers,
     projects,
+    loadingProjects,
     issues,
     loadingIssues,
     issuesFresh,

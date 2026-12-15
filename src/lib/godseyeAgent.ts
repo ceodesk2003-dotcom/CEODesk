@@ -3,21 +3,36 @@ import Fuse from 'fuse.js';
 import { StateGraph, START, END } from '@langchain/langgraph';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { HumanMessage } from '@langchain/core/messages';
-import { getGeminiChatModel } from './ai/gemini';
+import { generateEmbedding, getGeminiChatModel } from './ai/gemini';
 import {
   getUserWorkspaceAccessContext,
   retrieveDocuments,
   RetrievedDocumentChunk,
+  WorkspaceAccessContext,
 } from './ai/retrieveDocuments';
 import {
   retrieveHybridConversationMemory,
   HybridMemoryResult,
 } from './ai/retrieveMemory';
 import { logAiUsage } from './ai/memoryWorker';
-import { DEFAULT_TIMEZONE, formatTimestampInTimezone } from './ai/timezone';
+import { DEFAULT_TIMEZONE, formatTimestampInTimezone, getUserTimezone } from './ai/timezone';
 import { dateInTimeZone, isOnLocalDate } from './dates';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY2 || process.env.GEMINI_API_KEY;
+
+/**
+ * Same model and settings as before; only failure handling changes: a failed
+ * call is retried at most twice (LangChain's default is six, so one question
+ * could be billed seven times and hang for minutes during an outage).
+ */
+function chatModel(temperature: number) {
+  return new ChatGoogleGenerativeAI({
+    apiKey: GEMINI_API_KEY,
+    model: getGeminiChatModel(),
+    temperature,
+    maxRetries: 2,
+  });
+}
 
 const SUMMARIZATION_PROMPT = `
 You are GodsEye, an executive assistant AI for CEODesk. Write clean, minimal, jargon-free summaries.
@@ -40,12 +55,20 @@ STYLE & CLARITY RULES:
 4. Do NOT repeat inline "(Source, Date, Time)" citations on every bullet—clickable source cards appear right below your reply. Only include exact dates/times inline when the user asks "when" something happened or when a deadline matters.
 
 ACCURACY RULES:
-5. Never guess or invent names, messages, timestamps, or facts not present in the retrieved context.
-6. If something is missing from the retrieved data, state that briefly and clearly.
-7. Never add closing filler ("Is there anything else I can help you with?") or AI signatures.
+5. Use only the records below: LIVE TASKS, team summaries, conversation memory and documents. Earlier GodsEye answers in the conversation history are not records. They can be out of date or wrong, so never repeat a fact from them that the records don't support.
+6. LIVE TASKS is the current truth for tasks: key, type, status, severity, owner, team, project and due date. Name a task's owner only as written there. "No owner" means nobody owns it.
+7. Never invent decisions, reasons, dates, numbers or people. A task's title is not a decision and not a reason. If the records don't answer the question, say so plainly first (for example: "I don't find any decision about the TV ad."). You may then mention a related record, marked clearly as related, not as the answer.
+8. For questions about errors, risks or urgent work, check LIVE TASKS for errors and their severity, blocked tasks and overdue due dates.
+9. Tasks are activity. If LIVE TASKS has tasks for a team, never say that the team had no activity or no updates. If there are no messages or reports, say that, and then give the tasks.
+10. A person is "at risk" or "blocked" only if they sent an end-of-day report with that mood. Describe a risky task (a critical error, a blocked or overdue task) as a task risk, with its owner. Never say that its owner is at risk.
+11. Never add closing filler ("Is there anything else I can help you with?") or AI signatures.
 `;
 
-async function getAccessibleDepartments(workspaceId: string, userId?: string) {
+async function getAccessibleDepartments(
+  workspaceId: string,
+  userId?: string,
+  knownCtx?: WorkspaceAccessContext | null
+) {
   if (!workspaceId) return [];
   try {
     const [{ data, error }, accessCtx] = await Promise.all([
@@ -53,7 +76,11 @@ async function getAccessibleDepartments(workspaceId: string, userId?: string) {
         .from('departments')
         .select('id, name, workspace_id')
         .eq('workspace_id', workspaceId),
-      userId ? getUserWorkspaceAccessContext(workspaceId, userId) : Promise.resolve(null),
+      knownCtx
+        ? Promise.resolve(knownCtx)
+        : userId
+        ? getUserWorkspaceAccessContext(workspaceId, userId)
+        : Promise.resolve(null),
     ]);
     if (error) throw error;
     const allDepts = data || [];
@@ -67,10 +94,8 @@ async function getAccessibleDepartments(workspaceId: string, userId?: string) {
   }
 }
 
-async function findDepartmentByName(departmentName: string, workspaceId: string, userId?: string) {
-  if (!workspaceId) return null;
+function findDepartmentByName(departmentName: string, depts: any[]) {
   try {
-    const depts = await getAccessibleDepartments(workspaceId, userId);
     if (!depts.length) return null;
     const fuse = new Fuse(depts, { keys: ['name'], threshold: 0.3, includeScore: true });
     const results = fuse.search(departmentName);
@@ -89,11 +114,11 @@ async function retrieveChatsFromDB(
   date: string,
   workspaceId: string,
   timeZone: string,
-  userId?: string
+  depts: any[]
 ) {
   if (!workspaceId) return [];
   try {
-    const dept: any = await findDepartmentByName(departmentName, workspaceId, userId);
+    const dept: any = findDepartmentByName(departmentName, depts);
     if (!dept) return [];
     const { data, error } = await supabase
       .from('chat_messages')
@@ -115,15 +140,110 @@ async function retrieveChatsFromDB(
   }
 }
 
+/** Names for people, by id. profiles has first_name and last_name (there is no name column). */
+async function loadPersonNames(ids: string[]): Promise<Record<string, string>> {
+  const names: Record<string, string> = {};
+  if (!ids.length) return names;
+  const { data: people, error } = await supabase.from('profiles').select('id, first_name, last_name, email').in('id', ids);
+  if (error) console.warn('[GodsEye] names not loaded:', error.message);
+  for (const p of people || []) {
+    names[p.id] = [p.first_name, p.last_name].filter(Boolean).join(' ').trim() || p.email || 'Someone';
+  }
+  return names;
+}
+
+// The words the app shows for each status.
 const STATUS_WORDS: Record<string, string> = {
-  backlog: 'backlog',
-  todo: 'to do',
-  in_progress: 'in progress',
-  blocked: 'blocked',
-  in_review: 'in review',
-  done: 'done',
-  canceled: 'canceled',
+  backlog: 'Backlog',
+  todo: 'Pending',
+  in_progress: 'In Progress',
+  blocked: 'Blocked',
+  in_review: 'In Review',
+  done: 'Finished',
+  canceled: 'Canceled',
 };
+
+const TYPE_WORDS: Record<string, string> = { feature: 'task', bug: 'error', todo: 'todo' };
+
+/**
+ * The tasks this person can see right now, by the same rule as the database
+ * (issues RLS): managers see every task; others see their teams' and projects'
+ * tasks and the ones they own or created. Open tasks, plus tasks finished in
+ * the last 7 days. GodsEye gets these on every question, however it is worded,
+ * so it never answers about work it wasn't shown.
+ */
+async function retrieveLiveTasks(
+  workspaceId: string,
+  userId: string,
+  ctx: WorkspaceAccessContext | null,
+  timeZone: string
+): Promise<string[]> {
+  if (!workspaceId || !userId || !ctx?.isMember) return [];
+  try {
+    const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    const [{ data: rows, error }, { data: depts }, { data: projects }] = await Promise.all([
+      supabase
+        .from('issues')
+        .select('id, issue_key, title, issue_type, status, priority, severity, department_id, project_id, assignee_id, reporter_id, due_date, completed_at, updated_at')
+        .eq('workspace_id', workspaceId)
+        .or(`status.not.in.(done,canceled),completed_at.gte."${weekAgo}"`)
+        .order('updated_at', { ascending: false })
+        .limit(400),
+      supabase.from('departments').select('id, name').eq('workspace_id', workspaceId),
+      supabase.from('projects').select('id, name').eq('workspace_id', workspaceId),
+    ]);
+    if (error) throw error;
+
+    const visible = (rows || []).filter(
+      (i: any) =>
+        ctx.isCeo ||
+        (i.department_id && ctx.userDeptIds.has(String(i.department_id))) ||
+        (i.project_id && ctx.userProjIds.has(String(i.project_id))) ||
+        i.assignee_id === userId ||
+        i.reporter_id === userId
+    );
+    if (!visible.length) return [];
+
+    const personIds = Array.from(new Set(visible.map((i: any) => i.assignee_id).filter(Boolean)));
+    const names: Record<string, string> = {};
+    if (personIds.length) {
+      Object.assign(names, await loadPersonNames(personIds as string[]));
+    }
+    const deptName: Record<string, string> = {};
+    (depts || []).forEach((d: any) => (deptName[d.id] = d.name));
+    const projName: Record<string, string> = {};
+    (projects || []).forEach((p: any) => (projName[p.id] = p.name));
+    const today = dateInTimeZone(new Date(), timeZone);
+
+    // Open work first (most urgent at the top), then recently finished.
+    const rank = (i: any) => (['done', 'canceled'].includes(i.status) ? 1 : 0);
+    visible.sort((a: any, b: any) => rank(a) - rank(b));
+
+    return visible.slice(0, 150).map((i: any) => {
+      const parts = [
+        `${i.issue_key || 'Task'} "${i.title}"`,
+        `type ${TYPE_WORDS[i.issue_type] || i.issue_type || 'task'}`,
+        `status ${STATUS_WORDS[i.status] || i.status}`,
+        i.issue_type === 'bug' && i.severity ? `severity ${i.severity}` : `priority ${i.priority || 'none'}`,
+        `owner ${i.assignee_id ? names[i.assignee_id] || 'Someone' : 'No owner'}`,
+        `team ${i.department_id ? deptName[i.department_id] || 'a team' : 'none'}`,
+      ];
+      if (i.project_id) parts.push(`project ${projName[i.project_id] || 'a project'}`);
+      if (i.due_date) parts.push(`due ${i.due_date}${i.due_date < today && !['done', 'canceled'].includes(i.status) ? ' (overdue)' : ''}`);
+      if (i.status === 'done' && i.completed_at) parts.push(`finished ${dateInTimeZone(new Date(i.completed_at), timeZone)}`);
+      return `- ${parts.join(', ')}`;
+    });
+  } catch (error: any) {
+    console.error('[retrieveLiveTasks] Error:', error.message || error);
+    return [];
+  }
+}
+
+function formatLiveTasksForPrompt(lines: string[] | null | undefined): string {
+  return lines && lines.length
+    ? lines.join('\n')
+    : 'No open or recently finished tasks that this person can see.';
+}
 
 /**
  * Work for one team on one local calendar day: tasks finished that day, tasks
@@ -133,12 +253,12 @@ async function retrieveTasksFromDB(
   departmentName: string,
   date: string,
   workspaceId: string,
-  userId?: string,
+  depts: any[],
   timeZone: string = DEFAULT_TIMEZONE
 ) {
   if (!workspaceId) return [];
   try {
-    const dept: any = await findDepartmentByName(departmentName, workspaceId, userId);
+    const dept: any = findDepartmentByName(departmentName, depts);
     if (!dept) return [];
 
     const [issuesRes, reportsRes] = await Promise.all([
@@ -166,8 +286,7 @@ async function retrieveTasksFromDB(
     );
     const names: Record<string, string> = {};
     if (personIds.length) {
-      const { data: people } = await supabase.from('profiles').select('id, name').in('id', personIds);
-      for (const p of people || []) names[p.id] = p.name || 'Someone';
+      Object.assign(names, await loadPersonNames(personIds));
     }
     const who = (id?: string | null) => (id ? names[id] || 'Someone' : 'No owner');
 
@@ -204,7 +323,9 @@ async function getRecentChatHistory(workspaceId: string, userId: string) {
       .eq('workspace_id', workspaceId)
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
-      .limit(20);
+      // Enough for a follow-up question ("and who owns it?"). Older answers are
+      // left out: they are not records and can carry an old mistake forward.
+      .limit(6);
 
     if (error) throw error;
 
@@ -320,6 +441,9 @@ const agentState = {
   final_response: { value: null },
   error_message: { value: null },
   history_available: { value: null },
+  access_ctx: { value: null },
+  accessible_depts: { value: null },
+  live_tasks: { value: null },
 };
 
 async function get_chat_history_node(state: any) {
@@ -340,12 +464,24 @@ async function retrieve_context_node(state: any) {
     return { retrieved_docs: [], retrieved_memory: null };
   }
 
-  const [docs, memory] = await Promise.all([
+  // One access check and one embedding of the question, shared by both
+  // searches (each used to make its own; the results are identical).
+  const accessCtx = await getUserWorkspaceAccessContext(state.workspace_id, state.user_id);
+  const queryVector = generateEmbedding(state.ceo_query, 'RETRIEVAL_QUERY');
+  queryVector.catch(() => {}); // each search handles a failed embedding itself
+
+  const tasksPromise = getUserTimezone(state.user_id)
+    .catch(() => DEFAULT_TIMEZONE)
+    .then((tz) => retrieveLiveTasks(state.workspace_id, state.user_id, accessCtx, tz));
+
+  const [docs, memory, liveTasks] = await Promise.all([
     retrieveDocuments({
       question: state.ceo_query,
       workspaceId: state.workspace_id,
       userId: state.user_id,
       topK: 5,
+      accessCtx,
+      queryVector,
     }).catch((err) => {
       console.warn('[GodsEye retrieveDocuments] skipped:', err?.message || err);
       return [] as RetrievedDocumentChunk[];
@@ -355,13 +491,16 @@ async function retrieve_context_node(state: any) {
       workspaceId: state.workspace_id,
       userId: state.user_id,
       topK: 6,
+      accessCtx,
+      queryVector,
     }).catch((err) => {
       console.warn('[GodsEye retrieveHybridConversationMemory] skipped:', err?.message || err);
       return null;
     }),
+    tasksPromise,
   ]);
 
-  return { retrieved_docs: docs, retrieved_memory: memory };
+  return { retrieved_docs: docs, retrieved_memory: memory, access_ctx: accessCtx, live_tasks: liveTasks };
 }
 
 async function determine_query_type_node(state: any) {
@@ -393,8 +532,11 @@ async function conversational_response_node(state: any) {
 CURRENT TIME (UTC): ${new Date().toISOString()}
 USER TIMEZONE: ${retrievedMemory?.timeZone || DEFAULT_TIMEZONE}
 
-CONVERSATION HISTORY:
+CONVERSATION HISTORY (earlier answers are not records; see rule 5):
 ${formattedHistory}
+
+LIVE TASKS (current, from the task list):
+${formatLiveTasksForPrompt(state.live_tasks)}
 
 COMPANY CONVERSATION MEMORY (Hybrid Supabase SQL + Zilliz Semantic):
 ${memoryContext}
@@ -406,16 +548,12 @@ CURRENT QUERY:
 CEO: ${query}`;
 
     const modelName = getGeminiChatModel();
-    const llm = new ChatGoogleGenerativeAI({
-      apiKey: GEMINI_API_KEY,
-      model: modelName,
-      temperature: 0.25,
-    });
-    const resp = await llm.invoke([new HumanMessage(prompt)]);
+    const resp = await chatModel(0.25).invoke([new HumanMessage(prompt)]);
 
     if (state.workspace_id) {
       await logAiUsage({
         workspaceId: state.workspace_id,
+        userId: state.user_id,
         operationType: 'chat_answer',
         modelName,
         inputTokens: Math.ceil(prompt.length / 4),
@@ -425,43 +563,40 @@ CEO: ${query}`;
     const response = (resp.content as any).toString().trim();
     return { final_response: response, error_message: null };
   } catch (error: any) {
-    return {
-      final_response:
-        "I'm sorry, I couldn't process your request properly. Please try again with a different question.",
-      error_message: error.message,
-    };
+    // A failure is reported as an error, never as an answer: answers are saved
+    // to the chat history and read back as context for later questions.
+    throw new GodsEyeAnswerError(error?.message || 'Answer failed');
   }
 }
 
 async function parse_query_node(state: any) {
   try {
     const query = state.ceo_query;
-    const depts = await getAccessibleDepartments(state.workspace_id, state.user_id);
+    const depts = await getAccessibleDepartments(state.workspace_id, state.user_id, state.access_ctx);
     const deptNames = depts.map((d: any) => d.name);
     if (!deptNames.length) {
-      return { parsed_departments: [], parsed_date: parseDate(query), error_message: null };
+      return { parsed_departments: [], parsed_date: parseDate(query), accessible_depts: depts, error_message: null };
     }
-    const llm = new ChatGoogleGenerativeAI({
-      apiKey: GEMINI_API_KEY,
-      model: getGeminiChatModel(),
-      temperature: 0.2,
+    // The teams named in the question, else every team this person can see.
+    // (This used to be a separate AI call; a plain name match is faster, free,
+    // and can't pick a team that wasn't asked about.)
+    const lowerQuery = String(query || '').toLowerCase();
+    const wordsOf = (n: string) => String(n || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    // A word that appears in more than one team name ("test" in "TEST Sales"
+    // and "TEST Engineering") doesn't point to one team, so it doesn't count.
+    const wordUse: Record<string, number> = {};
+    deptNames.forEach((n: string) => new Set(wordsOf(n)).forEach((w) => (wordUse[w] = (wordUse[w] || 0) + 1)));
+    const queryWords = new Set(wordsOf(lowerQuery));
+    const fullMatches = deptNames.filter((n: string) => {
+      const name = String(n || '').toLowerCase().trim();
+      return Boolean(name) && lowerQuery.includes(name);
     });
-    const prompt = `You are an expert. CEO asks: "${query}". Available departments: ${deptNames.join(', ')}. Return a JSON array of mentioned departments or ["all"].`;
-    const resp = await llm.invoke([new HumanMessage(prompt)]);
-    let parsed: any;
-    try {
-      parsed = JSON.parse(
-        (resp.content as any).toString().trim().replace(/```json|```/g, '')
-      );
-    } catch {
-      parsed = ['all'];
-    }
+    const named = fullMatches.length
+      ? fullMatches
+      : deptNames.filter((n: string) => wordsOf(n).some((w) => wordUse[w] === 1 && queryWords.has(w)));
     const date = parseDate(query);
-    let chosen = parsed.includes('all')
-      ? deptNames
-      : parsed.filter((d: any) => deptNames.includes(d));
-    if (!chosen.length) chosen = deptNames;
-    return { parsed_departments: chosen, parsed_date: date, error_message: null };
+    const chosen = named.length ? named : deptNames;
+    return { parsed_departments: chosen, parsed_date: date, accessible_depts: depts, error_message: null };
   } catch (error: any) {
     return { parsed_departments: null, parsed_date: null, error_message: error.message };
   }
@@ -469,24 +604,31 @@ async function parse_query_node(state: any) {
 
 async function retrieve_data_node(state: any) {
   try {
-    const { parsed_departments, parsed_date, workspace_id, user_id, retrieved_memory } = state;
+    const { parsed_departments, workspace_id, retrieved_memory, ceo_query } = state;
     if (!parsed_departments) throw new Error('No departments parsed');
     const tz = retrieved_memory?.timeZone || DEFAULT_TIMEZONE;
-    const targetDate = retrieved_memory?.resolvedRange
-      ? retrieved_memory.resolvedRange.startIso.slice(0, 10)
-      : parsed_date;
-    // Tasks and EOD reports use the person's calendar day (startIso is that day's
-    // midnight expressed in UTC, so its UTC date can be the day before).
+    const depts = state.accessible_depts || [];
+    // Everything uses the person's own calendar day: chat date keys, tasks and
+    // EOD reports are all stored by local day. (startIso is that day's midnight
+    // expressed in UTC, so its UTC date can be the day before; and "today" in
+    // UTC is still yesterday in India before 05:30.)
+    const explicitDate = ceo_query.match(/\d{4}-\d{2}-\d{2}/)?.[0];
     const localTarget = retrieved_memory?.resolvedRange
       ? dateInTimeZone(new Date(retrieved_memory.resolvedRange.startIso), tz)
-      : parsed_date;
+      : explicitDate || dateInTimeZone(new Date(), tz);
     const chatLogs: Record<string, any> = {};
     const taskData: Record<string, any> = {};
-    for (const dept of parsed_departments) {
-      chatLogs[dept] = await retrieveChatsFromDB(dept, targetDate, workspace_id, tz, user_id);
-      taskData[dept] = await retrieveTasksFromDB(dept, localTarget, workspace_id, user_id, tz);
-    }
-    return { chat_logs: chatLogs, task_data: taskData, error_message: null };
+    await Promise.all(
+      parsed_departments.map(async (dept: string) => {
+        const [chats, tasks] = await Promise.all([
+          retrieveChatsFromDB(dept, localTarget, workspace_id, tz, depts),
+          retrieveTasksFromDB(dept, localTarget, workspace_id, depts, tz),
+        ]);
+        chatLogs[dept] = chats;
+        taskData[dept] = tasks;
+      })
+    );
+    return { chat_logs: chatLogs, task_data: taskData, parsed_date: localTarget, error_message: null };
   } catch (error: any) {
     return { chat_logs: null, task_data: null, error_message: error.message };
   }
@@ -496,12 +638,14 @@ async function summarize_data_node(state: any) {
   try {
     const { chat_logs, task_data, parsed_date, ceo_query } = state;
     const summaries: Record<string, string> = {};
-    for (const dept in chat_logs) {
+    // Same prompt per team as before; the teams are summarised side by side
+    // instead of one after another.
+    await Promise.all(Object.keys(chat_logs).map(async (dept) => {
       const logs = chat_logs[dept];
       const tasks = task_data[dept];
       if (!logs.length && !tasks.length) {
         summaries[dept] = 'No chat activity or tasks recorded for this date.';
-        continue;
+        return;
       }
       const prompt = `${SUMMARIZATION_PROMPT}
 CEO query: "${ceo_query}"
@@ -514,17 +658,24 @@ ${logs.length ? logs.join('\n') : 'No chat activity recorded for this day.'}
 TASKS AND EOD REPORTS:
 ${tasks.length ? tasks.join('\n') : 'No tasks or EOD reports recorded for this day.'}`;
 
-      const llm = new ChatGoogleGenerativeAI({
-        apiKey: GEMINI_API_KEY,
-        model: getGeminiChatModel(),
-        temperature: 0.3,
-      });
-      const resp = await llm.invoke([new HumanMessage(prompt)]);
+      const resp = await chatModel(0.3).invoke([new HumanMessage(prompt)]);
+      if (state.workspace_id) {
+        await logAiUsage({
+          workspaceId: state.workspace_id,
+          userId: state.user_id,
+          operationType: 'chat_summary',
+          modelName: getGeminiChatModel(),
+          inputTokens: Math.ceil(prompt.length / 4),
+        }).catch(() => {});
+      }
       summaries[dept] =
         (resp.content as any).toString().trim() ||
         'No significant activity or tasks recorded for this department.';
-    }
-    return { llm_summary: summaries, error_message: null };
+    }));
+    // Keep the teams in the order they were asked about.
+    const ordered: Record<string, string> = {};
+    for (const dept of Object.keys(chat_logs)) ordered[dept] = summaries[dept];
+    return { llm_summary: ordered, error_message: null };
   } catch (error: any) {
     return { llm_summary: null, error_message: error.message };
   }
@@ -544,6 +695,9 @@ USER TIMEZONE: ${retrieved_memory?.timeZone || DEFAULT_TIMEZONE}
 
 CEO: ${ceo_query}
 
+LIVE TASKS (current, from the task list):
+${formatLiveTasksForPrompt(state.live_tasks)}
+
 DEPARTMENT SUMMARIES FOR ${formattedDate}:
 ${Object.entries(llm_summary || {}).map(([dept, summary]) => `${dept}: ${summary}`).join('\n\n') || 'No department updates found.'}
 
@@ -554,16 +708,12 @@ RETRIEVED COMPANY DOCUMENTS (from Zilliz + Supabase):
 ${docsContext}`;
 
     const modelName = getGeminiChatModel();
-    const llm = new ChatGoogleGenerativeAI({
-      apiKey: GEMINI_API_KEY,
-      model: modelName,
-      temperature: 0.3,
-    });
-    const resp = await llm.invoke([new HumanMessage(prompt)]);
+    const resp = await chatModel(0.3).invoke([new HumanMessage(prompt)]);
 
     if (state.workspace_id) {
       await logAiUsage({
         workspaceId: state.workspace_id,
+        userId: state.user_id,
         operationType: 'chat_answer',
         modelName,
         inputTokens: Math.ceil(prompt.length / 4),
@@ -573,15 +723,20 @@ ${docsContext}`;
     const response = (resp.content as any).toString().trim();
     return { final_response: response };
   } catch (error: any) {
-    return { final_response: `Error formatting response: ${error.message}` };
+    throw new GodsEyeAnswerError(error?.message || 'Answer failed');
   }
 }
 
-async function handle_error_node(state: any) {
-  const msg = state.error_message || 'Unknown error';
-  return {
-    final_response: `I'm sorry, I ran into a technical issue while processing your request. Error: ${msg}\n\nIs there anything else I can help you with?\n\n*Generated by GodsEye, an AI assistant built and trained by CEODesk.*`,
-  };
+async function handle_error_node(state: any): Promise<never> {
+  throw new GodsEyeAnswerError(state.error_message || 'Unknown error');
+}
+
+/** Raised when GodsEye couldn't produce an answer; the API turns it into an error response. */
+export class GodsEyeAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GodsEyeAnswerError';
+  }
 }
 
 let compiledGraph: any = null;

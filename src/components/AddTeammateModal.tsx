@@ -112,9 +112,23 @@ export default function AddTeammateModal({ open, onClose }: Props) {
   };
 
   const count = invite.filledCount;
+  // A team lead's invite needs a team for each person; Send stays off until then.
+  const missingTeam = !isManager && invite.rows.some((r) => r.email.trim() && r.departmentIds.length === 0);
 
   return (
-    <Modal open={open} onClose={() => !invite.sending && onClose()}>
+    <Modal
+      open={open}
+      onClose={(_e, reason) => {
+        if (invite.sending) return;
+        // Escape in an open dropdown (role, team) closes only that dropdown,
+        // not the whole window with everything typed so far.
+        if (reason === 'escapeKeyDown' && typeof document !== 'undefined') {
+          const el = document.activeElement as HTMLElement | null;
+          if (el && (el.getAttribute('aria-expanded') === 'true' || el.closest('[role="listbox"]'))) return;
+        }
+        onClose();
+      }}
+    >
       <ModalDialog
         aria-labelledby="invite-teammates-title"
         sx={{
@@ -154,6 +168,7 @@ export default function AddTeammateModal({ open, onClose }: Props) {
               loading={departmentsLoading}
               roleOptions={roleOptions}
               departments={departments}
+              teamRequired={!isManager}
               onUpdate={invite.updateRow}
               onAdd={invite.addRow}
               onRemove={invite.removeRow}
@@ -197,7 +212,7 @@ export default function AddTeammateModal({ open, onClose }: Props) {
             )}
 
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', pt: 1 }}>
-              <Button type="submit" size="sm" loading={invite.sending} disabled={count === 0} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+              <Button type="submit" size="sm" loading={invite.sending} disabled={count === 0 || missingTeam} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
                 {count > 1 ? `Send ${count} invites` : 'Send invite'}
               </Button>
             </Box>

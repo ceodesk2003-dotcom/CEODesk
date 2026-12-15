@@ -2,6 +2,7 @@
 
 import { supabase } from './supabaseClient';
 import { localDate, resolveTimeZone } from './dates';
+import { uniqueTopic } from './realtimeTopic';
 
 // Helper to format Date into YYYY-MM-DD
 export const getTodayDateKey = () => new Date().toISOString().split('T')[0];
@@ -33,30 +34,64 @@ export async function signInWithGoogle() {
  * reloads in a row, and their responses can arrive out of order; without this a
  * slow, older response could overwrite newer data (or data for another screen).
  */
-function latestOnly<T>(
+/**
+ * Loads data for a live subscription and delivers only fresh results.
+ *
+ * The first call loads straight away. After that, calls (one per realtime
+ * event) are coalesced: events within 150 ms become one reload, and while a
+ * reload is running further events queue at most one more. A burst of 50
+ * edits therefore costs two reloads instead of fifty, with the same result.
+ */
+export function latestOnly<T>(
   load: () => Promise<T>,
   deliver: (data: T) => void,
   label: string,
   onError?: (err: unknown) => void
 ) {
   let active = true;
-  let latest = 0;
-  const run = async () => {
-    const requestId = ++latest;
+  let started = false;
+  let inFlight = false;
+  let queued = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const exec = async () => {
+    inFlight = true;
+    queued = false;
     try {
       const data = await load();
-      if (active && requestId === latest) deliver(data);
+      if (active && !queued) deliver(data);
     } catch (err) {
-      if (active && requestId === latest) {
+      if (active && !queued) {
         console.error(`Error fetching ${label}:`, err);
         onError?.(err);
       }
+    } finally {
+      inFlight = false;
+      if (active && queued) exec();
     }
   };
+
+  const run = () => {
+    if (!active) return;
+    if (!started) {
+      started = true;
+      exec();
+      return;
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (!active) return;
+      if (inFlight) queued = true;
+      else exec();
+    }, 150);
+  };
+
   return {
     run,
     stop: () => {
       active = false;
+      if (timer) clearTimeout(timer);
     },
   };
 }
@@ -184,7 +219,8 @@ export async function createWorkspace(workspaceData, userId) {
         first_name: authUser.user.user_metadata?.first_name || authUser.user.email?.split('@')[0] || 'User',
         last_name: authUser.user.user_metadata?.last_name || '',
         email: authUser.user.email || '',
-      }, { onConflict: 'id' });
+      // Only adds a missing profile; an existing name is never overwritten.
+      }, { onConflict: 'id', ignoreDuplicates: true });
     }
   } catch (profileErr) {
     console.warn('Profile check warning:', profileErr);
@@ -347,7 +383,7 @@ export function subscribeToWorkspace(workspaceId, callback) {
   fetchDepartments();
 
   const channel = supabase
-    .channel(`departments-${workspaceId}`)
+    .channel(uniqueTopic(`departments-${workspaceId}`))
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
@@ -375,7 +411,7 @@ export function subscribeToUserWorkspaces(userId, callback) {
   fetchWorkspaces();
 
   const channel = supabase
-    .channel(`user-workspaces-${userId}`)
+    .channel(uniqueTopic(`user-workspaces-${userId}`))
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
@@ -461,7 +497,7 @@ export async function addChatMessage(workspaceId, channelTarget, dateKey, messag
   const departmentId = typeof channelTarget === 'object' ? (channelTarget?.departmentId || null) : channelTarget;
   const projectId = isProject ? channelTarget.projectId : null;
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('chat_messages')
     .insert({
       workspace_id: workspaceId,
@@ -472,30 +508,87 @@ export async function addChatMessage(workspaceId, channelTarget, dateKey, messag
       sender_title: message.title || 'Member',
       message: message.message,
       date_key: dateKey || getTodayDateKey(),
-    });
+      // Only sent for replies, so plain messages work before migration 24 is applied.
+      ...(message.reply_to_id ? { reply_to_id: message.reply_to_id } : {}),
+    })
+    .select('id')
+    .single();
 
   if (error) throw error;
-  return true;
+  /** The new message's id, so the sender can match it when it arrives. */
+  return String(data.id);
 }
 
-export async function getChatMessages(workspaceId, channelTarget) {
+/**
+ * Supabase can't filter DELETE events (they carry only the row's id), so a
+ * listener filtered by workspace or user never hears about deletions. Listen
+ * to every delete on the table and reload only when the id is one we're showing.
+ */
+function trackIds<T>(callback: (rows: T) => void, idsOf: (rows: T) => string[]) {
+  const known = new Set<string>();
+  return {
+    known,
+    callback: (rows: T) => {
+      known.clear();
+      idsOf(rows).forEach((id) => id && known.add(id));
+      callback(rows);
+    },
+    isKnownDelete: (payload: any) => Boolean(payload?.old?.id && known.has(payload.old.id)),
+  };
+}
+
+const PAGE_ROWS = 1000;
+
+/**
+ * Supabase returns at most 1,000 rows per request. Reads every page so long
+ * channels, histories and task lists aren't silently cut off. `build` must
+ * return a fresh query with a stable order (end it with a unique column).
+ */
+async function fetchAllRows<T = any>(build: () => any): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    const { data, error } = await build().range(from, from + PAGE_ROWS - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE_ROWS) return rows;
+  }
+}
+
+/**
+ * A channel's latest `limit` messages (oldest first), and whether earlier ones
+ * exist. Without a limit, the whole history.
+ */
+export async function getChatMessages(
+  workspaceId,
+  channelTarget,
+  limit?: number
+): Promise<{ chatData: Record<string, any[]>; hasMore: boolean }> {
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const departmentId = typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget;
 
-  let query = supabase
-    .from('chat_messages')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: true });
+  const base = (ascending: boolean) => {
+    const query = supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('created_at', { ascending })
+      .order('id', { ascending });
+    return isProject
+      ? query.eq('project_id', channelTarget.projectId)
+      : query.eq('department_id', departmentId);
+  };
 
-  if (isProject) {
-    query = query.eq('project_id', channelTarget.projectId);
+  let data: any[];
+  let hasMore = false;
+  if (limit && limit > 0) {
+    // Newest first, one extra to learn whether there's more, then back to oldest first.
+    const { data: rows, error } = await base(false).limit(limit + 1);
+    if (error) throw error;
+    hasMore = (rows || []).length > limit;
+    data = (rows || []).slice(0, limit).reverse();
   } else {
-    query = query.eq('department_id', departmentId);
+    data = await fetchAllRows(() => base(true));
   }
-
-  const { data, error } = await query;
-  if (error) throw error;
 
   const chatData = {};
   (data || []).forEach(row => {
@@ -508,24 +601,40 @@ export async function getChatMessages(workspaceId, channelTarget) {
       title: row.sender_title,
       message: row.message,
       timestamp: row.created_at,
+      reply_to_id: row.reply_to_id || null,
+      edited_at: row.edited_at || null,
     });
   });
 
-  return chatData;
+  return { chatData, hasMore };
 }
 
-export function subscribeToChannelChat(workspaceId, channelTarget, callback) {
+export function subscribeToChannelChat(
+  workspaceId,
+  channelTarget,
+  callback: (chatData: Record<string, any[]>, meta: { hasMore: boolean }) => void,
+  limit?: number
+) {
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const targetId = isProject ? channelTarget.projectId : (typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget);
   const filterCol = isProject ? 'project_id' : 'department_id';
 
-  const loader = latestOnly(() => getChatMessages(workspaceId, channelTarget), callback, 'chat messages');
+  const knownIds = new Set<string>();
+  const loader = latestOnly(
+    () => getChatMessages(workspaceId, channelTarget, limit),
+    ({ chatData, hasMore }) => {
+      knownIds.clear();
+      Object.values(chatData || {}).forEach((day: any) => day.forEach((m: any) => knownIds.add(m.id)));
+      callback(chatData, { hasMore });
+    },
+    'chat messages'
+  );
   const fetchAll = loader.run;
 
   fetchAll();
 
   const channel = supabase
-    .channel(`chat-${filterCol}-${targetId}`)
+    .channel(uniqueTopic(`chat-${filterCol}-${targetId}`))
     .on('postgres_changes', {
       event: 'INSERT',
       schema: 'public',
@@ -533,6 +642,18 @@ export function subscribeToChannelChat(workspaceId, channelTarget, callback) {
       filter: `${filterCol}=eq.${targetId}`,
     }, () => {
       fetchAll();
+    })
+    .on('postgres_changes', {
+      event: 'UPDATE',
+      schema: 'public',
+      table: 'chat_messages',
+      filter: `${filterCol}=eq.${targetId}`,
+    }, () => {
+      fetchAll();
+    })
+    // Delete events can't be filtered by channel; reload only if it was here.
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'chat_messages' }, (payload: any) => {
+      if (payload?.old?.id && knownIds.has(payload.old.id)) fetchAll();
     })
     .subscribe();
 
@@ -545,7 +666,7 @@ export function subscribeToChannelChat(workspaceId, channelTarget, callback) {
 
 
 export function subscribeToDepartmentChat(workspaceId, departmentId, callback) {
-  return subscribeToChannelChat(workspaceId, { departmentId }, callback);
+  return subscribeToChannelChat(workspaceId, { departmentId }, (chatData) => callback(chatData));
 }
 
 // ==============================================================================
@@ -602,13 +723,11 @@ export async function getTeamMembers(workspaceId) {
   });
 
   return (data || []).map(row => {
+    // Teams come only from department_members, the same rule the database
+    // uses for access (migration 32). The old workspace_members.department_id
+    // is not used: someone removed from their last team would still look like
+    // a member of it.
     const joinedDepts = userDeptsMap[row.user_id] || [];
-    if (joinedDepts.length === 0 && row.department_id) {
-      joinedDepts.push({
-        id: row.department_id,
-        name: (row.departments as any)?.name || 'Team',
-      });
-    }
     return {
       id: row.id,
       uid: row.user_id,
@@ -749,12 +868,23 @@ export async function transferMasterAdmin(workspaceId: string, newMasterUid: str
 
 /** Permanently deletes a workspace and everything in it. Master admin or CEO only. */
 export async function deleteWorkspace(workspaceId: string) {
-  const { error, count } = await supabase
-    .from('workspaces')
-    .delete({ count: 'exact' })
-    .eq('id', workspaceId);
-  if (error) throw error;
-  if (!count) throw new Error('Only the master admin or the CEO can delete this workspace.');
+  // Done on the server so the AI's copies in Zilliz are removed too.
+  const { data } = await supabase.auth.getSession();
+  const accessToken = data.session?.access_token;
+  if (!accessToken) throw new Error('Your session has expired. Sign in again.');
+
+  const res = await fetch('/api/workspaces/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ workspaceId }),
+  });
+  let json: any = {};
+  try {
+    json = await res.json();
+  } catch {
+    // Non-JSON error page.
+  }
+  if (!res.ok || !json.deleted) throw new Error(json.error || 'Couldn’t delete the workspace. Try again.');
   return true;
 }
 
@@ -775,6 +905,8 @@ export async function getTeamMemberCount(workspaceId) {
 export async function getAllUsersInWorkspace(workspaceId) {
   const members = await getTeamMembers(workspaceId);
   return members.map(m => ({
+    // The membership row's id, so a removal can be recognised (see subscribeToWorkspacePeople).
+    membershipId: m.id,
     uid: m.uid,
     name: m.name,
     firstname: m.name.split(' ')[0] || '',
@@ -854,13 +986,7 @@ export async function deleteDepartmentFile(fileId, filePath) {
       console.warn('Storage file deletion error:', e);
     }
   }
-  const { error } = await supabase
-    .from('department_files')
-    .delete()
-    .eq('id', fileId);
-
-  if (error) throw error;
-  return true;
+  return deleteOwn('department_files', fileId, 'file');
 }
 
 export async function getFiles(workspaceId, departmentId) {
@@ -916,14 +1042,15 @@ export async function addGodsEyeChatMessage(workspaceId, uid, dateKey, message) 
 }
 
 export async function getGodsEyeChatMessages(workspaceId, uid) {
-  const { data, error } = await supabase
-    .from('godseye_chats')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('user_id', uid)
-    .order('created_at', { ascending: true });
-
-  if (error) throw error;
+  const data = await fetchAllRows(() =>
+    supabase
+      .from('godseye_chats')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', uid)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+  );
 
   const chatMap = {};
   (data || []).forEach(row => {
@@ -941,7 +1068,7 @@ export async function getGodsEyeChatMessages(workspaceId, uid) {
   return chatMap;
 }
 
-export function subscribeToGodsEyeChat(workspaceId, uid, callback) {
+export function subscribeToGodsEyeChat(workspaceId, uid, callback, onError?: (err: unknown) => void) {
   const loader = latestOnly(
     async () => {
       const chatData = await getGodsEyeChatMessages(workspaceId, uid);
@@ -953,14 +1080,15 @@ export function subscribeToGodsEyeChat(workspaceId, uid, callback) {
       return msgs;
     },
     callback,
-    'GodsEye chat messages'
+    'GodsEye chat messages',
+    onError
   );
   const fetchAll = loader.run;
 
   fetchAll();
 
   const channel = supabase
-    .channel(`godseye-${workspaceId}-${uid}`)
+    .channel(uniqueTopic(`godseye-${workspaceId}-${uid}`))
     .on('postgres_changes', {
       event: 'INSERT',
       schema: 'public',
@@ -1097,14 +1225,72 @@ export async function deleteProject(projectId) {
   return true;
 }
 
+/**
+ * Members and teams of a workspace, kept live: someone joins, leaves, changes
+ * role or team, or a team is added or removed. Deletes aren't filtered (see
+ * trackIds): a removed membership or team is checked by id; a removed team
+ * membership carries no workspace id, so any such removal reloads the members.
+ */
+export function subscribeToWorkspacePeople(
+  workspaceId,
+  onMembers: (members: any[]) => void,
+  onDepartments: (departments: any[]) => void,
+  onError?: (what: 'members' | 'departments', err: unknown) => void
+) {
+  const trackedMembers = trackIds<any[]>(onMembers, (rows) => (rows || []).map((r: any) => r.membershipId));
+  const trackedDepts = trackIds<any[]>(onDepartments, (rows) => (rows || []).map((r: any) => r.id));
+  const members = latestOnly(
+    async () => (await getAllUsersInWorkspace(workspaceId)) || [],
+    trackedMembers.callback,
+    'workspace members',
+    (err) => onError?.('members', err)
+  );
+  const depts = latestOnly(
+    async () => (await getDepartments(workspaceId)) || [],
+    trackedDepts.callback,
+    'teams',
+    (err) => onError?.('departments', err)
+  );
+
+  members.run();
+  depts.run();
+
+  const channel = supabase
+    .channel(uniqueTopic(`people-${workspaceId}`))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'workspace_members', filter: `workspace_id=eq.${workspaceId}` }, () => members.run())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'department_members', filter: `workspace_id=eq.${workspaceId}` }, () => members.run())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'departments', filter: `workspace_id=eq.${workspaceId}` }, () => {
+      depts.run();
+      members.run();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'workspace_members' }, (payload: any) => {
+      if (trackedMembers.isKnownDelete(payload)) members.run();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'department_members' }, () => members.run())
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'departments' }, (payload: any) => {
+      if (trackedDepts.isKnownDelete(payload)) {
+        depts.run();
+        members.run();
+      }
+    })
+    .subscribe();
+
+  return () => {
+    members.stop();
+    depts.stop();
+    supabase.removeChannel(channel);
+  };
+}
+
 export function subscribeToWorkspaceProjects(workspaceId, callback) {
-  const loader = latestOnly(() => getProjects(workspaceId), callback, 'projects');
+  const tracked = trackIds<any[]>(callback, (rows) => (rows || []).map((r: any) => r.id));
+  const loader = latestOnly(() => getProjects(workspaceId), tracked.callback, 'projects');
   const fetchAll = loader.run;
 
   fetchAll();
 
   const channel = supabase
-    .channel(`projects-${workspaceId}`)
+    .channel(uniqueTopic(`projects-${workspaceId}`))
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
@@ -1119,6 +1305,14 @@ export function subscribeToWorkspaceProjects(workspaceId, callback) {
       table: 'project_members',
       filter: `workspace_id=eq.${workspaceId}`,
     }, () => {
+      fetchAll();
+    })
+    // Deletes aren't filtered (see trackIds). A deleted project is checked by id;
+    // a removed membership row carries no project id, so any removal reloads.
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'projects' }, (payload: any) => {
+      if (tracked.isKnownDelete(payload)) fetchAll();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'project_members' }, () => {
       fetchAll();
     })
     .subscribe();
@@ -1136,31 +1330,31 @@ export async function getIssues(workspaceId, filters: {
   assigneeId?: string;
   status?: string;
 } = {}) {
-  let query = supabase
-    .from('issues')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: false });
+  return fetchAllRows(() => {
+    let query = supabase
+      .from('issues')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
 
-  if (filters.issueType && filters.issueType !== 'all') {
-    query = query.eq('issue_type', filters.issueType);
-  }
-  if (filters.projectId && filters.projectId !== 'all') {
-    query = query.eq('project_id', filters.projectId);
-  }
-  if (filters.departmentId && filters.departmentId !== 'all') {
-    query = query.eq('department_id', filters.departmentId);
-  }
-  if (filters.assigneeId && filters.assigneeId !== 'all') {
-    query = query.eq('assignee_id', filters.assigneeId);
-  }
-  if (filters.status && filters.status !== 'all') {
-    query = query.eq('status', filters.status);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return data || [];
+    if (filters.issueType && filters.issueType !== 'all') {
+      query = query.eq('issue_type', filters.issueType);
+    }
+    if (filters.projectId && filters.projectId !== 'all') {
+      query = query.eq('project_id', filters.projectId);
+    }
+    if (filters.departmentId && filters.departmentId !== 'all') {
+      query = query.eq('department_id', filters.departmentId);
+    }
+    if (filters.assigneeId && filters.assigneeId !== 'all') {
+      query = query.eq('assignee_id', filters.assigneeId);
+    }
+    if (filters.status && filters.status !== 'all') {
+      query = query.eq('status', filters.status);
+    }
+    return query;
+  });
 }
 
 export async function createIssue({
@@ -1178,18 +1372,10 @@ export async function createIssue({
   reporterId = null,
   dueDate = null,
 }) {
-  const { count } = await supabase
-    .from('issues')
-    .select('*', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId);
-
-  const prefix = issueType === 'bug' ? 'ERR' : 'CEO';
-  const issueKey = `${prefix}-${(count || 0) + 101}`;
-
   const { data, error } = await supabase
     .from('issues')
     .insert({
-      issue_key: issueKey,
+      issue_key: null, // assigned by the database (assign_issue_key trigger)
       workspace_id: workspaceId,
       department_id: departmentId || null,
       project_id: projectId || null,
@@ -1223,31 +1409,77 @@ export async function updateIssue(issueId, updates) {
   return data;
 }
 
-export async function deleteIssue(issueId) {
-  const { error } = await supabase
-    .from('issues')
-    .delete()
-    .eq('id', issueId);
-
+/**
+ * Only the person who created a row can delete it (migration 28). The database
+ * then removes nothing instead of failing, so check that a row went.
+ */
+async function deleteOwn(table: string, id: string, what: string) {
+  const { data, error } = await supabase.from(table).delete().eq('id', id).select('id');
   if (error) throw error;
+  if (!data || data.length === 0) throw new Error(`Only the person who created this ${what} can delete it.`);
   return true;
 }
 
+export async function deleteIssue(issueId) {
+  return deleteOwn('issues', issueId, 'task');
+}
+
+export async function deleteIssueComment(commentId: string) {
+  return deleteOwn('issue_comments', commentId, 'comment');
+}
+
+export async function deleteChatMessage(messageId: string) {
+  return deleteOwn('chat_messages', messageId, 'message');
+}
+
+/**
+ * Own comments and messages can be edited for 5 minutes after posting
+ * (migration 29). Outside that, or for someone else's, nothing is updated.
+ */
+async function editOwn(table: string, id: string, patch: Record<string, string>, what: string) {
+  const { data, error } = await supabase.from(table).update(patch).eq('id', id).select('*');
+  if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error(`A ${what} can only be edited by the person who wrote it, within 5 minutes of posting.`);
+  }
+  return data[0];
+}
+
+export async function editIssueComment(commentId: string, body: string) {
+  return editOwn('issue_comments', commentId, { body: body.trim() }, 'comment');
+}
+
+export async function editChatMessage(messageId: string, message: string) {
+  return editOwn('chat_messages', messageId, { message: message.trim() }, 'message');
+}
+
 export function subscribeToWorkspaceIssues(workspaceId, callback) {
-  const loader = latestOnly(() => getIssues(workspaceId), callback, 'issues');
+  const tracked = trackIds<any[]>(callback, (rows) => (rows || []).map((r: any) => r.id));
+  const loader = latestOnly(() => getIssues(workspaceId), tracked.callback, 'issues');
   const fetchAll = loader.run;
 
   fetchAll();
 
   const channel = supabase
-    .channel(`issues-${workspaceId}`)
+    .channel(uniqueTopic(`issues-${workspaceId}`))
     .on('postgres_changes', {
-      event: '*',
+      event: 'INSERT',
       schema: 'public',
       table: 'issues',
       filter: `workspace_id=eq.${workspaceId}`,
     }, () => {
       fetchAll();
+    })
+    .on('postgres_changes', {
+      event: 'UPDATE',
+      schema: 'public',
+      table: 'issues',
+      filter: `workspace_id=eq.${workspaceId}`,
+    }, () => {
+      fetchAll();
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'issues' }, (payload: any) => {
+      if (tracked.isKnownDelete(payload)) fetchAll();
     })
     .subscribe();
 
@@ -1275,6 +1507,16 @@ export async function addIssueComment({
   authorName,
   authorTitle = 'Member',
   body,
+  replyToId = null,
+}: {
+  workspaceId: string;
+  issueId: string;
+  authorId?: string | null;
+  authorName?: string;
+  authorTitle?: string;
+  body: string;
+  /** The comment this one answers, if it's a reply. */
+  replyToId?: string | null;
 }) {
   const { data, error } = await supabase
     .from('issue_comments')
@@ -1285,6 +1527,7 @@ export async function addIssueComment({
       author_name: authorName || 'Member',
       author_title: authorTitle || 'Member',
       body: body.trim(),
+      ...(replyToId ? { reply_to_id: replyToId } : {}),
     })
     .select()
     .single();
@@ -1294,13 +1537,23 @@ export async function addIssueComment({
 }
 
 export function subscribeToIssueComments(issueId, callback, onError?: (err: unknown) => void) {
-  const loader = latestOnly(() => getIssueComments(issueId), callback, 'issue comments', onError);
+  const knownIds = new Set<string>();
+  const loader = latestOnly(
+    () => getIssueComments(issueId),
+    (rows) => {
+      knownIds.clear();
+      (rows || []).forEach((c: any) => knownIds.add(c.id));
+      callback(rows);
+    },
+    'issue comments',
+    onError
+  );
   const fetchAll = loader.run;
 
   fetchAll();
 
   const channel = supabase
-    .channel(`issue-comments-${issueId}`)
+    .channel(uniqueTopic(`issue-comments-${issueId}`))
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
@@ -1308,6 +1561,10 @@ export function subscribeToIssueComments(issueId, callback, onError?: (err: unkn
       filter: `issue_id=eq.${issueId}`,
     }, () => {
       fetchAll();
+    })
+    // Delete events can't be filtered by task; reload only if it was here.
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'issue_comments' }, (payload: any) => {
+      if (payload?.old?.id && knownIds.has(payload.old.id)) fetchAll();
     })
     .subscribe();
 
@@ -1387,7 +1644,7 @@ export function subscribeToWorkspaceInvitations(workspaceId, callback) {
   fetchAll();
 
   const channel = supabase
-    .channel(`invitations-${workspaceId}`)
+    .channel(uniqueTopic(`invitations-${workspaceId}`))
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
@@ -1626,12 +1883,13 @@ export async function getIssueStatusEvents(workspaceId: string, sinceIso: string
 }
 
 export function subscribeToWorkspaceEodReports(workspaceId: string, callback: (reports: any[]) => void) {
-  const loader = latestOnly(() => getWorkspaceEodReports(workspaceId), callback, 'EOD reports');
+  const tracked = trackIds<any[]>(callback, (rows) => (rows || []).map((r: any) => r.id));
+  const loader = latestOnly(() => getWorkspaceEodReports(workspaceId), tracked.callback, 'EOD reports');
   const fetchReports = loader.run;
   fetchReports();
 
   const channel = supabase
-    .channel(`eod-reports-${workspaceId}`)
+    .channel(uniqueTopic(`eod-reports-${workspaceId}`))
     .on(
       'postgres_changes',
       {
@@ -1644,6 +1902,9 @@ export function subscribeToWorkspaceEodReports(workspaceId: string, callback: (r
         fetchReports();
       }
     )
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'eod_reports' }, (payload: any) => {
+      if (tracked.isKnownDelete(payload)) fetchReports();
+    })
     .subscribe();
 
   return () => {
@@ -1778,12 +2039,13 @@ export function subscribeToNotifications(
   userId: string,
   callback: (items: any[]) => void
 ) {
-  const loader = latestOnly(() => getWorkspaceNotifications(workspaceId, userId), callback, 'notifications');
+  const tracked = trackIds<any[]>(callback, (rows) => (rows || []).map((r: any) => r.id));
+  const loader = latestOnly(() => getWorkspaceNotifications(workspaceId, userId), tracked.callback, 'notifications');
   const fetchItems = loader.run;
   fetchItems();
 
   const channel = supabase
-    .channel(`notifications-${workspaceId}-${userId}`)
+    .channel(uniqueTopic(`notifications-${workspaceId}-${userId}`))
     .on(
       'postgres_changes',
       {
@@ -1796,6 +2058,10 @@ export function subscribeToNotifications(
         fetchItems();
       }
     )
+    // Removed when their task is deleted; deletes can't be filtered by user.
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'notifications' }, (payload: any) => {
+      if (tracked.isKnownDelete(payload)) fetchItems();
+    })
     .subscribe();
 
   return () => {

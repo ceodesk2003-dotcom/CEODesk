@@ -1,3 +1,5 @@
+import { clearLiveStore } from './liveStore';
+
 // Lightweight in-memory session cache so switching views/tabs never re-fetches
 // or flashes loading spinners within the same active browser session.
 
@@ -8,6 +10,18 @@ interface WorkspaceCacheEntry {
   members?: any[];
   invitations?: any[];
   chats: Record<string, any[]>;
+  /** The Docs page's last Drive status (connection, linked items, indexing), and when it was loaded. */
+  drive?: {
+    loadedAt: number;
+    connected: boolean;
+    googleEmail: string | null;
+    accessToken: string | null;
+    links: any[];
+    userDepartmentIds: string[];
+    userProjectIds: string[];
+    isAdmin: boolean | null;
+    aiDocsByRef: Record<string, any>;
+  };
 }
 
 const workspaceCache: Record<string, WorkspaceCacheEntry> = {};
@@ -30,4 +44,5 @@ export function setWorkspaceCacheField<K extends keyof WorkspaceCacheEntry>(
 
 export function clearSessionCache() {
   Object.keys(workspaceCache).forEach((k) => delete workspaceCache[k]);
+  clearLiveStore();
 }

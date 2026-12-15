@@ -1,18 +1,17 @@
 'use client';
 
+import { ReportsSkeleton } from './ShimmerSkeleton';
 import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Modal, ModalDialog, Option, Select, Textarea, Typography } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { supabase } from '../../lib/supabaseClient';
 import {
   createNotification,
   deleteEodReport,
   getEodReportsBetween,
   getLatestEodReportDate,
-  getIssueStatusEvents,
   getWorkspaceEodReports,
   submitEodReport,
 } from '../../lib/supabaseService';
@@ -20,6 +19,8 @@ import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { dateInTimeZone, localDate } from '../../lib/dates';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
+import { useLiveResource, updateLiveResource, type LiveStatus } from '../../lib/liveStore';
+import { eodRangeKey, eodRangeStarter, finishedEventsKey, finishedEventsStarter, finishedNeedsReload } from '../../lib/liveResources';
 
 type Mood = 'on_track' | 'at_risk' | 'blocked';
 
@@ -43,79 +44,87 @@ function dayLabel(day: string, today: string) {
   return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+const NONE: any[] = [];
+
 /**
  * Reports and finished tasks for a span of days, kept live.
  * Finished tasks come from recorded status changes (verified), not from what
  * people wrote.
+ * Both are kept for a few minutes after leaving the page (liveStore), so
+ * coming back costs no request. Reports are loaded from a day before the span,
+ * which makes the current week the same load Home uses.
  */
-function useWeek(workspaceId: string | undefined, from: string, to: string, timeZone: string) {
-  const [reports, setReports] = useState<any[]>([]);
-  const [events, setEvents] = useState<any[]>([]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const requestId = useRef(0);
+function useWeek(workspaceId: string | undefined, from: string, to: string, timeZone: string, issues: any[]) {
+  const reportsFrom = useMemo(() => new Date(Date.parse(`${from}T00:00:00Z`) - 86400000).toISOString().slice(0, 10), [from]);
+  const reportsKey = eodRangeKey(workspaceId, reportsFrom, to);
+  const reportsStarter = useMemo(() => eodRangeStarter(workspaceId as string, reportsFrom, to), [workspaceId, reportsFrom, to]);
+  const reportsRes = useLiveResource(reportsKey, reportsStarter);
 
-  const load = useCallback(async () => {
-    if (!workspaceId) return;
-    const id = ++requestId.current;
-    try {
-      // A day early and a day late, so local days at either end are complete.
-      const sinceIso = new Date(Date.parse(`${from}T00:00:00Z`) - 86400000).toISOString();
-      const untilIso = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86400000).toISOString();
-      const [list, ev] = await Promise.all([
-        getEodReportsBetween(workspaceId, from, to),
-        getIssueStatusEvents(workspaceId, sinceIso, untilIso),
-      ]);
-      if (id !== requestId.current) return;
-      setReports(list);
-      setEvents(
-        ev.filter((e: any) => {
-          if (e.to_status !== 'done') return false;
-          const day = dateInTimeZone(new Date(e.created_at), timeZone);
-          return day >= from && day <= to;
-        })
-      );
-      setStatus('ready');
-    } catch {
-      if (id !== requestId.current) return;
-      setStatus((prev) => (prev === 'ready' ? 'ready' : 'error'));
-    }
-  }, [workspaceId, from, to, timeZone]);
+  const eventsKey = finishedEventsKey(workspaceId, from, to, timeZone);
+  const eventsStarter = useMemo(() => finishedEventsStarter(workspaceId as string, from, to, timeZone), [workspaceId, from, to, timeZone]);
+  const eventsRes = useLiveResource(eventsKey, eventsStarter);
 
+  // The task list is live; when a task is finished or reopened, the finished
+  // list is loaded again (also if that happened while the page was closed).
+  const doneSignature = useMemo(
+    () =>
+      issues
+        .filter((i) => i.status === 'done')
+        .map((i) => `${i.id}:${i.completed_at || ''}`)
+        .sort()
+        .join('|'),
+    [issues]
+  );
+  const reloadEvents = eventsRes.reload;
   useEffect(() => {
-    if (!workspaceId) return;
-    setStatus('loading');
-    load();
-    const channel = supabase
-      .channel(`eod-week-${workspaceId}-${from}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'eod_reports', filter: `workspace_id=eq.${workspaceId}` },
-        () => load()
-      )
-      .subscribe();
-    return () => {
-      requestId.current++;
-      supabase.removeChannel(channel);
-    };
-  }, [workspaceId, from, load]);
+    if (finishedNeedsReload(eventsKey, doneSignature)) reloadEvents();
+  }, [eventsKey, doneSignature, reloadEvents]);
 
-  return { reports, setReports, events, status, reload: load };
+  const reports = useMemo(() => (reportsRes.data || NONE).filter((r: any) => r.report_date >= from), [reportsRes.data, from]);
+  const setReports = useCallback(
+    (update: (prev: any[]) => any[]) => updateLiveResource<any[]>(reportsKey, (prev) => update(prev || [])),
+    [reportsKey]
+  );
+  const status: LiveStatus =
+    reportsRes.status === 'error' || eventsRes.status === 'error'
+      ? 'error'
+      : reportsRes.status === 'ready' && eventsRes.status === 'ready'
+        ? 'ready'
+        : 'loading';
+  const reloadReports = reportsRes.reload;
+  const reload = useCallback(() => {
+    reloadReports();
+    reloadEvents();
+  }, [reloadReports, reloadEvents]);
+
+  return { reports, setReports, events: eventsRes.data || NONE, status, reload };
 }
 
 export default function EodReportsView({
   departments = [],
   members = [],
+  allMembers,
   issues = [],
   onOpenIssue,
   highlightSnippet = null,
+  highlightReportId = null,
+  highlightReportDate = null,
   onHighlightShown,
 }: {
   departments?: any[];
   members?: any[];
+  /**
+   * Everyone in the workspace, used only to find who to alert. `members` is
+   * scoped to the viewer's teams, which usually leaves out the CEO and admins.
+   */
+  allMembers?: any[];
   /** Tasks this person may see; finished ones are shown per day. */
   issues?: any[];
   onOpenIssue?: (issueId: string) => void;
   highlightSnippet?: string | null;
+  /** A report to point out (from Home): open its week, scroll to it if needed, light it up. */
+  highlightReportId?: string | null;
+  highlightReportDate?: string | null;
   onHighlightShown?: () => void;
 }) {
   const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
@@ -128,7 +137,7 @@ export default function EodReportsView({
   const [weeksBack, setWeeksBack] = useState(0);
   const to = useMemo(() => localDate(timeZone, -7 * weeksBack), [timeZone, weeksBack]);
   const from = useMemo(() => localDate(timeZone, -7 * weeksBack - 6), [timeZone, weeksBack]);
-  const { reports, setReports, events, status, reload } = useWeek(currentWorkspace?.id, from, to, timeZone);
+  const { reports, setReports, events, status, reload } = useWeek(currentWorkspace?.id, from, to, timeZone, issues);
 
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [doneSummary, setDoneSummary] = useState('');
@@ -145,13 +154,28 @@ export default function EodReportsView({
   const highlightedRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Today's own report, looked up separately so it is known on any week.
-  const [myTodayReport, setMyTodayReport] = useState<any | null>(null);
+  // Today's own report, looked up on its own so it's known whichever week is on
+  // screen. undefined = still checking, null = not written yet.
+  const [myTodayReport, setMyTodayReport] = useState<any | null | undefined>(undefined);
+  // The current week already includes today, so this is only asked for when
+  // another week is open first (a link to an old report) or the week failed.
+  const needTodayLookup = myTodayReport === undefined && (weeksBack !== 0 || status === 'error');
   useEffect(() => {
-    if (weeksBack === 0) {
+    if (!currentWorkspace?.id || !uid || !needTodayLookup) return;
+    let live = true;
+    getEodReportsBetween(currentWorkspace.id, todayStr, todayStr)
+      .then((rows: any[]) => live && setMyTodayReport((rows || []).find((r) => r.user_id === uid) || null))
+      .catch(() => live && setMyTodayReport((prev: any) => (prev === undefined ? null : prev)));
+    return () => {
+      live = false;
+    };
+  }, [currentWorkspace?.id, uid, todayStr, needTodayLookup]);
+  // Keep it current while this week is on screen (edits, deletes, live updates).
+  useEffect(() => {
+    if (weeksBack === 0 && status === 'ready') {
       setMyTodayReport(reports.find((r) => r.user_id === uid && r.report_date === todayStr) || null);
     }
-  }, [reports, uid, todayStr, weeksBack]);
+  }, [reports, uid, todayStr, weeksBack, status]);
 
   const memberMap = useMemo(() => {
     const map: Record<string, any> = {};
@@ -168,6 +192,13 @@ export default function EodReportsView({
     issues.forEach((i) => (map[i.id] = i));
     return map;
   }, [issues]);
+
+  // A report Home pointed to: show its week, with every team.
+  useEffect(() => {
+    if (!highlightReportId || !highlightReportDate) return;
+    setTeamFilter('all');
+    setWeeksBack(Math.max(0, Math.floor(daysBetween(highlightReportDate, todayStr) / 7)));
+  }, [highlightReportId, highlightReportDate, todayStr]);
 
   // A report GodsEye pointed to may be in an earlier week: go to that week.
   useEffect(() => {
@@ -186,15 +217,23 @@ export default function EodReportsView({
   }, [highlightSnippet, currentWorkspace?.id, todayStr]);
 
   useEffect(() => {
-    if (!highlightSnippet || status !== 'ready') return;
+    if ((!highlightSnippet && !highlightReportId) || status !== 'ready') return;
     const timer = setTimeout(() => {
-      if (highlightedRef.current) {
-        highlightedRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        onHighlightShown?.();
+      const el = highlightedRef.current;
+      if (!el) return;
+      // Scroll only when it isn't already in full view.
+      const rect = el.getBoundingClientRect();
+      const box = (el.closest('[data-eod-scroll]') as HTMLElement | null)?.getBoundingClientRect();
+      const top = box ? box.top : 0;
+      const bottom = box ? box.bottom : window.innerHeight;
+      if (rect.top < top || rect.bottom > bottom) {
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
       }
+      onHighlightShown?.();
     }, 80);
     return () => clearTimeout(timer);
-  }, [highlightSnippet, status, reports, onHighlightShown]);
+  }, [highlightSnippet, highlightReportId, status, reports, onHighlightShown]);
 
   const fillComposer = (r: any | null) => {
     setDoneSummary(r?.done_summary || '');
@@ -247,7 +286,9 @@ export default function EodReportsView({
       if (mood === 'blocked' || mood === 'at_risk') {
         const actorName = currentUser?.name || currentUser?.email || 'Team member';
         const statusLabel = mood === 'blocked' ? 'blocked' : 'at risk';
-        const managers = members.filter((m) => (m.role === 'ceo' || m.role === 'admin') && m.uid !== uid);
+        const managers = (allMembers || members).filter(
+          (m) => (m.role === 'ceo' || m.role === 'admin') && m.uid !== uid
+        );
         for (const mgr of managers) {
           createNotification({
             workspaceId: currentWorkspace.id,
@@ -315,7 +356,14 @@ export default function EodReportsView({
       seen.add(key);
       out.push({ day, issue });
     };
-    events.forEach((e) => add(e.issue_id, dateInTimeZone(new Date(e.created_at), timeZone)));
+    // A task counts as finished only while it is still Finished, on the day it
+    // was last finished. A task that was reopened is not counted. The recorded
+    // changes are a fallback for finished tasks with no completion time.
+    events.forEach((e) => {
+      const issue = issueMap[e.issue_id];
+      if (!issue || issue.status !== 'done' || issue.completed_at) return;
+      add(e.issue_id, dateInTimeZone(new Date(e.created_at), timeZone));
+    });
     issues.forEach((i) => {
       if (i.status !== 'done' || !i.completed_at) return;
       const day = dateInTimeZone(new Date(i.completed_at), timeZone);
@@ -354,7 +402,8 @@ export default function EodReportsView({
       .filter((d) => d.reportCount > 0 || d.doneCount > 0);
   }, [timeZone, weeksBack, todayStr, visibleReports, finished, deptMap, uid]);
 
-  const showComposer = composerOpen || (weeksBack === 0 && !myTodayReport);
+  // Everyone writes their own update, the CEO included, from any week of the page.
+  const showComposer = composerOpen || myTodayReport === null;
   const labelSx = {
     display: 'block',
     mb: 1,
@@ -393,7 +442,7 @@ export default function EodReportsView({
       : `${new Date(`${from}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })} to ${new Date(`${to}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 
   return (
-    <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
+    <Box data-eod-scroll sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
       <Box sx={{ maxWidth: 760 }}>
         <Typography
           component="h1"
@@ -403,7 +452,7 @@ export default function EodReportsView({
         </Typography>
 
         {/* Your update */}
-        {weeksBack === 0 && !showComposer && myTodayReport && (
+        {!showComposer && myTodayReport && (
           <Box
             sx={{
               mt: 1, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1,
@@ -530,7 +579,7 @@ export default function EodReportsView({
 
           <Box sx={{ mt: 3 }}>
             {status === 'loading' && reports.length === 0 ? (
-              <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>Loading reports…</Typography>
+              <ReportsSkeleton />
             ) : status === 'error' ? (
               <EmptyState actionLabel="Try again" onAction={reload}>Reports didn’t load.</EmptyState>
             ) : days.length === 0 ? (
@@ -610,10 +659,9 @@ export default function EodReportsView({
                         const author = memberMap[r.user_id];
                         const m = moodOf(r.mood);
                         const isOwn = r.user_id === uid;
-                        const highlighted = matchesHighlightSnippet(
-                          [r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '),
-                          highlightSnippet
-                        );
+                        const highlighted =
+                          (Boolean(highlightReportId) && r.id === highlightReportId) ||
+                          matchesHighlightSnippet([r.done_summary, r.next_summary, r.blockers].filter(Boolean).join(' '), highlightSnippet);
                         const textSx = {
                           fontSize: t.typography.fontSize.regular,
                           letterSpacing: t.typography.tracking.regular,

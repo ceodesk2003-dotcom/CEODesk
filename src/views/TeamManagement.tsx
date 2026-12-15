@@ -5,21 +5,18 @@ import {
   Box,
   Button,
   Chip,
-  IconButton,
   Input,
   Option,
   Select,
   Tooltip,
   Typography,
 } from '@mui/joy';
-import DeleteIcon from '@mui/icons-material/DeleteOutline';
-import EditIcon from '@mui/icons-material/EditOutlined';
-import SearchIcon from '@mui/icons-material/Search';
+import TextButton from '../components/ui/TextButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog, { ConfirmTarget } from '../components/ConfirmDialog';
 import { ListRowsSkeleton } from '../components/linear/ShimmerSkeleton';
-import { linearTokens, primaryButtonSx as themePrimaryButtonSx } from '../theme/linearTheme';
+import { linearTokens, primaryButtonSx as themePrimaryButtonSx, quietFieldSx } from '../theme/linearTheme';
 import { getMasterAdminId } from '../lib/permissions';
 import { useNavigate } from '../utils/navigation';
 import {
@@ -223,9 +220,17 @@ const TeamManagement = ({
     }, "Couldn't save the job title.");
   };
 
-  const changeTeams = (member: any, deptIds: string[]) =>
+  // Teams this screen doesn't list (not visible to the editor) can't be picked
+  // in the dropdown, so they are kept as they are rather than dropped.
+  const keepUnlisted = (before: string[], next: string[]) => [
+    ...next,
+    ...before.filter((id) => !departments.some((d) => d.id === id) && !next.includes(id)),
+  ];
+
+  const changeTeams = (member: any, pickedIds: string[]) =>
     runFor(member.uid, async () => {
       const before: string[] = member.departmentIds || [];
+      const deptIds = keepUnlisted(before, pickedIds);
       // Only the teams that actually changed are written, so other teams stay intact.
       await setTeammateDepartments(currentWorkspace.id, member.uid, deptIds, before);
       const names = deptIds.map((id) => departments.find((d) => d.id === id)?.name).filter(Boolean) as string[];
@@ -242,7 +247,7 @@ const TeamManagement = ({
   const changeLeads = (member: any, nextLeadIds: string[]) =>
     runFor(member.uid, async () => {
       const before = new Set<string>(member.leadDepartmentIds || []);
-      const after = new Set<string>(nextLeadIds);
+      const after = new Set<string>(keepUnlisted([...before], nextLeadIds));
       const changes = [
         ...[...after].filter((id) => !before.has(id)).map((id) => setTeamLead(currentWorkspace.id, id, member.uid, true)),
         ...[...before].filter((id) => !after.has(id)).map((id) => setTeamLead(currentWorkspace.id, id, member.uid, false)),
@@ -400,12 +405,22 @@ const TeamManagement = ({
         {team.length > SEARCH_THRESHOLD && (
           <Input
             size="sm"
+            variant="plain"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setQuery('');
+            }}
             placeholder="Search by name, email, title or team"
-            startDecorator={<SearchIcon sx={{ fontSize: 16, color: t.colors.textTertiary }} />}
             slotProps={{ input: { 'aria-label': 'Search people' } }}
-            sx={{ mb: 1.5, maxWidth: 360 }}
+            endDecorator={
+              query ? (
+                <TextButton onClick={() => setQuery('')} sx={{ minHeight: 'auto', px: 0.5 }}>
+                  Clear
+                </TextButton>
+              ) : null
+            }
+            sx={{ ...quietFieldSx, mb: 1.5, width: 'calc(100% + 8px)', maxWidth: 368, fontSize: t.typography.fontSize.small }}
           />
         )}
 
@@ -784,7 +799,7 @@ function MemberRow({
             placeholder="No team"
             value={teamIds}
             disabled={busy || departments.length === 0}
-            onChange={(_, value) => onChangeTeams((value as string[]) || [])}
+            onChange={(e, value) => e && onChangeTeams((value as string[]) || [])}
             slotProps={{ button: { 'aria-label': `Teams for ${name}` } }}
             sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
           >
@@ -809,7 +824,7 @@ function MemberRow({
             placeholder={memberTeams.length ? 'Not a lead' : 'Add a team first'}
             value={leadIds}
             disabled={busy || memberTeams.length === 0}
-            onChange={(_, value) => onChangeLeads((value as string[]) || [])}
+            onChange={(e, value) => e && onChangeLeads((value as string[]) || [])}
             slotProps={{ button: { 'aria-label': `Teams ${name} leads` } }}
             sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
           >
@@ -832,7 +847,7 @@ function MemberRow({
             size="sm"
             value={role}
             disabled={busy}
-            onChange={(_, value) => value && onChangeRole(value as Role)}
+            onChange={(e, value) => e && value && onChangeRole(value as Role)}
             slotProps={{ button: { 'aria-label': `Role for ${name}` } }}
             sx={{ minWidth: 0, fontSize: t.typography.fontSize.mini }}
           >
@@ -902,7 +917,9 @@ function MemberRow({
               <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {member.jobTitle || 'Add title'}
               </Box>
-              <EditIcon className="edit-hint" sx={{ fontSize: 13, flexShrink: 0 }} />
+              <Box component="span" className="edit-hint" sx={{ flexShrink: 0, color: t.colors.textTertiary }}>
+                Edit
+              </Box>
             </Box>
           </Tooltip>
         ) : (
@@ -927,18 +944,14 @@ function MemberRow({
           </Tooltip>
         )}
         {removable && (
-          <Tooltip title="Remove from workspace" size="sm">
-            <IconButton
-              size="sm"
-              variant="plain"
-              disabled={busy}
-              onClick={onRemove}
-              aria-label={`Remove ${name} from the workspace`}
-              sx={{ color: t.colors.textTertiary, '&:hover': { color: t.colors.severity.critical.color, bgcolor: t.colors.hover } }}
-            >
-              <DeleteIcon sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
+          <TextButton
+            disabled={busy}
+            onClick={onRemove}
+            aria-label={`Remove ${name} from the workspace`}
+            sx={{ fontSize: t.typography.fontSize.small, '@media (hover: hover)': { '&:hover': { color: t.colors.risk } } }}
+          >
+            Remove
+          </TextButton>
         )}
       </Box>
     </Box>

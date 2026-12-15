@@ -6,7 +6,13 @@ import {
 } from '@/lib/googleDriveServer';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { ingestDocument } from '@/lib/ai/ingestDocument';
+import {
+  canUserAccessDocument,
+  getUserWorkspaceAccessContext,
+  validateDocumentScope,
+} from '@/lib/ai/retrieveDocuments';
 import { isPdfFile, isSupportedTextFile } from '@/lib/ai/textProcessor';
+import { deleteDocumentVectors } from '@/lib/ai/zilliz';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,35 +21,10 @@ const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function verifyWorkspaceMembership(workspaceId: string, userId: string): Promise<{
-  isMember: boolean;
-  role: string | null;
-}> {
-  if (!UUID_REGEX.test(workspaceId)) {
-    return { isMember: false, role: null };
-  }
-
-  const [{ data: member }, { data: ws }] = await Promise.all([
-    supabaseAdmin
-      .from('workspace_members')
-      .select('role')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', userId)
-      .maybeSingle(),
-    supabaseAdmin
-      .from('workspaces')
-      .select('ceo_id')
-      .eq('id', workspaceId)
-      .maybeSingle(),
-  ]);
-
-  if (ws?.ceo_id === userId) {
-    return { isMember: true, role: 'ceo' };
-  }
-  if (member) {
-    return { isMember: true, role: member.role || 'member' };
-  }
-  return { isMember: false, role: null };
+async function accessFor(workspaceId: string, userId: string) {
+  if (!UUID_REGEX.test(workspaceId)) return null;
+  const ctx = await getUserWorkspaceAccessContext(workspaceId, userId);
+  return ctx.isMember ? ctx : null;
 }
 
 export async function GET(request: NextRequest) {
@@ -58,8 +39,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 });
     }
 
-    const { isMember } = await verifyWorkspaceMembership(workspaceId, user.id);
-    if (!isMember) {
+    const ctx = await accessFor(workspaceId, user.id);
+    if (!ctx) {
       return NextResponse.json({ error: 'Forbidden: not a workspace member' }, { status: 403 });
     }
 
@@ -73,7 +54,11 @@ export async function GET(request: NextRequest) {
 
     if (error) throw error;
 
-    return NextResponse.json({ documents: docs || [] });
+    // Only documents this person may see, by the same rule GodsEye uses.
+    const visible = (docs || []).filter((doc: any) =>
+      canUserAccessDocument(doc, workspaceId, user.id, ctx)
+    );
+    return NextResponse.json({ documents: visible });
   } catch (err: any) {
     console.error('[ai/ingest GET] Error:', err?.message || err);
     return NextResponse.json(
@@ -97,17 +82,6 @@ export async function POST(request: NextRequest) {
       const formData = await request.formData();
       const file = formData.get('file') as File | null;
       const workspaceId = String(formData.get('workspaceId') || '').trim();
-      const visibility = String(formData.get('visibility') || 'company') as
-        | 'company'
-        | 'team'
-        | 'project'
-        | 'private';
-      const departmentId = formData.get('departmentId')
-        ? String(formData.get('departmentId'))
-        : null;
-      const projectId = formData.get('projectId')
-        ? String(formData.get('projectId'))
-        : null;
 
       if (!workspaceId) {
         return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 });
@@ -116,13 +90,22 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Missing PDF file' }, { status: 400 });
       }
 
-      const { isMember } = await verifyWorkspaceMembership(workspaceId, user.id);
-      if (!isMember) {
+      const ctx = await accessFor(workspaceId, user.id);
+      if (!ctx) {
         return NextResponse.json(
           { error: 'Forbidden: you are not a member of this workspace.' },
           { status: 403 }
         );
       }
+      const checked = validateDocumentScope(ctx, {
+        visibility: formData.get('visibility') || 'company',
+        departmentId: formData.get('departmentId'),
+        projectId: formData.get('projectId'),
+      });
+      if ('error' in checked) {
+        return NextResponse.json({ error: checked.error }, { status: 403 });
+      }
+      const { visibility, departmentId, projectId } = checked;
 
       const isSupported =
         isPdfFile(file.name, file.type) ||
@@ -166,13 +149,6 @@ export async function POST(request: NextRequest) {
     const driveFileId = String(body.driveFileId || '').trim();
     const linkId = body.linkId ? String(body.linkId).trim() : null;
     const documentName = String(body.documentName || 'Google Drive Document.pdf').trim();
-    const visibility = (body.visibility || 'company') as
-      | 'company'
-      | 'team'
-      | 'project'
-      | 'private';
-    const departmentId = body.departmentId ? String(body.departmentId) : null;
-    const projectId = body.projectId ? String(body.projectId) : null;
 
     if (!workspaceId || !driveFileId) {
       return NextResponse.json(
@@ -181,15 +157,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { isMember } = await verifyWorkspaceMembership(workspaceId, user.id);
-    if (!isMember) {
+    const ctx = await accessFor(workspaceId, user.id);
+    if (!ctx) {
       return NextResponse.json(
         { error: 'Forbidden: you are not a member of this workspace.' },
         { status: 403 }
       );
     }
 
-    // Verify link exists in workspace if linkId provided
+    // A linked document is indexed with the link's own scope, never the one the
+    // browser sends; an unlinked one must pass the same scope check as uploads.
+    let scopeInput: { visibility?: unknown; departmentId?: unknown; projectId?: unknown } = {
+      visibility: body.visibility || 'company',
+      departmentId: body.departmentId,
+      projectId: body.projectId,
+    };
     if (linkId) {
       const { data: linkRow } = await supabaseAdmin
         .from('google_drive_links')
@@ -198,11 +180,40 @@ export async function POST(request: NextRequest) {
         .eq('workspace_id', workspaceId)
         .maybeSingle();
 
-      if (!linkRow) {
+      if (
+        !linkRow ||
+        !canUserAccessDocument(
+          {
+            workspace_id: linkRow.workspace_id,
+            owner_id: linkRow.user_id,
+            visibility: linkRow.visibility || 'company',
+            department_id: linkRow.department_id || null,
+            project_id: linkRow.project_id || null,
+          },
+          workspaceId,
+          user.id,
+          ctx
+        )
+      ) {
         return NextResponse.json(
           { error: 'Document link not found in this workspace.' },
           { status: 404 }
         );
+      }
+      // Stored scope, not re-validated against the indexer's own teams.
+      scopeInput = {
+        visibility: linkRow.visibility || 'company',
+        departmentId: linkRow.department_id,
+        projectId: linkRow.project_id,
+      };
+    }
+    const visibility = (scopeInput.visibility as any) || 'company';
+    const departmentId = scopeInput.departmentId ? String(scopeInput.departmentId) : null;
+    const projectId = scopeInput.projectId ? String(scopeInput.projectId) : null;
+    if (!linkId) {
+      const checked = validateDocumentScope(ctx, scopeInput);
+      if ('error' in checked) {
+        return NextResponse.json({ error: checked.error }, { status: 403 });
       }
     }
 
@@ -243,5 +254,52 @@ export async function POST(request: NextRequest) {
       { error: err?.message || 'Failed to ingest PDF document.' },
       { status: 500 }
     );
+  }
+}
+
+/**
+ * Removes a file that was added for GodsEye only (an upload, not a Drive link).
+ * Only the person who added it, or the master admin / CEO, can remove it.
+ */
+export async function DELETE(request: NextRequest) {
+  try {
+    const user = await getAuthenticatedSupabaseUser(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const id = request.nextUrl.searchParams.get('id') || '';
+    if (!UUID_REGEX.test(id)) {
+      return NextResponse.json({ error: 'Missing document id' }, { status: 400 });
+    }
+
+    const { data: doc, error } = await supabaseAdmin
+      .from('ai_documents')
+      .select('id, workspace_id, owner_id, source_type')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!doc || doc.source_type !== 'upload') {
+      return NextResponse.json({ error: 'File not found.' }, { status: 404 });
+    }
+
+    const ctx = await accessFor(String(doc.workspace_id), user.id);
+    if (!ctx || (doc.owner_id !== user.id && !ctx.isCeo)) {
+      return NextResponse.json(
+        { error: 'Only the person who added this file can remove it.' },
+        { status: 403 }
+      );
+    }
+
+    // The search copy first: if that fails, the file stays listed and can be removed again.
+    await deleteDocumentVectors(doc.id, String(doc.workspace_id));
+    await supabaseAdmin.from('ai_document_chunks').delete().eq('document_id', doc.id);
+    const { error: delErr } = await supabaseAdmin.from('ai_documents').delete().eq('id', doc.id);
+    if (delErr) throw delErr;
+
+    return NextResponse.json({ removed: true });
+  } catch (err: any) {
+    console.error('[ai/ingest DELETE] Error:', err?.message || err);
+    return NextResponse.json({ error: "Couldn't remove the file. Try again." }, { status: 500 });
   }
 }

@@ -15,9 +15,14 @@ import {
 } from '@mui/joy';
 import { linearTokens, quietFieldSx, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
+import ConfirmDialog from '../ConfirmDialog';
+import InlineEdit, { EditedMark, useEditWindow } from '../ui/InlineEdit';
+import { SendKey } from '../ui/AskLine';
 import {
   updateIssue,
   deleteIssue,
+  deleteIssueComment,
+  editIssueComment,
   addIssueComment,
   subscribeToIssueComments,
   createNotification,
@@ -26,6 +31,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { MessageThreadSkeleton } from './ShimmerSkeleton';
+import { useLinkedDocs } from '../../lib/linkedDocs';
 import { getWorkspaceCache } from '../../lib/sessionCache';
 import {
   MentionAutocompletePopover,
@@ -68,10 +74,49 @@ export default function IssueDetailDrawer({
     capabilities?.canManageWorkspace ||
     (creatorId && currentUser?.uid && creatorId === currentUser.uid)
   );
-  const canDelete = capabilities?.canDeleteIssue ?? false;
+  // Only the person who created a task can delete it (migration 28).
+  const myId = currentUser?.uid || currentUser?.id || null;
+  const canDelete = Boolean(myId && issue?.reporter_id && issue.reporter_id === myId);
   const [comments, setComments] = useState<any[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
   const [commentBody, setCommentBody] = useState('');
+  /** The comment being answered, shown above the box until sent or cancelled. */
+  const [replyTo, setReplyTo] = useState<any | null>(null);
+  /** The original briefly lights up after you jump to it from a reply. */
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const saveCommentEdit = async (id: string, text: string) => {
+    try {
+      const row = await editIssueComment(id, text);
+      setComments((prev) => prev.map((c) => (c.id === id ? { ...c, body: row.body, edited_at: row.edited_at } : c)));
+      setEditingCommentId(null);
+    } catch (err) {
+      toast.error(err, "Couldn't save your edit.");
+      throw err;
+    }
+  };
+  const [commentToDelete, setCommentToDelete] = useState<any | null>(null);
+  const [deletingComment, setDeletingComment] = useState(false);
+  const confirmDeleteComment = async () => {
+    if (!commentToDelete || deletingComment) return;
+    setDeletingComment(true);
+    try {
+      await deleteIssueComment(commentToDelete.id);
+      const goneId = commentToDelete.id;
+      setComments((prev) => prev.filter((c) => c.id !== goneId));
+      if (replyTo?.id === goneId) setReplyTo(null);
+      setCommentToDelete(null);
+    } catch (err) {
+      toast.error(err, "Couldn't delete the comment.");
+    } finally {
+      setDeletingComment(false);
+    }
+  };
+  // Choosing Reply puts you straight in the box.
+  useEffect(() => {
+    if (replyTo) replyInputRef.current?.focus();
+  }, [replyTo]);
   const [sending, setSending] = useState(false);
   const [description, setDescription] = useState('');
   const [isClosing, setIsClosing] = useState(false);
@@ -92,13 +137,24 @@ export default function IssueDetailDrawer({
   const [mentionDetail, setMentionDetail] = useState<{ type: 'user'; data: any } | { type: 'issue'; data: any } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const commentsEndRef = useRef<HTMLDivElement>(null);
+  const commentsById = new Map(comments.map((c: any) => [c.id, c]));
+  const jumpToComment = (id: string) => {
+    const el = document.querySelector(`[data-comment-id="${CSS.escape(id)}"]`);
+    if (!el) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    setFlashId(id);
+    setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1600);
+  };
   const cachedIssues = currentWorkspace?.id ? (getWorkspaceCache(currentWorkspace.id).issues || []) : [];
   const mentionTrigger = detectMentionTrigger(commentBody);
+  const mentionDocs = useLinkedDocs(currentWorkspace?.id);
   const mentionSuggestions = getMentionSuggestions(
     mentionTrigger,
     members,
     cachedIssues,
-    currentUser?.uid || currentUser?.id || null
+    currentUser?.uid || currentUser?.id || null,
+    mentionDocs
   );
 
   useEffect(() => {
@@ -137,7 +193,7 @@ export default function IssueDetailDrawer({
   }, [issueOpen]);
 
   const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || confirmDeleteOpen) return;
+    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete) return;
     if (e.key === 'Escape') {
       // Let Escape dismiss the mention list first.
       if (mentionTrigger && mentionSuggestions.length > 0) return;
@@ -173,6 +229,8 @@ export default function IssueDetailDrawer({
     setDescription(issue.description || '');
     // A half-written reply belongs to the task it was written on.
     setCommentBody('');
+    setReplyTo(null);
+    setEditingCommentId(null);
     setComments([]);
     setLoadingComments(true);
     const unsub = subscribeToIssueComments(
@@ -271,6 +329,7 @@ export default function IssueDetailDrawer({
     if (!commentBody.trim() || !currentWorkspace?.id || sending) return;
     setSending(true);
     const bodyText = commentBody.trim();
+    const answering = replyTo;
     const actorId = currentUser?.uid || currentUser?.id || null;
     const actorName = currentUser?.name || currentUser?.email || 'Member';
     try {
@@ -281,8 +340,10 @@ export default function IssueDetailDrawer({
         authorName: actorName,
         authorTitle: currentUser?.role || 'Member',
         body: bodyText,
+        replyToId: answering?.id || null,
       });
       setCommentBody('');
+      setReplyTo(null);
     } catch (err) {
       toast.error(err, "Couldn't post your comment. Your text is still in the box.");
       setSending(false);
@@ -302,9 +363,25 @@ export default function IssueDetailDrawer({
         contextLabel: issue.issue_key,
       });
 
+      // Tell the person you answered, unless it's your own comment or they were mentioned.
+      const answeredId: string | null = answering?.author_id || null;
+      const tellAnswered = Boolean(answeredId && answeredId !== actorId && !mentionedIds.includes(answeredId));
+      if (tellAnswered) {
+        createNotification({
+          workspaceId: currentWorkspace.id,
+          userId: answeredId,
+          actorId,
+          type: 'reply',
+          title: `${actorName} replied to you on ${issue.issue_key}`,
+          body: bodyText.length > 140 ? `${bodyText.slice(0, 140)}...` : bodyText,
+          targetView: 'issues',
+          targetId: issue.id,
+        }).catch(console.error);
+      }
+
       const participantIds = Array.from(
         new Set([issue.assignee_id, issue.reporter_id].filter(Boolean))
-      ).filter((id) => id !== actorId && !mentionedIds.includes(id));
+      ).filter((id) => id !== actorId && !mentionedIds.includes(id) && !(tellAnswered && id === answeredId));
 
       for (const participantId of participantIds) {
         createNotification({
@@ -478,7 +555,7 @@ export default function IssueDetailDrawer({
                   variant="plain"
                   size="sm"
                   value={issue.status}
-                  onChange={(_, val) => val && handleFieldChange('status', val)}
+                  onChange={(e, val) => e && val && handleFieldChange('status', val)}
                   aria-label="Status"
                   renderValue={(o) => (
                     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
@@ -509,12 +586,15 @@ export default function IssueDetailDrawer({
                   variant="plain"
                   size="sm"
                   value={issue.assignee_id || ''}
-                  onChange={(_, val) => handleFieldChange('assignee_id', val)}
+                  onChange={(e, val) => e && handleFieldChange('assignee_id', val)}
                   aria-label="Owner"
                   startDecorator={issue.assignee_id ? <PersonAvatar uid={issue.assignee_id} size={18} tooltip={false} /> : undefined}
                   sx={quietFieldSx}
                 >
                   <Option value="">No owner</Option>
+                  {issue.assignee_id && !members.some((m) => m.uid === issue.assignee_id) ? (
+                    <Option value={issue.assignee_id} label="Current owner">Current owner</Option>
+                  ) : null}
                   {members.map((m) => (
                     <Option key={m.uid} value={m.uid} label={ownerLabels.get(m.uid) || m.email}>
                       <PersonChip uid={m.uid} name={ownerLabels.get(m.uid) || m.email} size={18} tooltip={false} />
@@ -538,11 +618,14 @@ export default function IssueDetailDrawer({
                   variant="plain"
                   size="sm"
                   value={issue.department_id || ''}
-                  onChange={(_, val) => handleFieldChange('department_id', val)}
+                  onChange={(e, val) => e && handleFieldChange('department_id', val)}
                   aria-label="Team"
                   sx={quietFieldSx}
                 >
                   <Option value="">No team</Option>
+                  {issue.department_id && !departments.some((d) => d.id === issue.department_id) ? (
+                    <Option value={issue.department_id}>Current team</Option>
+                  ) : null}
                   {departments.map((d) => (
                     <Option key={d.id} value={d.id}>{d.name}</Option>
                   ))}
@@ -560,11 +643,14 @@ export default function IssueDetailDrawer({
                   variant="plain"
                   size="sm"
                   value={issue.project_id || ''}
-                  onChange={(_, val) => handleFieldChange('project_id', val)}
+                  onChange={(e, val) => e && handleFieldChange('project_id', val)}
                   aria-label="Project"
                   sx={quietFieldSx}
                 >
                   <Option value="">No project</Option>
+                  {issue.project_id && !projects.some((p) => p.id === issue.project_id) ? (
+                    <Option value={issue.project_id}>Current project</Option>
+                  ) : null}
                   {projects.map((p) => (
                     <Option key={p.id} value={p.id}>{p.name}</Option>
                   ))}
@@ -578,13 +664,11 @@ export default function IssueDetailDrawer({
 
             <Property label="Due" htmlFor={canEditAllFields ? `due-${issue.id}` : undefined}>
               {canEditAllFields ? (
-                <Input
-                  variant="plain"
-                  size="sm"
-                  type="date"
-                  slotProps={{ input: { id: `due-${issue.id}` } }}
-                  value={issue.due_date || ''}
-                  onChange={(e) => handleFieldChange('due_date', e.target.value)}
+                <DueDateField
+                  key={issue.id}
+                  id={`due-${issue.id}`}
+                  saved={issue.due_date || ''}
+                  onSave={(value) => handleFieldChange('due_date', value)}
                   sx={{ ...quietFieldSx, colorScheme: 'dark', width: 'fit-content', minWidth: 160 }}
                 />
               ) : (
@@ -691,10 +775,12 @@ export default function IssueDetailDrawer({
             ) : (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
                 {comments.map((c) => {
-                  const isHighlighted = matchesHighlightSnippet(c.body, highlightSnippet);
+                  const isHighlighted = matchesHighlightSnippet(c.body, highlightSnippet) || flashId === c.id;
+                  const original = c.reply_to_id ? commentsById.get(c.reply_to_id) || null : null;
                   return (
                     <Box
                       key={c.id}
+                      data-comment-id={c.id}
                       ref={isHighlighted ? highlightedCommentRef : undefined}
                       sx={{
                         mx: -1.5,
@@ -703,6 +789,11 @@ export default function IssueDetailDrawer({
                         borderRadius: t.radii.sm,
                         bgcolor: isHighlighted ? t.colors.active : 'transparent',
                         transition: `background-color 600ms ease-out`,
+                        // Reply shows on the comment you point at, or reach with the keyboard.
+                        '@media (hover: hover)': {
+                          '& .comment-reply': { opacity: 0 },
+                          '&:hover .comment-reply, &:focus-within .comment-reply': { opacity: 1 },
+                        },
                       }}
                     >
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 0.75 }}>
@@ -713,7 +804,34 @@ export default function IssueDetailDrawer({
                         <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
                           {new Date(c.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                         </Typography>
+                        <EditedMark editedAt={c.edited_at} />
+                        <Box className="comment-reply" sx={{ display: 'flex', ml: 'auto', mr: -1, transition: `opacity ${t.motion.fast} ease` }}>
+                          <TextButton
+                            onClick={() => setReplyTo(c)}
+                            aria-label={`Reply to ${c.author_name || 'this comment'}`}
+                            sx={{ fontSize: t.typography.fontSize.small }}
+                          >
+                            Reply
+                          </TextButton>
+                          {myId && c.author_id === myId && editingCommentId !== c.id && (
+                            <EditButton createdAt={c.created_at} onEdit={() => setEditingCommentId(c.id)} />
+                          )}
+                          {myId && c.author_id === myId && (
+                            <TextButton
+                              onClick={() => setCommentToDelete(c)}
+                              aria-label="Delete your comment"
+                              sx={{ fontSize: t.typography.fontSize.small, '@media (hover: hover)': { '&:hover': { color: t.colors.risk } } }}
+                            >
+                              Delete
+                            </TextButton>
+                          )}
+                        </Box>
                       </Box>
+                      {c.reply_to_id && (
+                        <Box sx={{ pl: 3.5, mb: 0.75 }}>
+                          <ReplyQuote original={original} onJump={original ? () => jumpToComment(original.id) : undefined} />
+                        </Box>
+                      )}
                       <Typography
                         component="div"
                         sx={{
@@ -726,13 +844,23 @@ export default function IssueDetailDrawer({
                           overflowWrap: 'anywhere',
                         }}
                       >
-                        <MentionMessageText
-                          text={c.body}
-                          members={members}
-                          issues={cachedIssues}
-                          onClickMember={(member) => setMentionDetail({ type: 'user', data: member })}
-                          onClickIssue={(issueItem) => setMentionDetail({ type: 'issue', data: issueItem })}
-                        />
+                        {editingCommentId === c.id ? (
+                          <InlineEdit
+                            initial={c.body}
+                            label="Edit your comment"
+                            onCancel={() => setEditingCommentId(null)}
+                            onSave={(text) => saveCommentEdit(c.id, text)}
+                          />
+                        ) : (
+                          <MentionMessageText
+                            text={c.body}
+                            members={members}
+                            issues={cachedIssues}
+                            onClickMember={(member) => setMentionDetail({ type: 'user', data: member })}
+                            onClickIssue={(issueItem) => setMentionDetail({ type: 'issue', data: issueItem })}
+                            docs={mentionDocs}
+                          />
+                        )}
                       </Typography>
                     </Box>
                   );
@@ -744,6 +872,35 @@ export default function IssueDetailDrawer({
         </Box>
 
         {/* Reply */}
+        {replyTo && (
+          <Box
+            aria-live="polite"
+            sx={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 1.5,
+              px: { xs: 2.5, md: 4 },
+              pt: 1.5,
+              mb: -1,
+              flexShrink: 0,
+              fontSize: t.typography.fontSize.small,
+              letterSpacing: t.typography.tracking.small,
+              color: t.colors.textTertiary,
+              animation: 'commentReplyIn 150ms cubic-bezier(0.23, 1, 0.32, 1)',
+              '@keyframes commentReplyIn': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+            }}
+          >
+            <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Replying to <Box component="span" sx={{ color: t.colors.textSecondary }}>{replyTo.author_name || 'Someone'}</Box>
+              {': '}
+              {commentSnippet(replyTo.body, 120)}
+            </Box>
+            <TextButton onClick={() => setReplyTo(null)} sx={{ flexShrink: 0, fontSize: t.typography.fontSize.small }}>
+              Cancel
+            </TextButton>
+          </Box>
+        )}
         <Box
           component="form"
           onSubmit={handleSendComment}
@@ -763,6 +920,7 @@ export default function IssueDetailDrawer({
             issues={cachedIssues}
             currentUserId={currentUser?.uid || currentUser?.id || null}
             activeIndex={mentionIndex}
+            docs={mentionDocs}
             onSelect={(insertion) => {
               if (!mentionTrigger) return;
               setCommentBody((prev) => applyMentionSelection(prev, mentionTrigger, insertion));
@@ -775,7 +933,7 @@ export default function IssueDetailDrawer({
                 sx={{
                   position: 'absolute',
                   inset: 0,
-                  px: 1.5,
+                  px: 0,
                   py: 1,
                   pointerEvents: 'none',
                   whiteSpace: 'pre-wrap',
@@ -788,17 +946,24 @@ export default function IssueDetailDrawer({
                   zIndex: 1,
                 }}
               >
-                <MentionMessageText text={commentBody} members={members} issues={cachedIssues} inlineOnly />
+                <MentionMessageText text={commentBody} members={members} issues={cachedIssues} docs={mentionDocs} inlineOnly />
               </Box>
             )}
             <Textarea
               minRows={1}
               maxRows={5}
-              placeholder="Reply. @ for people, # for tasks"
-              aria-label="Reply"
+              placeholder={replyTo ? `Reply to ${replyTo.author_name || 'this comment'}` : 'Reply. @ for people or docs, # for tasks'}
+              aria-label={replyTo ? `Reply to ${replyTo.author_name || 'this comment'}` : 'Reply'}
               value={commentBody}
               onChange={(e) => setCommentBody(e.target.value)}
+              slotProps={{ textarea: { ref: replyInputRef } }}
               onKeyDown={(e) => {
+                if (e.key === 'Escape' && replyTo && !mentionTrigger) {
+                  e.preventDefault();
+                  e.stopPropagation(); // cancel the reply, don't close the task
+                  setReplyTo(null);
+                  return;
+                }
                 if (mentionTrigger && mentionSuggestions.length > 0) {
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
@@ -831,11 +996,13 @@ export default function IssueDetailDrawer({
                 fontFamily: t.typography.fontFamily,
                 fontSize: t.typography.fontSize.regular,
                 lineHeight: 1.5,
-                bgcolor: t.colors.canvas,
-                borderRadius: t.radii.sm,
-                px: 1.5,
+                // No box: the line you write on, like every other place you write.
+                bgcolor: 'transparent',
+                '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
+                px: 0,
                 py: 1,
                 '--Textarea-focusedThickness': '0px',
+                '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
                 '& textarea': {
                   color: commentBody ? 'transparent' : t.colors.textPrimary,
                   caretColor: t.colors.textPrimary,
@@ -845,16 +1012,22 @@ export default function IssueDetailDrawer({
               }}
             />
           </Box>
-          <Button
-            size="sm"
-            type="submit"
-            disabled={!commentBody.trim() || sending}
-            sx={{ ...primaryButtonSx, minHeight: 38, px: 2 }}
-          >
-            {sending ? 'Sending' : 'Send'}
-          </Button>
+          <Box sx={{ minWidth: 28, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+            {commentBody.trim() && <SendKey label={replyTo ? 'Reply' : 'Send'} disabled={sending} />}
+          </Box>
         </Box>
       </Box>
+      <ConfirmDialog
+        open={Boolean(commentToDelete)}
+        title="Delete comment?"
+        confirmLabel="Delete comment"
+        busyLabel="Deleting…"
+        busy={deletingComment}
+        onConfirm={confirmDeleteComment}
+        onCancel={() => !deletingComment && setCommentToDelete(null)}
+      >
+        Your comment will be removed for everyone. Replies to it stay. This can't be undone.
+      </ConfirmDialog>
       <MentionDetailModal
         detail={mentionDetail}
         members={members}
@@ -915,5 +1088,109 @@ function Property({ label, htmlFor, children }: { label: string; htmlFor?: strin
       </Typography>
       <Box sx={{ minWidth: 0 }}>{children}</Box>
     </>
+  );
+}
+
+function commentSnippet(text: string, max = 90) {
+  const one = String(text || '').replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/** One line above a reply: who it answers and how that comment began. Click to see it. */
+function ReplyQuote({ original, onJump }: { original: any | null; onJump?: () => void }) {
+  const t = linearTokens;
+  const lineSx = {
+    display: 'block',
+    maxWidth: '100%',
+    pl: 1.25,
+    borderLeft: `2px solid ${t.colors.borderMedium}`,
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    lineHeight: 1.5,
+    color: t.colors.textTertiary,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap' as const,
+  };
+  if (!original) {
+    return <Box component="span" sx={lineSx}>Replying to a comment that was removed</Box>;
+  }
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={onJump}
+      title="Show the original comment"
+      sx={{
+        border: 'none',
+        font: 'inherit',
+        p: 0,
+        bgcolor: 'transparent',
+        ...lineSx,
+        textAlign: 'left',
+        cursor: 'pointer',
+        transition: `color ${t.motion.fast} ease`,
+        '@media (hover: hover)': { '&:hover': { color: t.colors.textSecondary } },
+        '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2, borderRadius: '2px' },
+      }}
+    >
+      <Box component="span" sx={{ color: t.colors.textSecondary }}>{original.author_name || 'Someone'}</Box>
+      {': '}
+      {commentSnippet(original.body)}
+    </Box>
+  );
+}
+
+/** "Edit" on your own comment, shown only for 5 minutes after posting. */
+function EditButton({ createdAt, onEdit }: { createdAt: string; onEdit: () => void }) {
+  const t = linearTokens;
+  const open = useEditWindow(createdAt, true);
+  if (!open) return null;
+  return (
+    <TextButton onClick={onEdit} aria-label="Edit your comment" sx={{ fontSize: t.typography.fontSize.small }}>
+      Edit
+    </TextButton>
+  );
+}
+
+/**
+ * A due date that is saved only once it is a whole, sensible date. The browser
+ * reports each keystroke of the year (0002, 0020, 0202, 2026), so saving on
+ * every change would store a year like 0002. A picked date saves at once; a
+ * cleared field saves when you leave it.
+ */
+function isSensibleDate(value: string) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  return year >= 1900 && year <= 2199 && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+}
+
+function DueDateField({ id, saved, onSave, sx }: { id: string; saved: string; onSave: (value: string) => void; sx?: any }) {
+  const [draft, setDraft] = useState(saved);
+  // Follow the saved value when it changes elsewhere (another session, a reload).
+  useEffect(() => setDraft(saved), [saved]);
+  const commit = (value: string) => {
+    if (value === saved) return;
+    if (value === '' || isSensibleDate(value)) onSave(value);
+  };
+  return (
+    <Input
+      variant="plain"
+      size="sm"
+      type="date"
+      slotProps={{ input: { id, min: '1900-01-01', max: '2199-12-31' } }}
+      value={draft}
+      onChange={(e) => {
+        const value = e.target.value;
+        setDraft(value);
+        if (value !== '' && isSensibleDate(value)) commit(value);
+      }}
+      onBlur={() => {
+        if (draft === '' || isSensibleDate(draft)) commit(draft);
+        else setDraft(saved);
+      }}
+      sx={sx}
+    />
   );
 }

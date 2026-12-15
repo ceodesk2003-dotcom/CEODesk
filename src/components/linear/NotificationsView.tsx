@@ -1,5 +1,6 @@
 'use client';
 
+import { RowListSkeleton } from './ShimmerSkeleton';
 import { PersonAvatar } from '../ui/People';
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Box, Typography } from '@mui/joy';
@@ -101,7 +102,7 @@ export default function NotificationsView({
         </Typography>
 
         {loading && notifications.length === 0 ? (
-          <Typography sx={{ mt: 4, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>Loading…</Typography>
+          <Box sx={{ mt: 4 }}><RowListSkeleton rows={6} /></Box>
         ) : notifications.length === 0 ? (
           <EmptyState sx={{ mt: 3 }}>
             Nothing yet. You’ll hear here when someone assigns you a task, mentions you or replies.

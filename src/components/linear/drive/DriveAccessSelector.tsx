@@ -50,7 +50,7 @@ export default function DriveAccessSelector({
       <Select
         size="sm"
         value={(kind === 'team' ? departmentId : projectId) || items[0]?.id}
-        onChange={(_, val) => (kind === 'team' ? onChangeDepartment : onChangeProject)((val as string) || '')}
+        onChange={(e, val) => e && (kind === 'team' ? onChangeDepartment : onChangeProject)((val as string) || '')}
         aria-label={kind === 'team' ? 'Team' : 'Project'}
         sx={{ mt: 1, maxWidth: 320 }}
       >

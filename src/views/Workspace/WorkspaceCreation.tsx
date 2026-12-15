@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Box, Typography, Button, FormControl, FormLabel, Input } from '@mui/joy';
 import { useNavigate } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
@@ -19,8 +19,29 @@ const WorkspaceCreation = () => {
   const navigate = useNavigate();
   const { currentUser, userProfile, updateUserProfile, setActiveWorkspace, setWorkspaces, workspaces, signOut } = useAuth();
 
-  // Wizard step: 1 = "Set up your profile", 2 = "Create a workspace"
-  const [step, setStep] = useState(1);
+  // Someone who already belongs to a workspace and has no invite waiting is
+  // here to create another workspace ("Create another workspace"). They are
+  // never sent back into the workspace they already have.
+  const [hasInvite] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.sessionStorage.getItem('invitedToken') || window.sessionStorage.getItem('invitedWorkspaceId'))
+  );
+  const creatingAnother = !hasInvite && Object.keys(workspaces || {}).length > 0;
+
+  // Wizard step: 1 = "Set up your profile", 2 = "Create a workspace".
+  // A profile that is already complete is not asked for again.
+  // Decided on the first render when the profile is already loaded, so the
+  // profile step never shows (screen readers announced its heading).
+  const profileComplete = Boolean((userProfile?.firstname || currentUser?.name) && userProfile?.job_title);
+  const [step, setStep] = useState(() => (creatingAnother && profileComplete ? 2 : 1));
+  const skippedProfile = useRef(creatingAnother && profileComplete);
+  useEffect(() => {
+    // The profile arrived after the first render.
+    if (skippedProfile.current || !creatingAnother || !profileComplete) return;
+    skippedProfile.current = true;
+    setStep(2);
+  }, [creatingAnother, profileComplete]);
   const [signingOut, setSigningOut] = useState(false);
 
   // Step 1: Profile state
@@ -97,7 +118,8 @@ const WorkspaceCreation = () => {
     const existingWsIds = Object.keys(workspaces || {});
     const invitedWsId = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedWorkspaceId') : null;
     const invitedToken = typeof window !== 'undefined' ? window.sessionStorage.getItem('invitedToken') : null;
-    let targetWsId = invitedWsId || (existingWsIds.length > 0 ? existingWsIds[0] : null);
+    // Without an invite, the next step is always creating a workspace.
+    let targetWsId = invitedWsId || null;
     if (targetWsId) {
       const uid = currentUser?.uid || currentUser?.id;
       if (invitedToken && uid) {
@@ -182,9 +204,7 @@ const WorkspaceCreation = () => {
   };
 
   const userEmail = currentUser?.email || '';
-  const joiningExisting =
-    Object.keys(workspaces || {}).length > 0 ||
-    (typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('invitedWorkspaceId')));
+  const joiningExisting = hasInvite;
 
   const labelSx = {
     mb: 1,
@@ -271,13 +291,15 @@ const WorkspaceCreation = () => {
 
   return (
     <AuthLayout
-      title="Create a workspace"
+      title={creatingAnother ? 'Create another workspace' : 'Create a workspace'}
       intro="This is your company’s home in CEODesk. You can invite your team as soon as it’s ready."
       error={error}
       footer={footer}
       onBack={
         creatingWorkspace
           ? undefined
+          : creatingAnother && skippedProfile.current
+          ? () => navigate('/workspace/selection?choose=1')
           : () => {
               setError('');
               setStep(1);

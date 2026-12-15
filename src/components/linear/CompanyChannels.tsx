@@ -1,12 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Box, Typography, Select, Option } from '@mui/joy';
 import { linearTokens as t, quietFieldSx } from '../../theme/linearTheme';
 import Chat from '../Chat';
-import FileShare from '../FileShare';
 import { useAuth } from '../../contexts/AuthContext';
-import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
 
 /** A channel name in the list: grey, bright when it's the one open. */
@@ -63,12 +61,10 @@ export default function CompanyChannels({
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
 }) {
-  const { currentWorkspace, currentUser } = useAuth();
-  const [activeTab, setActiveTab] = useState<'chat' | 'files'>('chat');
+  const { currentWorkspace } = useAuth();
 
   const activeMode = selectedProject ? 'project' : 'department';
   const currentChannel = selectedProject || selectedDepartment || departments[0] || null;
-  const showFiles = activeMode === 'department' && activeTab === 'files';
 
   const openDepartment = (dept: any) => {
     onSelectProject?.(null);
@@ -76,7 +72,6 @@ export default function CompanyChannels({
   };
   const openProject = (proj: any) => {
     onSelectProject?.(proj);
-    setActiveTab('chat');
   };
 
   if (!currentChannel) {
@@ -107,7 +102,7 @@ export default function CompanyChannels({
           flexShrink: 0,
           overflowY: 'auto',
           px: 1.5,
-          pt: 6,
+          pt: 9,
           pb: 4,
         }}
       >
@@ -139,7 +134,7 @@ export default function CompanyChannels({
         <Box
           sx={{
             px: { xs: 2.5, md: 4 },
-            pt: { xs: 2, md: 6 },
+            pt: { xs: 4, md: 9 },
             pb: 1,
             display: 'flex',
             alignItems: 'baseline',
@@ -156,7 +151,8 @@ export default function CompanyChannels({
               size="sm"
               aria-label="Channel"
               value={activeMode === 'project' ? `p:${selectedProject?.id}` : `d:${currentChannel?.id}`}
-              onChange={(_, val) => {
+              onChange={(e, val) => {
+                if (!e) return;
                 const v = String(val || '');
                 if (v.startsWith('p:')) {
                   const proj = projects.find((p) => p.id === v.slice(2));
@@ -195,39 +191,16 @@ export default function CompanyChannels({
             )}
           </Box>
 
-          {activeMode === 'department' && (
-            <Box role="group" aria-label="Show" sx={{ display: 'flex', mr: -1 }}>
-              {(['chat', 'files'] as const).map((tab) => {
-                const on = activeTab === tab;
-                return (
-                  <TextButton
-                    key={tab}
-                    aria-pressed={on}
-                    onClick={() => setActiveTab(tab)}
-                    sx={{ color: on ? t.colors.textPrimary : t.colors.textTertiary, fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal }}
-                  >
-                    {tab === 'chat' ? 'Messages' : 'Files'}
-                  </TextButton>
-                );
-              })}
-            </Box>
-          )}
         </Box>
 
         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          {showFiles ? (
-            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 4 }, py: 2 }}>
-              <FileShare department={currentChannel} workspaceId={currentWorkspace?.id} currentUser={currentUser} />
-            </Box>
-          ) : (
-            <Chat
-              department={activeMode === 'department' ? currentChannel : null}
-              project={activeMode === 'project' ? selectedProject : null}
-              workspaceId={currentWorkspace?.id}
-              highlightSnippet={highlightSnippet}
-              onHighlightShown={onHighlightShown}
-            />
-          )}
+          <Chat
+            department={activeMode === 'department' ? currentChannel : null}
+            project={activeMode === 'project' ? selectedProject : null}
+            workspaceId={currentWorkspace?.id}
+            highlightSnippet={highlightSnippet}
+            onHighlightShown={onHighlightShown}
+          />
         </Box>
       </Box>
     </Box>

@@ -129,15 +129,8 @@ async function fetchExactAndRecentFromSupabase(params: {
       .lte('created_at', endIso)
       .order('created_at', { ascending: false })
       .limit(15),
-    supabaseAdmin
-      .from('godseye_chats')
-      .select('id, workspace_id, user_id, sender, message, created_at')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', userId)
-      .gte('created_at', startIso)
-      .lte('created_at', endIso)
-      .order('created_at', { ascending: false })
-      .limit(15),
+    // GodsEye's own chat is not read as company memory (see below).
+    Promise.resolve({ data: [] as any[] }),
   ]);
 
   const items: RetrievedMemoryItem[] = [];
@@ -303,12 +296,15 @@ export async function retrieveHybridConversationMemory(params: {
   workspaceId: string;
   userId: string;
   topK?: number;
+  /** Optional: reuse an access check and question embedding already made for this request. */
+  accessCtx?: Awaited<ReturnType<typeof getUserWorkspaceAccessContext>>;
+  queryVector?: Promise<number[]>;
 }): Promise<HybridMemoryResult> {
   const { question, workspaceId, userId, topK = 6 } = params;
   const timeZone = await getUserTimezone(userId);
   const resolvedRange = resolveRelativeDateRange(question, timeZone);
 
-  const accessCtx = await getUserWorkspaceAccessContext(workspaceId, userId);
+  const accessCtx = params.accessCtx || (await getUserWorkspaceAccessContext(workspaceId, userId));
   if (!accessCtx.isMember) {
     return { timeZone, resolvedRange, items: [] };
   }
@@ -325,7 +321,7 @@ export async function retrieveHybridConversationMemory(params: {
   // B. Semantic Zilliz Retrieval
   const semanticItems: RetrievedMemoryItem[] = [];
   try {
-    const queryVector = await generateEmbedding(question, 'RETRIEVAL_QUERY');
+    const queryVector = await (params.queryVector || generateEmbedding(question, 'RETRIEVAL_QUERY'));
     await logAiUsage({
       workspaceId,
       operationType: 'query_embed',
@@ -370,6 +366,9 @@ export async function retrieveHybridConversationMemory(params: {
       for (const hit of hits) {
         const chunk = chunkMap.get(hit.chunk_id || hit.id);
         if (!chunk) continue;
+        // GodsEye's own earlier answers are not company records. Fed back as
+        // "memory", one wrong answer was repeated as fact in later answers.
+        if (chunk.source_type === 'godseye_chat') continue;
 
         if (
           !canUserAccessMemory(

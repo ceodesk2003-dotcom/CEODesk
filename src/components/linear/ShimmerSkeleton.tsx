@@ -12,6 +12,8 @@ const shimmerSx = {
     '0%': { backgroundPosition: '200% 0' },
     '100%': { backgroundPosition: '-200% 0' },
   },
+  // A still placeholder is enough for people who asked for less motion.
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none', background: linearTokens.colors.subtle },
 };
 
 export function ShimmerBox({
@@ -134,6 +136,135 @@ export function WorkspaceSelectionSkeleton() {
               <ShimmerBox width="30%" height={11} />
             </Box>
           ))}
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Page skeletons. Each one has the shape of the screen it stands in for, so
+// nothing moves when the real content arrives.
+
+const t = linearTokens;
+/** Widths that vary a little, so a list doesn't read as a grid of bars. */
+const W = ['46%', '62%', '38%', '55%', '42%', '58%', '34%', '50%'];
+
+/** Tasks: a group label, then rows of key, title + owner line, and status. */
+export function TaskRowsSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <Box aria-busy="true" aria-label="Loading tasks">
+      <ShimmerBox width={96} height={12} sx={{ mb: 2 }} />
+      {Array.from({ length: rows }).map((_, i) => (
+        <Box
+          key={i}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: 'minmax(0, 1fr) auto', sm: '64px minmax(0, 1fr) auto' },
+            alignItems: 'center',
+            columnGap: 2,
+            py: 1.75,
+            minHeight: 68,
+          }}
+        >
+          <ShimmerBox width={40} height={11} sx={{ display: { xs: 'none', sm: 'block' } }} />
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <ShimmerBox width={W[i % W.length]} height={14} />
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <ShimmerBox width={16} height={16} borderRadius="50%" />
+              <ShimmerBox width={i % 2 ? 90 : 120} height={10} />
+            </Box>
+          </Box>
+          <ShimmerBox width={64} height={11} />
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** A list of rows like Notifications: a face, a line, a grey line, the time. */
+export function RowListSkeleton({ rows = 6, avatar = true }: { rows?: number; avatar?: boolean }) {
+  return (
+    <Box aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }).map((_, i) => (
+        <Box key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, py: 2 }}>
+          <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              {avatar && <ShimmerBox width={20} height={20} borderRadius="50%" />}
+              <ShimmerBox width={W[i % W.length]} height={14} />
+            </Box>
+            <ShimmerBox width={i % 3 === 0 ? '70%' : '48%'} height={11} />
+          </Box>
+          <ShimmerBox width={48} height={11} />
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** Reports: a day, then a few updates, each a name and two lines of text. */
+export function ReportsSkeleton({ entries = 3 }: { entries?: number }) {
+  return (
+    <Box aria-busy="true" aria-label="Loading reports">
+      <ShimmerBox width={88} height={13} sx={{ mb: 3 }} />
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {Array.from({ length: entries }).map((_, i) => (
+          <Box key={i}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5 }}>
+              <ShimmerBox width={24} height={24} borderRadius="50%" />
+              <ShimmerBox width={i % 2 ? 110 : 140} height={13} />
+              <ShimmerBox width={56} height={11} />
+            </Box>
+            <Box sx={{ pl: { sm: 4 }, display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <ShimmerBox width="92%" height={12} />
+              <ShimmerBox width={W[i % W.length]} height={12} />
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+/** Home: the briefing's lines, at the size the briefing is set in. */
+export function BriefingSkeleton() {
+  return (
+    <Box aria-busy="true" aria-label="Writing your briefing" sx={{ mt: 3, maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <ShimmerBox width="100%" height={18} />
+      <ShimmerBox width="88%" height={18} />
+      <ShimmerBox width="52%" height={18} />
+    </Box>
+  );
+}
+
+/** A few short entries in a nav list (e.g. teams) while they load. */
+export function NavItemsSkeleton({ count = 2 }: { count?: number }) {
+  return (
+    <Box aria-busy="true" aria-label="Loading" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, py: 1 }}>
+      {Array.from({ length: count }).map((_, i) => (
+        <ShimmerBox key={i} width={i % 2 ? 72 : 96} height={11} />
+      ))}
+    </Box>
+  );
+}
+
+/** The whole app while your account loads: the nav column and a page. */
+export function AppShellSkeleton() {
+  return (
+    <Box aria-busy="true" aria-label="Loading CEODesk" sx={{ height: '100dvh', display: 'flex', bgcolor: t.colors.canvas }}>
+      <Box sx={{ display: { xs: 'none', md: 'flex' }, flexDirection: 'column', gap: 3.5, width: { md: 208, lg: 240 }, pl: { md: 4, lg: 5 }, pt: 6 }}>
+        {[3, 4, 1].map((n, g) => (
+          <Box key={g} sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+            {Array.from({ length: n }).map((_, i) => (
+              <ShimmerBox key={i} width={[64, 92, 52, 76][(g + i) % 4]} height={12} />
+            ))}
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
+        <ShimmerBox width={200} height={30} sx={{ mb: 6 }} />
+        <Box sx={{ maxWidth: 760 }}>
+          <RowListSkeleton rows={5} avatar={false} />
         </Box>
       </Box>
     </Box>

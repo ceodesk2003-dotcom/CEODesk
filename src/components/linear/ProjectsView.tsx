@@ -1,5 +1,6 @@
 'use client';
 
+import { RowListSkeleton } from './ShimmerSkeleton';
 import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -41,6 +42,8 @@ interface ProjectsViewProps {
   onOpenProjectIssues?: (projectId: string) => void;
   onOpenProjectChannel?: (project: any) => void;
   onOpenCreateTeam?: () => void;
+  /** Projects haven't arrived yet: show their shape, not "No projects yet". */
+  loading?: boolean;
 }
 
 export default function ProjectsView({
@@ -52,6 +55,7 @@ export default function ProjectsView({
   onOpenProjectIssues,
   onOpenProjectChannel,
   onOpenCreateTeam,
+  loading = false,
 }: ProjectsViewProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const toast = useToast();
@@ -282,7 +286,9 @@ export default function ProjectsView({
         )}
 
         <Box sx={{ mt: { xs: 5, md: 7 } }}>
-          {visibleProjects.length === 0 ? (
+          {loading && visibleProjects.length === 0 ? (
+            <RowListSkeleton rows={4} avatar={false} />
+          ) : visibleProjects.length === 0 ? (
             <EmptyState
               actionLabel={canCreateHere ? 'New project' : undefined}
               onAction={canCreateHere ? () => setShowNewModal(true) : undefined}

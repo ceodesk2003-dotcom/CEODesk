@@ -10,7 +10,9 @@ Sentry.init({
     Sentry.replayIntegration(),
     Sentry.feedbackIntegration({
       colorScheme: 'dark',
-      triggerLabel: 'Report a bug',
+      // No floating button: it covered inputs in the corner. The form opens
+      // from "Report a bug" in the name menu (src/lib/bugReport.ts).
+      autoInject: false,
       // Same colours as the app (src/theme/linearTheme.ts).
       themeDark: {
         foreground: '#e6e6e6',

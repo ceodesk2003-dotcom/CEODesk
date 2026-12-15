@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../supabaseAdmin';
-import { generateEmbedding } from './gemini';
+import { generateEmbedding, getGeminiChatModel } from './gemini';
+import { logAiUsage } from './memoryWorker';
 import { processPdfDocument } from './pdfProcessor';
 import {
   isPdfFile,
@@ -187,6 +188,19 @@ export async function ingestDocument(
     if (updateErr) {
       throw new Error(`Failed to update indexing status: ${updateErr.message}`);
     }
+
+    // Record the AI work for this file: reading each PDF page (Gemini counts a
+    // PDF page as about 258 input tokens, plus the instructions) and the
+    // embeddings of the stored text. Estimates, like the other usage rows.
+    const pdfPages = isPdfFile(documentName, mimeType) ? processed.totalPages : 0;
+    const embeddedChars = savedChunks.reduce((n: number, c: any) => n + String(c.content_text || '').length, 0);
+    await logAiUsage({
+      workspaceId,
+      userId: ownerId,
+      operationType: 'document_index',
+      modelName: pdfPages ? `${getGeminiChatModel()} + gemini-embedding-001` : 'gemini-embedding-001',
+      inputTokens: pdfPages * (258 + 250) + Math.ceil(embeddedChars / 4),
+    }).catch(() => {});
 
     return {
       documentId,

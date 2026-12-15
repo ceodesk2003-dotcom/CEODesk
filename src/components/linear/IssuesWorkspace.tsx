@@ -1,5 +1,6 @@
 'use client';
 
+import { TaskRowsSkeleton } from './ShimmerSkeleton';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Box, Typography, Button, Select, Option, Dropdown, MenuButton, Menu, MenuItem, ListDivider, ListItemDecorator } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
@@ -44,6 +45,8 @@ interface IssuesWorkspaceProps {
   externalIssues?: any[];
   loading?: boolean;
   externalCreateTrigger?: { type: 'feature' | 'bug' | 'todo'; nonce: number } | null;
+  /** Called once the trigger has opened the window, so it doesn't fire again on the next visit. */
+  onExternalCreateHandled?: () => void;
   onIssueDeleted?: (issueId: string) => void;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
@@ -87,6 +90,7 @@ export default function IssuesWorkspace({
   externalIssues,
   loading = false,
   externalCreateTrigger = null,
+  onExternalCreateHandled,
   onIssueDeleted,
   highlightSnippet = null,
   onHighlightShown,
@@ -138,7 +142,10 @@ export default function IssuesWorkspace({
     if (externalCreateTrigger) {
       setModalType(externalCreateTrigger.type);
       setModalOpen(true);
+      onExternalCreateHandled?.();
     }
+    // Only a new trigger opens the window, not a change of callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalCreateTrigger]);
 
   useEffect(() => {
@@ -259,7 +266,7 @@ export default function IssuesWorkspace({
         aria-label={`Status of ${issue.issue_key || issue.title}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
-        onChange={(_, val) => val && val !== issue.status && handleStatusChange(issue.id, val as string)}
+        onChange={(e, val) => e && val && val !== issue.status && handleStatusChange(issue.id, val as string)}
         renderValue={(o) => (
           <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
             {dot(token.color)}
@@ -593,7 +600,7 @@ export default function IssuesWorkspace({
 
         <Box sx={{ mt: { xs: 4, md: 6 } }}>
           {loading && issues.length === 0 ? (
-            <Typography sx={{ color: t.colors.textTertiary, fontSize: t.typography.fontSize.regular }}>Loading tasks…</Typography>
+            <TaskRowsSkeleton />
           ) : !hasIssues ? (
             filtersActive ? (
               <EmptyState actionLabel="Clear filters" onAction={clearFilters}>No tasks match these filters.</EmptyState>

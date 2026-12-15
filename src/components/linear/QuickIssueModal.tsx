@@ -81,7 +81,7 @@ export default function QuickIssueModal({
         severity: issueType === 'bug' ? severity : null,
         errorSnippet: issueType === 'bug' ? errorSnippet.trim() : '',
         assigneeId: assigneeId || null,
-        reporterId: currentUser?.uid || null,
+        reporterId: currentUser?.uid || currentUser?.id || null,
         dueDate: dueDate || null,
       });
       if (assigneeId && created?.id) {

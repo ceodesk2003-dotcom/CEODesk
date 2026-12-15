@@ -317,7 +317,7 @@ export default function TeamWorkspaceView({
 
       {activeTab === 'channel' ? (
         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', mt: 2 }}>
-          <Chat department={department} workspaceId={currentWorkspace?.id} />
+          <Chat department={department} workspaceId={currentWorkspace?.id} gutter={{ xs: 2.5, md: 6, lg: 10 }} />
         </Box>
       ) : activeTab === 'projects' ? (
         <ProjectsView

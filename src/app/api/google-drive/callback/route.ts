@@ -77,10 +77,13 @@ export async function GET(request: NextRequest) {
       throw upsertError;
     }
 
-    const targetUrl = new URL(
-      decodedState.returnTo || '/dashboard?view=documents',
-      request.nextUrl.origin
-    );
+    // Only follow same-site paths. "https://evil.com" or "//evil.com" would leave the site.
+    const requested = decodedState.returnTo || '';
+    const safeReturn =
+      requested.startsWith('/') && !requested.startsWith('//') && !requested.startsWith('/\\')
+        ? requested
+        : '/dashboard?view=documents';
+    const targetUrl = new URL(safeReturn, request.nextUrl.origin);
     targetUrl.searchParams.set('view', 'documents');
     targetUrl.searchParams.set('drive', 'connected');
 

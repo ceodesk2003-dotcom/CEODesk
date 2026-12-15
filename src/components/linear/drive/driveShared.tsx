@@ -1,12 +1,4 @@
 // Types, access-level config and pure helpers shared by the Drive document screens.
-import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
-import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined';
-import SlideshowOutlinedIcon from '@mui/icons-material/SlideshowOutlined';
-import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
-import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
-import { linearTokens } from '../../../theme/linearTheme';
 
 declare global {
   interface Window {
@@ -71,51 +63,6 @@ export interface BreadcrumbNode {
   name: string;
 }
 
-// Visual themes for the 4 document visibility tiers
-export const VISIBILITY_CONFIG: Record<
-  DocumentVisibility,
-  {
-    label: string;
-    description: string;
-    badgeText: string;
-    color: string;
-    bg: string;
-    borderColor: string;
-  }
-> = {
-  company: {
-    label: 'Company Wide',
-    description: 'Open to everyone in the company workspace',
-    badgeText: 'Company Wide',
-    color: linearTokens.colors.done,
-    bg: 'rgba(93, 158, 124, 0.12)',
-    borderColor: 'rgba(93, 158, 124, 0.35)',
-  },
-  team: {
-    label: 'Team Only',
-    description: 'Restricted to members of your team / department',
-    badgeText: 'Team Only',
-    color: linearTokens.colors.textSecondary,
-    bg: 'rgba(255, 255, 255, 0.06)',
-    borderColor: 'rgba(255, 255, 255, 0.10)',
-  },
-  project: {
-    label: 'Project Team',
-    description: 'Restricted to teams & members involved in this project',
-    badgeText: 'Project Team',
-    color: linearTokens.colors.textSecondary,
-    bg: 'rgba(255, 255, 255, 0.06)',
-    borderColor: 'rgba(255, 255, 255, 0.10)',
-  },
-  private: {
-    label: 'Private (Just Me)',
-    description: 'Restricted to you only — hidden from all other teammates',
-    badgeText: 'Private',
-    color: linearTokens.colors.warn,
-    bg: 'rgba(216, 182, 74, 0.12)',
-    borderColor: 'rgba(216, 182, 74, 0.35)',
-  },
-};
 
 /**
  * Extracts a unique canonical Google Drive resource ID (drive_file_id, drive_folder_id,
@@ -175,59 +122,13 @@ export function formatDate(iso?: string) {
   }
 }
 
-export function getFileTypeMeta(mimeType: string) {
-  if (mimeType === 'application/vnd.google-apps.folder') {
-    return {
-      label: 'Folder',
-      icon: <FolderOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.in_progress.color }} />,
-      color: linearTokens.colors.status.in_progress.color,
-      bg: linearTokens.colors.status.in_progress.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.document') || mimeType.includes('word')) {
-    return {
-      label: 'Google Doc',
-      icon: <DescriptionOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textSecondary }} />,
-      color: linearTokens.colors.textSecondary,
-      bg: linearTokens.colors.issueType.feature.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.spreadsheet') || mimeType.includes('sheet') || mimeType.includes('excel')) {
-    return {
-      label: 'Google Sheet',
-      icon: <TableChartOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.done.color }} />,
-      color: linearTokens.colors.status.done.color,
-      bg: linearTokens.colors.status.done.bg,
-    };
-  }
-  if (mimeType.includes('google-apps.presentation') || mimeType.includes('presentation') || mimeType.includes('powerpoint')) {
-    return {
-      label: 'Google Slides',
-      icon: <SlideshowOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.todo.color }} />,
-      color: linearTokens.colors.status.todo.color,
-      bg: linearTokens.colors.status.todo.bg,
-    };
-  }
-  if (mimeType.includes('pdf')) {
-    return {
-      label: 'PDF Document',
-      icon: <PictureAsPdfOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.blocked.color }} />,
-      color: linearTokens.colors.status.blocked.color,
-      bg: linearTokens.colors.status.blocked.bg,
-    };
-  }
-  if (mimeType.startsWith('image/')) {
-    return {
-      label: 'Image',
-      icon: <ImageOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textSecondary }} />,
-      color: linearTokens.colors.textSecondary,
-      bg: 'rgba(255, 255, 255, 0.06)',
-    };
-  }
-  return {
-    label: 'File',
-    icon: <InsertDriveFileOutlinedIcon sx={{ fontSize: 18, color: linearTokens.colors.textTertiary }} />,
-    color: linearTokens.colors.textTertiary,
-    bg: 'rgba(255, 255, 255, 0.06)',
-  };
+/** What kind of file a Drive item is, in words. */
+export function getFileTypeMeta(mimeType: string): { label: string } {
+  if (mimeType === 'application/vnd.google-apps.folder') return { label: 'Folder' };
+  if (mimeType.includes('google-apps.document') || mimeType.includes('word')) return { label: 'Google Doc' };
+  if (mimeType.includes('google-apps.spreadsheet') || mimeType.includes('sheet') || mimeType.includes('excel')) return { label: 'Google Sheet' };
+  if (mimeType.includes('google-apps.presentation') || mimeType.includes('presentation') || mimeType.includes('powerpoint')) return { label: 'Google Slides' };
+  if (mimeType.includes('pdf')) return { label: 'PDF Document' };
+  if (mimeType.startsWith('image/')) return { label: 'Image' };
+  return { label: 'File' };
 }

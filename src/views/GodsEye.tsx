@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
-import { Box, Typography, Textarea, IconButton, CircularProgress } from '@mui/joy';
-import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
-import ReactMarkdown from 'react-markdown';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { Box, Typography } from '@mui/joy';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
-import { addGodsEyeChatMessage, subscribeToGodsEyeChat } from '../lib/supabaseService';
+import { addGodsEyeChatMessage } from '../lib/supabaseService';
+import { useLiveResource, peekLiveResource } from '../lib/liveStore';
+import { godsEyeHistoryKey, godsEyeHistoryStarter } from '../lib/liveResources';
 import { linearTokens } from '../theme/linearTheme';
-import { MessageThreadSkeleton, ShimmerBox } from '../components/linear/ShimmerSkeleton';
+import { MessageThreadSkeleton } from '../components/linear/ShimmerSkeleton';
 import TextButton from '../components/ui/TextButton';
+import LinkedAnswer, { linkedTextSx } from '../components/ui/LinkedAnswer';
+import { askSuggestionsFor } from '../lib/home/askSuggestions';
+import { AskLine, AskSuggestions, askType, settle, srOnly, thinkingSx } from '../components/ui/AskLine';
 import { readJson } from '@/lib/utils';
 
 export interface GodsEyeSourceTarget {
@@ -34,32 +37,31 @@ export interface GodsEyeSource {
 
 interface GodsEyeProps {
   onNavigateSource?: (target: GodsEyeSourceTarget, source: GodsEyeSource) => void;
+  /** Tasks the reader can see, so task keys in answers can be opened. */
+  issues?: any[];
+  onOpenIssue?: (issueId: string) => void;
 }
 
-const SUGGESTED_PROMPTS = [
-  'Summarize my indexed documents',
-  'What are the key blockers across teams today?',
-  'Summarize recent team progress and tasks',
-];
 
-const THINKING_STEPS = [
-  'Checking team chats & tasks...',
-  'Searching workspace memory & documents...',
-  'Putting together a clear summary...',
-];
+/** An answer that just arrived settles in; history loads still. */
+const isFresh = (timestamp?: string) => Boolean(timestamp) && Date.now() - new Date(timestamp as string).getTime() < 8000;
 
-const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
+const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue }) => {
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [thinkingStepIdx, setThinkingStepIdx] = useState(0);
-  const [historyLoading, setHistoryLoading] = useState(true);
-  const [messages, setMessages] = useState<any[]>([]);
-  const [chatStarted, setChatStarted] = useState(false);
-  const [expandedSourcesMap, setExpandedSourcesMap] = useState<Record<string, boolean>>({});
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const { currentWorkspace, currentUser } = useAuth();
+  const { currentWorkspace, currentUser, capabilities } = useAuth();
   const workspaceId: string | undefined = currentWorkspace?.id;
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
+  // A conversation seen a moment ago shows straight away (see liveStore).
+  const [cachedHistory] = useState(() => peekLiveResource<any[]>(godsEyeHistoryKey(workspaceId, uid)));
+  const [loading, setLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(cachedHistory === undefined);
+  const [messages, setMessages] = useState<any[]>(cachedHistory || []);
+  const [chatStarted, setChatStarted] = useState(Boolean(cachedHistory?.length));
+  const [expandedSourcesMap, setExpandedSourcesMap] = useState<Record<string, boolean>>({});
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  // General questions that fit the person's role.
+  const suggestedPrompts = askSuggestionsFor(capabilities?.isManager ? 'manager' : capabilities?.isLead ? 'lead' : 'member');
 
   // Answers can arrive after the user switched workspace; only show them where they were asked.
   const activeWorkspaceRef = useRef<string | undefined>(workspaceId);
@@ -77,18 +79,6 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
-  // Cycle subtle thinking status labels while waiting for AI response
-  useEffect(() => {
-    if (!loading) {
-      setThinkingStepIdx(0);
-      return;
-    }
-    const interval = setInterval(() => {
-      setThinkingStepIdx((prev) => (prev + 1) % THINKING_STEPS.length);
-    }, 1800);
-    return () => clearInterval(interval);
-  }, [loading]);
-
   // Scroll to the newest message, unless the reader has scrolled up to read history.
   useEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -97,24 +87,23 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
     chatEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'end' });
   }, [messages, loading]);
 
-  // Real-time subscribe to GodsEye chat
+  // The conversation, kept live and kept for a few minutes after leaving the
+  // page (liveStore), so coming back shows it at once and costs no request.
+  const historyKey = godsEyeHistoryKey(workspaceId, uid);
+  const historyStarter = useMemo(() => godsEyeHistoryStarter(workspaceId as string, uid as string), [workspaceId, uid]);
+  const history = useLiveResource(historyKey, historyStarter);
   useEffect(() => {
-    if (!workspaceId || !uid) return;
-    setHistoryLoading(true);
     stickToBottomRef.current = true;
-    const unsubscribe = subscribeToGodsEyeChat(
-      workspaceId,
-      uid,
-      (msgs) => {
-        setMessages(msgs);
-        setChatStarted(msgs.length > 0);
-        setHistoryLoading(false);
-      }
-    );
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-    };
-  }, [workspaceId, uid]);
+  }, [historyKey]);
+  useEffect(() => {
+    if (history.data === undefined) {
+      setHistoryLoading(history.status === 'loading');
+      return;
+    }
+    setMessages(history.data);
+    setChatStarted(history.data.length > 0);
+    setHistoryLoading(false);
+  }, [history.data, history.status]);
 
   if (!currentWorkspace?.id || !currentUser?.uid) {
     return (
@@ -176,6 +165,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
       if (!res.ok) {
         throw Object.assign(new Error(data.error || `GodsEye request failed (${res.status})`), {
           status: res.status,
+          serverMessage: data.error,
         });
       }
       const aiMessage = {
@@ -196,6 +186,8 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
           ? 'Your session has ended. Sign in again to ask GodsEye.'
           : status === 403
           ? 'GodsEye is available to the master admin, CEO, admins and team leads.'
+          : (status === 429 || status === 413) && error?.serverMessage
+          ? error.serverMessage
           : status
           ? "GodsEye couldn't answer that. Try again in a moment."
           : "Couldn't reach GodsEye. Check your connection and try again.";
@@ -205,13 +197,11 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
         { id: Date.now() + 1, text, sender: 'ai', timestamp: new Date().toISOString(), isError: true },
       ]);
     } finally {
-      if (isStillHere()) setLoading(false);
+      if (isStillHere()) {
+        setLoading(false);
+        setTimeout(() => inputRef.current?.focus(), 0);
+      }
     }
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    sendQuery(query);
   };
 
   const formatTime = (timestamp: string) => {
@@ -237,79 +227,116 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
   const column = { width: '100%', maxWidth: 760 };
   const pagePx = { xs: 2.5, md: 6, lg: 10 };
 
+  // The question GodsEye is working on is the last one asked.
+  const thinkingId = loading ? [...messages].reverse().find((m) => m.sender === 'user')?.id : null;
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', bgcolor: t.colors.canvas, color: t.colors.textPrimary, overflow: 'hidden' }}>
       <Box
         ref={scrollBoxRef}
         onScroll={handleChatScroll}
-        sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: pagePx, pt: { xs: 4, md: 9 }, pb: 3, display: 'flex', flexDirection: 'column' }}
+        sx={{
+          flex: 1,
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          px: pagePx,
+          pt: { xs: 4, md: 9 },
+          pb: 4,
+          display: 'flex',
+          flexDirection: 'column',
+          // Older answers fade out under the line instead of meeting it at a hard edge.
+          maskImage: chatStarted ? 'linear-gradient(to bottom, #000 calc(100% - 40px), transparent)' : 'none',
+          WebkitMaskImage: chatStarted ? 'linear-gradient(to bottom, #000 calc(100% - 40px), transparent)' : 'none',
+        }}
       >
         {historyLoading && !chatStarted ? (
           <Box sx={column}>
             <MessageThreadSkeleton count={3} />
           </Box>
         ) : !chatStarted ? (
+          // Nothing asked yet: the page is the question.
           <Box sx={column}>
             <Typography
-              component="h2"
+              component="h1"
               sx={{
-                fontSize: { xs: '1.375rem', md: t.typography.fontSize.lead },
-                fontWeight: t.typography.weights.normal,
-                letterSpacing: t.typography.tracking.lead,
-                lineHeight: t.typography.lineHeight.lead,
+                fontSize: { xs: '2.25rem', md: '3rem' },
+                fontWeight: t.typography.weights.display,
+                letterSpacing: '-0.03em',
+                lineHeight: 1.1,
                 color: t.colors.textPrimary,
+                ...settle(0),
               }}
             >
               Ask about your company.
             </Typography>
-            <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.regular, lineHeight: 1.55, color: t.colors.textTertiary, maxWidth: '34em' }}>
-              GodsEye answers from your team channels, tasks, daily reports and docs, and shows where each answer came from.
-            </Typography>
-            <Box sx={{ mt: 4, ml: -1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-              {SUGGESTED_PROMPTS.map((prompt) => (
-                <TextButton key={prompt} onClick={() => sendQuery(prompt)} sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textSecondary }}>
-                  {prompt}
-                </TextButton>
-              ))}
+            <Box sx={{ mt: { xs: 5, md: 7 }, ...settle(80) }}>
+              <AskLine
+                id="godseye-ask"
+                value={query}
+                onChange={setQuery}
+                onSubmit={() => sendQuery(query)}
+                placeholder="Ask about any task, person, report or doc"
+                inputRef={inputRef}
+              />
+              {!query && <AskSuggestions items={suggestedPrompts} onAsk={sendQuery} />}
             </Box>
           </Box>
         ) : (
-          <Box sx={{ ...column, display: 'flex', flexDirection: 'column', gap: 5, pb: 2 }}>
-            {messages.map((message) => {
+          <Box sx={{ ...column, display: 'flex', flexDirection: 'column', pb: 2 }}>
+            {messages.map((message, idx) => {
               const isUser = message.sender === 'user';
+              const fresh = isFresh(message.timestamp);
               if (isUser) {
+                const thinking = message.id === thinkingId;
                 return (
-                  <Box key={message.id} component="article" aria-label="Your question" sx={{ pt: 1 }}>
-                    <Typography sx={{ fontSize: t.typography.fontSize.body, letterSpacing: t.typography.tracking.body, lineHeight: 1.45, color: t.colors.textPrimary, fontWeight: t.typography.weights.medium, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  <Box
+                    key={message.id}
+                    component="article"
+                    aria-label="Your question"
+                    sx={{ mt: idx === 0 ? 0 : { xs: 7, md: 9 }, ...(fresh ? settle(0) : {}) }}
+                  >
+                    <Typography
+                      sx={{
+                        ...askType,
+                        color: t.colors.textPrimary,
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'anywhere',
+                        ...(thinking ? thinkingSx : {}),
+                      }}
+                    >
                       {message.text}
                     </Typography>
-                    <Typography component="time" dateTime={message.timestamp} sx={{ mt: 0.5, display: 'block', fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                    <Typography component="time" dateTime={message.timestamp} sx={{ mt: 0.75, display: 'block', fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                       {formatTime(message.timestamp)}
                     </Typography>
+                    {thinking && <Box component="span" role="status" sx={srOnly}>GodsEye is looking into it.</Box>}
                   </Box>
                 );
               }
               return (
-                <Box key={message.id} component="article" aria-label="GodsEye’s answer" sx={{ mt: -3 }}>
+                <Box key={message.id} component="article" aria-label="GodsEye’s answer" sx={{ mt: 3 }}>
                   <Box
                     sx={{
                       color: message.isError ? t.colors.risk : t.colors.textSecondary,
-                      fontSize: t.typography.fontSize.regular,
-                      letterSpacing: t.typography.tracking.regular,
+                      fontSize: t.typography.fontSize.body,
+                      letterSpacing: t.typography.tracking.body,
                       lineHeight: 1.65,
                       overflowWrap: 'anywhere',
-                      '& p': { margin: 0, '& + p': { mt: 1.25 } },
+                      '& p': { margin: 0, '& + p': { mt: 1.5 } },
                       '& strong': { fontWeight: t.typography.weights.medium, color: t.colors.textPrimary },
                       '& em': { fontStyle: 'italic' },
-                      '& h1, & h2, & h3, & h4': { fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary, mt: 2, mb: 0.5 },
+                      '& h1, & h2, & h3, & h4': { fontSize: t.typography.fontSize.body, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary, mt: 2.5, mb: 0.75 },
                       '& code': { fontFamily: t.typography.monoFont, fontSize: '0.8125rem', bgcolor: t.colors.subtle, px: 0.6, py: 0.15, borderRadius: t.radii.xs },
-                      '& pre': { bgcolor: t.colors.subtle, borderRadius: t.radii.sm, p: 1.5, overflowX: 'auto', my: 1.25 },
-                      '& ul, & ol': { pl: 2.5, my: 1 },
+                      '& pre': { bgcolor: t.colors.subtle, borderRadius: t.radii.sm, p: 1.5, overflowX: 'auto', my: 1.5 },
+                      '& ul, & ol': { pl: 2.5, my: 1.25 },
                       '& li': { mb: 0.5 },
                       '& a': { color: t.colors.textPrimary, textDecoration: 'underline', textUnderlineOffset: '2px' },
+                      ...linkedTextSx,
+                      // A new answer settles in a paragraph at a time.
+                      ...(fresh ? Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`& > *:nth-of-type(${i + 1})`, settle(i * 70)])) : {}),
                     }}
                   >
-                    <ReactMarkdown disallowedElements={['img']}>{message.text}</ReactMarkdown>
+                    {message.isError ? message.text : <LinkedAnswer text={message.text} issues={issues} onOpenIssue={onOpenIssue} />}
                   </Box>
 
                   {Array.isArray(message.sources) && message.sources.length > 0 && (() => {
@@ -319,9 +346,9 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                     const visibleSources: GodsEyeSource[] = isExpanded ? message.sources : message.sources.slice(0, defaultVisible);
                     const hiddenCount = message.sources.length - visibleSources.length;
                     return (
-                      <Box component="section" aria-label="Sources" sx={{ mt: 2.5 }}>
-                        <Typography component="h3" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, mb: 0.5 }}>
-                          Sources
+                      <Box component="section" aria-label="Sources" sx={{ mt: 3, ...(fresh ? settle(350) : {}) }}>
+                        <Typography component="h3" sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary, mb: 0.75 }}>
+                          From
                         </Typography>
                         {visibleSources.map((src, sIdx) => {
                           const canNavigate = Boolean(src.target && onNavigateSource);
@@ -334,9 +361,9 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                               onClick={canNavigate && src.target ? () => onNavigateSource?.(src.target as GodsEyeSourceTarget, src) : undefined}
                               sx={{
                                 display: 'block',
-                                width: 'calc(100% + 32px)',
-                                mx: -2,
-                                px: 2,
+                                width: 'calc(100% + 24px)',
+                                mx: -1.5,
+                                px: 1.5,
                                 py: 1,
                                 border: 'none',
                                 bgcolor: 'transparent',
@@ -345,11 +372,12 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                                 textAlign: 'left',
                                 borderRadius: t.radii.sm,
                                 cursor: canNavigate ? 'pointer' : 'default',
-                                '@media (hover: hover)': canNavigate ? { '&:hover': { bgcolor: t.colors.subtle } } : {},
+                                transition: `background-color ${t.motion.fast} ease`,
+                                '@media (hover: hover)': canNavigate ? { '&:hover': { bgcolor: t.colors.hover }, '&:hover .src-title': { color: t.colors.textPrimary } } : {},
                                 '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
                               }}
                             >
-                              <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <Typography className="src-title" sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textSecondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: `color ${t.motion.fast} ease` }}>
                                 {src.title || KIND_LABEL[src.kind] || 'Source'}
                               </Typography>
                               <Box sx={{ mt: 0.25, display: 'flex', flexWrap: 'wrap', columnGap: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
@@ -363,7 +391,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                                     mt: 0.5,
                                     fontSize: t.typography.fontSize.small,
                                     lineHeight: 1.5,
-                                    color: t.colors.textSecondary,
+                                    color: t.colors.textTertiary,
                                     display: '-webkit-box',
                                     WebkitLineClamp: 2,
                                     WebkitBoxOrient: 'vertical',
@@ -391,114 +419,27 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource }) => {
                 </Box>
               );
             })}
-
-            {loading && (
-              <Box role="status" aria-live="polite" sx={{ mt: -3 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                  <Box
-                    aria-hidden
-                    sx={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      bgcolor: t.colors.textTertiary,
-                      animation: 'godseyePulse 1.4s ease-in-out infinite',
-                      '@keyframes godseyePulse': { '0%, 100%': { opacity: 0.3 }, '50%': { opacity: 1 } },
-                      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-                    }}
-                  />
-                  <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                    {THINKING_STEPS[thinkingStepIdx]}
-                  </Typography>
-                </Box>
-                <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1, maxWidth: 520 }}>
-                  <ShimmerBox width="88%" height={11} />
-                  <ShimmerBox width="72%" height={11} />
-                  <ShimmerBox width="48%" height={11} />
-                </Box>
-              </Box>
-            )}
             <div ref={chatEndRef} />
           </Box>
         )}
       </Box>
 
-      {/* Ask */}
-      <Box sx={{ flexShrink: 0, px: pagePx, pt: 1, pb: 2.5 }}>
-        <Box
-          component="form"
-          onSubmit={handleSubmit}
-          sx={{
-            ...column,
-            display: 'flex',
-            alignItems: 'flex-end',
-            gap: 1,
-            p: 1,
-            pl: 1.75,
-            bgcolor: t.colors.subtle,
-            border: '1px solid transparent',
-            borderRadius: t.radii.md,
-            transition: `border-color ${t.motion.fast} ease`,
-            '&:focus-within': { borderColor: t.colors.borderMedium },
-          }}
-        >
-          <Textarea
-            minRows={1}
-            maxRows={6}
-            aria-label="Ask GodsEye"
-            placeholder={chatStarted ? 'Ask a follow-up' : 'Ask anything about your teams, tasks or docs'}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            disabled={loading}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                sendQuery(query);
-              }
-            }}
-            variant="plain"
-            sx={{
-              flex: 1,
-              bgcolor: 'transparent',
-              border: 'none',
-              boxShadow: 'none',
-              p: 0,
-              py: 0.5,
-              color: t.colors.textPrimary,
-              fontSize: t.typography.fontSize.regular,
-              lineHeight: 1.5,
-              '--Textarea-focusedThickness': '0px',
-              '--Textarea-focusedHighlight': 'transparent',
-              '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
-              '& textarea': { color: t.colors.textPrimary },
-              '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
-            }}
-          />
-          <IconButton
-            aria-label="Ask"
-            type="submit"
-            size="sm"
-            disabled={loading || !query.trim()}
-            sx={{
-              width: 32,
-              height: 32,
-              minWidth: 32,
-              minHeight: 32,
-              borderRadius: t.radii.sm,
-              bgcolor: t.colors.buttonPrimaryBg,
-              color: t.colors.buttonPrimaryText,
-              flexShrink: 0,
-              '&:hover': { bgcolor: t.colors.buttonPrimaryHover },
-              '&.Mui-disabled': { bgcolor: t.colors.active, color: t.colors.textTertiary },
-            }}
-          >
-            {loading ? <CircularProgress size="sm" sx={{ '--CircularProgress-size': '14px' }} /> : <ArrowUpwardRoundedIcon sx={{ fontSize: 17 }} />}
-          </IconButton>
+      {/* The next question: the same line as everywhere else, waiting under the conversation. */}
+      {chatStarted && (
+        <Box sx={{ flexShrink: 0, px: pagePx, pt: 1.5, pb: { xs: 3, md: 4 } }}>
+          <Box sx={column}>
+            <AskLine
+              id="godseye-ask"
+              value={query}
+              onChange={setQuery}
+              onSubmit={() => sendQuery(query)}
+              placeholder={loading ? 'GodsEye is answering…' : 'Ask a follow-up'}
+              disabled={loading}
+              inputRef={inputRef}
+            />
+          </Box>
         </Box>
-        <Typography sx={{ ...column, display: { xs: 'none', md: 'block' }, mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-          Enter to send, Shift Enter for a new line
-        </Typography>
-      </Box>
+      )}
     </Box>
   );
 };

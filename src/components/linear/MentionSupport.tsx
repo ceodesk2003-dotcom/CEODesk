@@ -2,16 +2,20 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  Avatar,
   Box,
-  Chip,
-  Divider,
   Modal,
   ModalClose,
   ModalDialog,
   Typography,
 } from '@mui/joy';
 import { linearTokens } from '../../theme/linearTheme';
+import { PersonAvatar } from '../ui/People';
+import { openDocument, type LinkedDoc } from '../../lib/linkedDocs';
+
+/** Docs ride along with people under "@"; this marks which suggestions are docs. */
+type DocSuggestion = LinkedDoc & { __doc: true };
+const asDocSuggestion = (d: LinkedDoc): DocSuggestion => ({ ...d, __doc: true });
+export const isDocSuggestion = (item: any): item is DocSuggestion => Boolean(item?.__doc);
 
 export type MentionTrigger =
   | { type: 'user'; query: string; startIndex: number }
@@ -44,11 +48,12 @@ export function getMentionSuggestions(
   trigger: MentionTrigger,
   members: any[],
   issues: any[],
-  currentUserId?: string | null
+  currentUserId?: string | null,
+  docs: LinkedDoc[] = []
 ) {
   if (!trigger) return [];
   if (trigger.type === 'user') {
-    return (members || [])
+    const people = (members || [])
       .filter((m) => {
         if (currentUserId && m.uid === currentUserId) return false;
         const name = (m.name || '').toLowerCase();
@@ -56,7 +61,12 @@ export function getMentionSuggestions(
         const pos = (m.jobTitle || m.job_title || m.UsersTitle || '').toLowerCase();
         return !trigger.query || name.includes(trigger.query) || email.includes(trigger.query) || pos.includes(trigger.query);
       })
-      .slice(0, 6);
+      .slice(0, 5);
+    const matchingDocs = (docs || [])
+      .filter((d) => !trigger.query || d.name.toLowerCase().includes(trigger.query))
+      .slice(0, 4)
+      .map(asDocSuggestion);
+    return [...people, ...matchingDocs];
   }
   return (issues || [])
     .filter((iss) => {
@@ -68,6 +78,7 @@ export function getMentionSuggestions(
 }
 
 export function getMentionInsertion(trigger: Exclude<MentionTrigger, null>, item: any): string {
+  if (isDocSuggestion(item)) return `@${item.name}`;
   if (trigger.type === 'user') {
     return `@${item.name || item.email}`;
   }
@@ -81,6 +92,7 @@ export function MentionAutocompletePopover({
   currentUserId,
   activeIndex = 0,
   onSelect,
+  docs = [],
 }: {
   trigger: MentionTrigger;
   members: any[];
@@ -88,10 +100,11 @@ export function MentionAutocompletePopover({
   currentUserId?: string | null;
   activeIndex?: number;
   onSelect: (insertion: string) => void;
+  docs?: LinkedDoc[];
 }) {
   const items = useMemo(
-    () => getMentionSuggestions(trigger, members, issues, currentUserId),
-    [trigger, members, issues, currentUserId]
+    () => getMentionSuggestions(trigger, members, issues, currentUserId, docs),
+    [trigger, members, issues, currentUserId, docs]
   );
 
   if (!trigger || items.length === 0) return null;
@@ -134,15 +147,44 @@ export function MentionAutocompletePopover({
             fontSize: '10px',
             fontWeight: 600,
             letterSpacing: '0.04em',
-            textTransform: 'uppercase',
+
           }}
         >
-          {trigger.type === 'user' ? 'Mention Person' : 'Mention Recent Task / Error'}
+          {trigger.type === 'user' ? (docs.length ? 'Mention a person or a doc' : 'Mention a person') : 'Mention a task or error'}
         </Typography>
       </Box>
 
       {trigger.type === 'user'
         ? items.map((m, idx) => {
+            if (isDocSuggestion(m)) {
+              const isActive = idx === activeIndex;
+              return (
+                <Box
+                  key={`doc-${m.id}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSelect(`@${m.name}`);
+                  }}
+                  sx={{
+                    px: 1.5,
+                    py: 0.9,
+                    display: 'flex',
+                    alignItems: 'baseline',
+                    gap: 1,
+                    cursor: 'pointer',
+                    bgcolor: isActive ? linearTokens.colors.active : 'transparent',
+                    '&:hover': { bgcolor: isActive ? linearTokens.colors.active : linearTokens.colors.hover },
+                  }}
+                >
+                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {m.name}
+                  </Typography>
+                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, flexShrink: 0 }}>
+                    {m.isFolder ? 'Folder' : 'Doc'}
+                  </Typography>
+                </Box>
+              );
+            }
             const label = m.name || m.email;
             const pos = m.jobTitle || m.job_title || m.UsersTitle;
             const isActive = idx === activeIndex;
@@ -164,20 +206,7 @@ export function MentionAutocompletePopover({
                   '&:hover': { bgcolor: isActive ? linearTokens.colors.active : linearTokens.colors.hover },
                 }}
               >
-                <Avatar
-                  size="sm"
-                  src={m.avatarUrl || m.avatar_url || undefined}
-                  slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                  sx={{
-                    width: 22,
-                    height: 22,
-                    fontSize: '10px',
-                    bgcolor: linearTokens.colors.buttonInvertBg,
-                    color: linearTokens.colors.textPrimary,
-                  }}
-                >
-                  {(label || 'U').charAt(0).toUpperCase()}
-                </Avatar>
+                <PersonAvatar uid={m.uid} name={label || 'Someone'} size={22} />
                 <Typography level="body-xs" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 500 }}>
                   {label}
                 </Typography>
@@ -216,26 +245,18 @@ export function MentionAutocompletePopover({
                   <Typography
                     level="body-xs"
                     sx={{
-                      fontFamily: linearTokens.typography.monoFont,
                       color: linearTokens.colors.textTertiary,
-                      fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
                       flexShrink: 0,
                     }}
                   >
                     {iss.issue_key}
                   </Typography>
-                  <Chip
-                    size="sm"
-                    sx={{
-                      bgcolor: typeToken.bg,
-                      color: typeToken.color,
-                      fontSize: '10px',
-                      borderRadius: linearTokens.radii.r4,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {typeToken.label}
-                  </Chip>
+                  {iss.issue_type === 'bug' && (
+                    <Typography level="body-xs" sx={{ color: typeToken.color, flexShrink: 0 }}>
+                      {typeToken.label}
+                    </Typography>
+                  )}
                   <Typography
                     level="body-xs"
                     sx={{
@@ -248,18 +269,9 @@ export function MentionAutocompletePopover({
                     {iss.title}
                   </Typography>
                 </Box>
-                <Chip
-                  size="sm"
-                  sx={{
-                    bgcolor: statusToken.bg,
-                    color: statusToken.color,
-                    fontSize: '10px',
-                    borderRadius: linearTokens.radii.r4,
-                    flexShrink: 0,
-                  }}
-                >
+                <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, flexShrink: 0 }}>
                   {statusToken.label}
-                </Chip>
+                </Typography>
               </Box>
             );
           })}
@@ -274,6 +286,8 @@ export function MentionMessageText({
   inlineOnly = false,
   onClickMember,
   onClickIssue,
+  docs = [],
+  onClickDoc = openDocument,
 }: {
   text: string;
   members: any[];
@@ -281,14 +295,20 @@ export function MentionMessageText({
   inlineOnly?: boolean;
   onClickMember?: (member: any) => void;
   onClickIssue?: (issue: any) => void;
+  /** Docs this person can see; "@Doc name" becomes a link to it. */
+  docs?: LinkedDoc[];
+  onClickDoc?: (doc: LinkedDoc) => void;
 }) {
   const parts = useMemo(() => {
     if (!text) return [];
 
     // Build regex matching known #ISSUE_KEY and @MemberName longest-first
     const issueKeys = (issues || []).map((i) => i.issue_key).filter(Boolean);
-    const memberNames = (members || [])
-      .map((m) => m.name || m.email)
+    // People and docs share "@"; longest names first so "Q3 plan v2" wins over "Q3 plan".
+    const memberNames = [
+      ...(members || []).map((m) => m.name || m.email),
+      ...(docs || []).map((d) => d.name),
+    ]
       .filter(Boolean)
       .sort((a, b) => b.length - a.length);
 
@@ -305,6 +325,7 @@ export function MentionMessageText({
       | { kind: 'text'; value: string }
       | { kind: 'user'; value: string; member: any }
       | { kind: 'issue'; value: string; issue: any }
+      | { kind: 'doc'; value: string; doc: LinkedDoc }
     > = [];
 
     let lastIdx = 0;
@@ -327,8 +348,11 @@ export function MentionMessageText({
         const foundMember = (members || []).find(
           (m) => (m.name || '').toLowerCase() === nameVal || (m.email || '').toLowerCase() === nameVal
         );
+        const foundDoc = foundMember ? null : (docs || []).find((d) => d.name.toLowerCase() === nameVal);
         if (foundMember) {
           out.push({ kind: 'user', value: token, member: foundMember });
+        } else if (foundDoc) {
+          out.push({ kind: 'doc', value: token.slice(1), doc: foundDoc });
         } else {
           out.push({ kind: 'text', value: token });
         }
@@ -339,11 +363,50 @@ export function MentionMessageText({
       out.push({ kind: 'text', value: text.slice(lastIdx) });
     }
     return out;
-  }, [text, members, issues]);
+  }, [text, members, issues, docs]);
 
   return (
     <>
       {parts.map((part, idx) => {
+        if (part.kind === 'doc') {
+          // A doc reads as a link: its name, underlined, no "@".
+          if (inlineOnly) {
+            return (
+              <Box key={idx} component="span" sx={{ color: linearTokens.colors.textPrimary, textDecoration: 'underline', textDecorationColor: 'rgba(255,255,255,0.3)', textUnderlineOffset: '3px' }}>
+                {`@${part.value}`}
+              </Box>
+            );
+          }
+          return (
+            <Box
+              key={idx}
+              component="button"
+              type="button"
+              title={`Open ${part.doc.name} in Docs`}
+              onClick={(e: React.MouseEvent) => {
+                e.stopPropagation();
+                onClickDoc(part.doc);
+              }}
+              sx={{
+                display: 'inline',
+                p: 0,
+                border: 'none',
+                bgcolor: 'transparent',
+                font: 'inherit',
+                color: linearTokens.colors.textPrimary,
+                textDecoration: 'underline',
+                textDecorationColor: 'rgba(255,255,255,0.3)',
+                textUnderlineOffset: '3px',
+                cursor: 'pointer',
+                transition: `text-decoration-color ${linearTokens.motion.fast} ease`,
+                '@media (hover: hover)': { '&:hover': { textDecorationColor: 'currentColor' } },
+                '&:focus-visible': { outline: `1px solid ${linearTokens.colors.focusRing}`, outlineOffset: 2, borderRadius: '2px' },
+              }}
+            >
+              {part.value}
+            </Box>
+          );
+        }
         if (part.kind === 'user') {
           const userColor = linearTokens.colors.status.todo.color;
           const userBg = linearTokens.colors.status.todo.bg;
@@ -455,145 +518,85 @@ export function MentionDetailModal({
 }) {
   if (!detail) return null;
 
+  const t = linearTokens;
+  const labelSx = { fontSize: t.typography.fontSize.small, color: t.colors.textTertiary };
+  const valueSx = { fontSize: t.typography.fontSize.regular, color: t.colors.textSecondary, overflowWrap: 'anywhere' as const };
+  const facts = (rows: [string, React.ReactNode][]) => (
+    <Box component="dl" sx={{ m: 0, mt: 3, display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: 2, columnGap: 3 }}>
+      {rows.map(([label, value]) => (
+        <Box key={label}>
+          <Box component="dt" sx={labelSx}>{label}</Box>
+          <Box component="dd" sx={{ m: 0, mt: 0.25, ...valueSx }}>{value}</Box>
+        </Box>
+      ))}
+    </Box>
+  );
+  const personLine = (p: any, fallback: string) =>
+    p ? `${p.name || p.email}${p.jobTitle || p.job_title ? `, ${p.jobTitle || p.job_title}` : ''}` : fallback;
+
   return (
     <Modal open={Boolean(detail)} onClose={onClose}>
-      <ModalDialog
-        sx={{
-          width: 440,
-          maxWidth: '94vw',
-          p: 2.5,
-          bgcolor: linearTokens.colors.surface,
-          border: `1px solid ${linearTokens.colors.borderMedium}`,
-          boxShadow: linearTokens.shadows.commandMenu,
-        }}
-      >
-        <ModalClose sx={{ color: linearTokens.colors.textTertiary }} />
+      <ModalDialog sx={{ width: 440, maxWidth: '92vw', p: 3, gap: 0 }}>
+        <ModalClose sx={{ color: t.colors.textTertiary, top: 16, right: 16 }} />
         {detail.type === 'user' ? (
           (() => {
             const m = detail.data;
-            const pos = m.jobTitle || m.job_title || m.UsersTitle || 'Team Member';
-            const teamNames = (m.departmentNames || []).join(', ') || m.departmentName || 'No team assigned';
+            const pos = m.jobTitle || m.job_title || m.UsersTitle || 'Team member';
+            const teamNames = (m.departmentNames || []).join(', ') || m.departmentName || 'No team yet';
             return (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                  <Avatar
-                    size="lg"
-                    src={m.avatarUrl || m.avatar_url || undefined}
-                    slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-                    sx={{
-                      width: 44,
-                      height: 44,
-                      bgcolor: linearTokens.colors.buttonInvertBg,
-                      color: linearTokens.colors.textPrimary,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {(m.name || m.email || 'U').charAt(0).toUpperCase()}
-                  </Avatar>
+              <Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75, pr: 4 }}>
+                  <PersonAvatar uid={m.uid} name={m.name || m.email || 'Someone'} size={40} />
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
+                    <Typography sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
                       {m.name || m.email}
                     </Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary }}>
-                      {pos}
-                    </Typography>
+                    <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>{pos}</Typography>
                   </Box>
                 </Box>
-                <Divider sx={{ bgcolor: linearTokens.colors.borderSubtle }} />
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Email</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, wordBreak: 'break-all' }}>
-                      {m.email || '—'}
-                    </Typography>
-                  </Box>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Teams</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary }}>
-                      {teamNames}
-                    </Typography>
-                  </Box>
-                </Box>
+                {facts([
+                  ['Email', m.email || 'No email'],
+                  ['Teams', teamNames],
+                ])}
               </Box>
             );
           })()
         ) : (
           (() => {
             const iss = detail.data;
-            const statusToken = linearTokens.colors.status[iss.status] || linearTokens.colors.status.todo;
-            const typeToken = linearTokens.colors.issueType[iss.issue_type] || linearTokens.colors.issueType.feature;
+            const statusToken = t.colors.status[iss.status] || t.colors.status.todo;
+            const typeToken = t.colors.issueType[iss.issue_type] || t.colors.issueType.feature;
             const assignee = iss.assignee_id ? members.find((m) => m.uid === iss.assignee_id) : null;
             const creatorId = iss.reporter_id || iss.created_by;
             const creator = creatorId ? members.find((m) => m.uid === creatorId) : null;
             const proj = iss.project_id ? projects.find((p) => p.id === iss.project_id) : null;
             const dept = iss.department_id ? departments.find((d) => d.id === iss.department_id) : null;
-
             return (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography
-                    level="body-xs"
-                    sx={{ fontFamily: linearTokens.typography.monoFont, color: linearTokens.colors.textMuted, fontWeight: 600 }}
-                  >
-                    {iss.issue_key}
-                  </Typography>
-                  <Chip size="sm" sx={{ bgcolor: typeToken.bg, color: typeToken.color, fontSize: '10px', borderRadius: linearTokens.radii.r4 }}>
-                    {typeToken.label}
-                  </Chip>
-                  <Chip size="sm" sx={{ bgcolor: statusToken.bg, color: statusToken.color, fontSize: '10px', borderRadius: linearTokens.radii.r4 }}>
-                    {statusToken.label}
-                  </Chip>
+              <Box>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, pr: 4, fontSize: t.typography.fontSize.small }}>
+                  <Box component="span" sx={{ color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}>{iss.issue_key}</Box>
+                  {iss.issue_type === 'bug' && <Box component="span" sx={{ color: typeToken.color }}>{typeToken.label}</Box>}
+                  <Box component="span" sx={{ color: t.colors.textSecondary }}>{statusToken.label}</Box>
                 </Box>
-                <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600 }}>
+                <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, letterSpacing: t.typography.tracking.title, lineHeight: 1.35, color: t.colors.textPrimary }}>
                   {iss.title}
                 </Typography>
                 {iss.description && (
-                  <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary, whiteSpace: 'pre-wrap' }}>
+                  <Typography sx={{ mt: 1.5, fontSize: t.typography.fontSize.regular, lineHeight: 1.6, color: t.colors.textSecondary, whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                     {iss.description}
                   </Typography>
                 )}
                 {iss.issue_type === 'bug' && iss.error_snippet && (
-                  <Box
-                    sx={{
-                      p: 1,
-                      bgcolor: linearTokens.colors.canvas,
-                      border: `1px solid ${linearTokens.colors.borderSubtle}`,
-                      borderRadius: linearTokens.radii.sm,
-                      fontFamily: linearTokens.typography.monoFont,
-                      fontSize: linearTokens.typography.fontSize.mini,
-                      color: linearTokens.colors.severity.critical.color,
-                    }}
-                  >
+                  <Box sx={{ mt: 1.5, p: 1.5, bgcolor: t.colors.canvas, borderRadius: t.radii.sm, fontFamily: t.typography.monoFont, fontSize: t.typography.fontSize.mini, lineHeight: 1.6, color: t.colors.textSecondary, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                     {iss.error_snippet}
                   </Box>
                 )}
-                <Divider sx={{ bgcolor: linearTokens.colors.borderSubtle }} />
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Assigned To</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textPrimary }}>
-                      {assignee ? `${assignee.name || assignee.email}${(assignee.jobTitle || assignee.job_title) ? ` · ${assignee.jobTitle || assignee.job_title}` : ''}` : 'Unassigned'}
-                    </Typography>
-                  </Box>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Assigned By</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary }}>
-                      {creator ? `${creator.name || creator.email}${(creator.jobTitle || creator.job_title) ? ` · ${creator.jobTitle || creator.job_title}` : ''}` : 'Unknown'}
-                    </Typography>
-                  </Box>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Project</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary }}>
-                      {proj?.name || 'None'}
-                    </Typography>
-                  </Box>
-                  <Box>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textMuted }}>Team</Typography>
-                    <Typography level="body-xs" sx={{ color: linearTokens.colors.textSecondary }}>
-                      {dept?.name || 'None'}
-                    </Typography>
-                  </Box>
-                </Box>
+                {facts([
+                  ['Assigned to', personLine(assignee, 'No owner')],
+                  ['Assigned by', personLine(creator, 'Unknown')],
+                  ['Project', proj?.name || 'None'],
+                  ['Team', dept?.name || 'None'],
+                ])}
               </Box>
             );
           })()

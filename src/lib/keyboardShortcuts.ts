@@ -66,7 +66,7 @@ export function shortcutFor(id: ShortcutId, mac: boolean): Shortcut {
   const mod = mac ? '⌘' : 'Ctrl';
   const map: Record<ShortcutId, Shortcut> = {
     palette: { keys: [mod, 'K'] },
-    shortcuts: { keys: ['?'] },
+    shortcuts: { keys: [mod, '/'] },
     // ⌘H (hides the window on a Mac), ⌘T and ⌘N (new tab, new window) never
     // reach the page, so Home and Teams use O and G.
     home: { keys: [mod, 'O'] },
@@ -76,9 +76,9 @@ export function shortcutFor(id: ShortcutId, mac: boolean): Shortcut {
     projects: { keys: [mod, 'P'] },
     reports: { keys: [mod, 'J'] },
     docs: { keys: [mod, 'D'] },
-    godseye: { keys: ['/'] },
-    newTask: { keys: ['C'] },
-    reportError: { keys: [mod, 'E'] },
+    godseye: { keys: [mod, 'E'] },
+    newTask: { keys: [mod, 'A'] },
+    reportError: { keys: [mod, 'B'] },
   };
   return map[id];
 }
@@ -86,4 +86,15 @@ export function shortcutFor(id: ShortcutId, mac: boolean): Shortcut {
 /** "⌘ K": for titles and screen readers. */
 export function shortcutText(s: Shortcut): string {
   return s.keys.join(s.then ? ' then ' : ' ');
+}
+
+/**
+ * A dialog, side panel or task panel is showing. Panels that stay in the page
+ * while closed are aria-hidden, so they don't count.
+ */
+export function isOverlayOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(
+    document.querySelector('[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"])')
+  );
 }

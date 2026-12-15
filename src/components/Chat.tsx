@@ -2,11 +2,16 @@
 
 import { PersonAvatar } from './ui/People';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, IconButton, Tooltip, Typography } from '@mui/joy';
-import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
-import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
+import { Box, Button, Tooltip, Typography } from '@mui/joy';
+import TextButton from './ui/TextButton';
+import ConfirmDialog from './ConfirmDialog';
+import InlineEdit, { EditedMark, useEditWindow } from './ui/InlineEdit';
+import { SendKey } from './ui/AskLine';
 import {
   addChatMessage,
+  deleteChatMessage,
+  editChatMessage,
+  createNotification,
   createNotificationsForMentions,
   subscribeToChannelChat,
 } from '../lib/supabaseService';
@@ -14,6 +19,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { linearTokens } from '../theme/linearTheme';
 import { getWorkspaceCache } from '../lib/sessionCache';
+import { useLinkedDocs, type LinkedDoc } from '../lib/linkedDocs';
 import { matchesHighlightSnippet } from '../lib/highlightMatch';
 import { MessageThreadSkeleton } from './linear/ShimmerSkeleton';
 import {
@@ -32,6 +38,8 @@ const t = linearTokens;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 /** How near the bottom (px) still counts as "reading the latest messages". */
 const NEAR_BOTTOM_PX = 120;
+/** Messages loaded per page: the newest page on open, one more per "Show earlier messages". */
+const CHAT_PAGE = 200;
 const COMPOSER_LINE_HEIGHT = 20;
 const COMPOSER_MAX_LINES = 8;
 
@@ -43,6 +51,10 @@ type ChatMessage = {
   message: string;
   timestamp: string;
   dateKey: string;
+  /** The message this one answers, if it's a reply. */
+  reply_to_id?: string | null;
+  /** Set when the sender edited it (within 5 minutes of posting). */
+  edited_at?: string | null;
 };
 
 /** A message you sent that the server hasn't confirmed yet. */
@@ -51,8 +63,9 @@ type PendingMessage = {
   text: string;
   timestamp: string;
   dateKey: string;
-  /** How many identical messages from you the server already had when this was sent. */
-  baseline: number;
+  /** The id the server gave it; the pending copy goes once that id arrives. */
+  serverId?: string;
+  replyTo?: string | null;
   failed?: boolean;
 };
 
@@ -123,12 +136,15 @@ const Chat = ({
   workspaceId,
   highlightSnippet = null,
   onHighlightShown,
+  gutter = { xs: 2.5, md: 4 },
 }: {
   department?: any;
   project?: any;
   workspaceId?: any;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
+  /** Side padding, so messages line up with the page around them. */
+  gutter?: Record<string, number>;
 }) => {
   const channelTarget = project?.id
     ? { projectId: project.id }
@@ -148,56 +164,85 @@ const Chat = ({
   const mentionIssues = wsCache?.issues || [];
   const mentionProjects = wsCache?.projects || [];
   const mentionDepartments = wsCache?.departments || [];
+  const mentionDocs = useLinkedDocs(wsId);
 
   const cached: ChatMessage[] | undefined = workspaceId && channelKey ? getWorkspaceCache(workspaceId).chats[channelKey] : undefined;
   const [messages, setMessages] = useState<ChatMessage[]>(cached || []);
   const [loading, setLoading] = useState(!cached);
   const [pending, setPending] = useState<PendingMessage[]>([]);
+  /** How many of the newest messages are loaded; "Show earlier messages" adds a page. */
+  const [windowSize, setWindowSize] = useState(CHAT_PAGE);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [mentionDetail, setMentionDetail] = useState<{ type: 'user'; data: any } | { type: 'issue'; data: any } | null>(null);
   const [unseenCount, setUnseenCount] = useState(0);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  /** The original briefly lights up after you jump to it from a reply. */
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [messageToDelete, setMessageToDelete] = useState<ChatMessage | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const highlightedMsgRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const lastCountRef = useRef(0);
   const openedChannelRef = useRef<string | null>(null);
+  /** Scroll position before earlier messages were added at the top. */
+  const earlierAnchorRef = useRef<{ height: number; top: number } | null>(null);
 
   // ---- Live messages -------------------------------------------------------
+  // A new channel starts fresh: newest page, nothing pending.
+  useEffect(() => {
+    const existing = workspaceId && channelKey ? getWorkspaceCache(workspaceId).chats[channelKey] : undefined;
+    setMessages(existing || []);
+    setLoading(Boolean(workspaceId && channelTarget) && !existing);
+    setPending([]);
+    setUnseenCount(0);
+    setReplyTo(null);
+    setWindowSize(CHAT_PAGE);
+    setHasEarlier(false);
+    earlierAnchorRef.current = null;
+    // channelKey captures department/project identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId, channelKey]);
+
   useEffect(() => {
     if (!workspaceId || !channelTarget) {
       setLoading(false);
       return;
     }
-    const existing = getWorkspaceCache(workspaceId).chats[channelKey];
-    setMessages(existing || []);
-    setLoading(!existing);
-    setPending([]);
-    setUnseenCount(0);
-
-    const unsubscribe = subscribeToChannelChat(workspaceId, channelTarget, (chatData) => {
-      const all = flattenChat(chatData);
-      getWorkspaceCache(workspaceId).chats[channelKey] = all;
-      setMessages(all);
-      setLoading(false);
-    });
+    const unsubscribe = subscribeToChannelChat(
+      workspaceId,
+      channelTarget,
+      (chatData, { hasMore }) => {
+        const all = flattenChat(chatData);
+        getWorkspaceCache(workspaceId).chats[channelKey] = all;
+        setMessages(all);
+        setHasEarlier(hasMore);
+        setLoading(false);
+        setLoadingEarlier(false);
+      },
+      windowSize
+    );
     return () => unsubscribe?.();
     // channelKey captures department/project identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, channelKey]);
+  }, [workspaceId, channelKey, windowSize]);
 
-  // Drop a pending message once the server has it.
+  const showEarlier = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) earlierAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop };
+    setLoadingEarlier(true);
+    setWindowSize((n) => n + CHAT_PAGE);
+  }, []);
+
+  // Drop a pending message once the server's copy (matched by id) has arrived.
   useEffect(() => {
     if (pending.length === 0) return;
-    setPending((prev) =>
-      prev.filter((p) => {
-        if (p.failed) return true;
-        const count = messages.filter((m) => m.message_by_uid === myUid && m.message === p.text).length;
-        return count <= p.baseline;
-      })
-    );
-    // Only re-check when the server list changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages]);
+    const ids = new Set(messages.map((m) => m.id));
+    const keep = pending.filter((p) => p.failed || !(p.serverId && ids.has(p.serverId)));
+    if (keep.length !== pending.length) setPending(keep);
+  }, [messages, pending]);
 
   // ---- Build the visible list ----------------------------------------------
   const items: ListItem[] = useMemo(() => {
@@ -229,12 +274,57 @@ const Chat = ({
           message: p.text,
           timestamp: p.timestamp,
           dateKey: p.dateKey,
+          reply_to_id: p.replyTo || null,
         },
         p
       )
     );
     return out;
   }, [messages, pending, currentUser?.name, currentUser?.role, myUid]);
+
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+  const confirmDeleteMessage = async () => {
+    if (!messageToDelete || deletingMessage) return;
+    setDeletingMessage(true);
+    try {
+      await deleteChatMessage(messageToDelete.id);
+      const goneId = messageToDelete.id;
+      setMessages((prev) => {
+        const next = prev.filter((m) => m.id !== goneId);
+        if (workspaceId && channelKey) getWorkspaceCache(workspaceId).chats[channelKey] = next;
+        return next;
+      });
+      if (replyTo?.id === goneId) setReplyTo(null);
+      setMessageToDelete(null);
+    } catch (err) {
+      toast.error(err, "Couldn't delete the message.");
+    } finally {
+      setDeletingMessage(false);
+    }
+  };
+
+  const saveEdit = async (message: ChatMessage, text: string) => {
+    try {
+      const row = await editChatMessage(message.id, text);
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === message.id ? { ...m, message: row.message, edited_at: row.edited_at } : m));
+        if (workspaceId && channelKey) getWorkspaceCache(workspaceId).chats[channelKey] = next;
+        return next;
+      });
+    } catch (err) {
+      toast.error(err, "Couldn't save your edit.");
+      throw err;
+    }
+  };
+
+  const jumpTo = (id: string) => {
+    const el = scrollRef.current?.querySelector(`[data-msg-id="${CSS.escape(id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlashId(id);
+    setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1600);
+  };
 
   // ---- Scrolling -------------------------------------------------------------
   const scrollToBottom = useCallback((smooth: boolean) => {
@@ -264,6 +354,14 @@ const Chat = ({
     }
     const added = total - lastCountRef.current;
     lastCountRef.current = total;
+    // Earlier messages were added above: keep the reader's place.
+    const anchor = earlierAnchorRef.current;
+    if (anchor) {
+      earlierAnchorRef.current = null;
+      const el = scrollRef.current;
+      if (el) el.scrollTop = anchor.top + (el.scrollHeight - anchor.height);
+      return;
+    }
     if (added <= 0) return;
     const last = items[items.length - 1];
     const mineJustSent = last?.kind === 'message' && Boolean(last.pending);
@@ -278,22 +376,28 @@ const Chat = ({
       if (highlightedMsgRef.current) {
         highlightedMsgRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
         onHighlightShown?.();
+      } else if (hasEarlier && !loadingEarlier) {
+        // Older than what's loaded: fetch further back until it's found.
+        setLoadingEarlier(true);
+        setWindowSize((n) => n + CHAT_PAGE);
       }
     }, 80);
     return () => clearTimeout(timer);
-  }, [highlightSnippet, messages, onHighlightShown]);
+  }, [highlightSnippet, messages, onHighlightShown, hasEarlier, loadingEarlier]);
 
   // ---- Sending ---------------------------------------------------------------
   const deliver = async (p: PendingMessage) => {
     if (!currentUser || !channelTarget) return;
     try {
-      await addChatMessage(workspaceId, channelTarget, p.dateKey, {
+      const serverId = await addChatMessage(workspaceId, channelTarget, p.dateKey, {
         message_by: currentUser.name,
         message_by_uid: String(myUid),
         message: p.text,
         title: currentUser.role || 'Member',
         timestamp: p.timestamp,
+        reply_to_id: p.replyTo || null,
       });
+      setPending((prev) => prev.map((x) => (x.localId === p.localId ? { ...x, serverId } : x)));
     } catch (err) {
       setPending((prev) => prev.map((x) => (x.localId === p.localId ? { ...x, failed: true } : x)));
       toast.error(err, "Couldn't send your message. Use Retry under it to try again.");
@@ -310,6 +414,20 @@ const Chat = ({
         targetId: project?.id || department?.id || null,
         contextLabel: `#${channelName}`,
       }).catch(console.error);
+      // Tell the person you answered, unless it's your own message.
+      const original = p.replyTo ? byId.get(p.replyTo) : null;
+      if (original?.message_by_uid && original.message_by_uid !== myUid) {
+        createNotification({
+          workspaceId: wsId,
+          userId: original.message_by_uid,
+          actorId: myUid,
+          type: 'reply',
+          title: `${currentUser?.name || 'Someone'} replied to you in #${channelName}`,
+          body: p.text,
+          targetView: 'channels',
+          targetId: project?.id || department?.id || null,
+        }).catch(console.error);
+      }
     }
   };
 
@@ -322,8 +440,9 @@ const Chat = ({
       text: clean,
       timestamp: now.toISOString(),
       dateKey: localDateKey(now),
-      baseline: messages.filter((m) => m.message_by_uid === myUid && m.message === clean).length,
+      replyTo: replyTo?.id || null,
     };
+    setReplyTo(null);
     setPending((prev) => [...prev, p]);
     deliver(p);
     return true;
@@ -348,7 +467,7 @@ const Chat = ({
 
   if (loading) {
     return (
-      <Box sx={{ height: '100%', px: { xs: 2.5, md: 4 }, py: 2.5, bgcolor: t.colors.canvas, overflowY: 'auto' }}>
+      <Box sx={{ height: '100%', px: gutter, py: 2.5, bgcolor: t.colors.canvas, overflowY: 'auto' }}>
         <Box sx={{ maxWidth: 760 }}>
           <MessageThreadSkeleton count={5} />
         </Box>
@@ -364,9 +483,16 @@ const Chat = ({
           onScroll={handleScroll}
           role="log"
           aria-label={`Messages in ${channelHandle}`}
-          sx={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain', px: { xs: 2.5, md: 4 }, pt: 2, pb: 1.5 }}
+          sx={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain', px: gutter, pt: 2, pb: 1.5 }}
         >
           <Box sx={{ maxWidth: 760, minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+            {hasEarlier && (
+              <Box sx={{ pb: 2 }}>
+                <TextButton onClick={showEarlier} disabled={loadingEarlier}>
+                  {loadingEarlier ? 'Loading earlier messages…' : 'Show earlier messages'}
+                </TextButton>
+              </Box>
+            )}
             {items.length === 0 ? (
               <EmptyChannel handle={channelHandle} />
             ) : (
@@ -385,6 +511,14 @@ const Chat = ({
                     onOpenIssue={(issue) => setMentionDetail({ type: 'issue', data: issue })}
                     onRetry={retry}
                     onDiscard={discard}
+                    onReply={setReplyTo}
+                    onDelete={item.message.message_by_uid && item.message.message_by_uid === myUid ? setMessageToDelete : undefined}
+                    onSaveEdit={item.message.message_by_uid && item.message.message_by_uid === myUid ? saveEdit : undefined}
+                    docs={mentionDocs}
+                    original={item.message.reply_to_id ? byId.get(item.message.reply_to_id) || null : null}
+                    originalIsEarlier={Boolean(item.message.reply_to_id && !byId.has(item.message.reply_to_id) && hasEarlier)}
+                    onJumpTo={jumpTo}
+                    flashing={flashId === item.message.id}
                   />
                 )
               )
@@ -396,38 +530,50 @@ const Chat = ({
           <Button
             size="sm"
             onClick={() => scrollToBottom(true)}
-            startDecorator={<ArrowDownwardRoundedIcon sx={{ fontSize: 14 }} />}
             sx={{
               position: 'absolute',
               bottom: 12,
               left: '50%',
-              transform: 'translateX(-50%)',
-              borderRadius: t.radii.rounded,
-              px: 1.5,
-              minHeight: 28,
-              fontSize: t.typography.fontSize.mini,
-              fontWeight: 500,
+              translate: '-50% 0',
+              borderRadius: t.radii.sm,
+              px: 1.75,
+              minHeight: 30,
+              fontSize: t.typography.fontSize.small,
+              fontWeight: t.typography.weights.normal,
               bgcolor: t.colors.elevated,
               color: t.colors.textPrimary,
-              border: `1px solid ${t.colors.borderMedium}`,
-              boxShadow: t.shadows.commandMenu,
-              '&:hover': { bgcolor: t.colors.buttonInvertBg },
+              '&:hover': { bgcolor: t.colors.buttonInvertHover },
             }}
           >
-            {unseenCount === 1 ? '1 new message' : 'New messages'}
+            {unseenCount === 1 ? 'Show 1 new message' : `Show ${unseenCount} new messages`}
           </Button>
         )}
       </Box>
 
       <Composer
-        placeholder={`Message ${channelHandle}`}
+        placeholder={`Message ${channelHandle}. @ to mention, # for a task`}
         members={mentionMembers}
         issues={mentionIssues}
         currentUserId={myUid}
         onSend={send}
         resetKey={channelKey}
+        gutter={gutter}
+        replyTo={replyTo}
+        onCancelReply={() => setReplyTo(null)}
+        docs={mentionDocs}
       />
 
+      <ConfirmDialog
+        open={Boolean(messageToDelete)}
+        title="Delete message?"
+        confirmLabel="Delete message"
+        busyLabel="Deleting…"
+        busy={deletingMessage}
+        onConfirm={confirmDeleteMessage}
+        onCancel={() => !deletingMessage && setMessageToDelete(null)}
+      >
+        Your message will be removed for everyone in this channel. Replies to it stay. This can't be undone.
+      </ConfirmDialog>
       <MentionDetailModal
         detail={mentionDetail}
         members={mentionMembers}
@@ -461,7 +607,7 @@ function EmptyChannel({ handle }: { handle: string }) {
         This is the start of {handle}
       </Typography>
       <Typography level="body-sm" sx={{ color: t.colors.textTertiary }}>
-        Share an update, ask a question, or mention a teammate with @ and a task with #.
+        Share an update, ask a question, or mention a teammate or doc with @ and a task with #.
       </Typography>
     </Box>
   );
@@ -490,7 +636,27 @@ function MessageRow({
   onOpenIssue,
   onRetry,
   onDiscard,
+  onReply,
+  onDelete,
+  onSaveEdit,
+  original,
+  originalIsEarlier = false,
+  onJumpTo,
+  flashing,
+  docs,
 }: {
+  docs: LinkedDoc[];
+  onReply: (message: ChatMessage) => void;
+  /** Given only for your own messages: only the sender can delete one. */
+  onDelete?: (message: ChatMessage) => void;
+  /** Given only for your own messages; Edit shows for 5 minutes after posting. */
+  onSaveEdit?: (message: ChatMessage, text: string) => Promise<void>;
+  /** The message this one replies to; null when it isn't a reply or the original is gone. */
+  original: ChatMessage | null;
+  /** The original exists but is older than the messages loaded. */
+  originalIsEarlier?: boolean;
+  onJumpTo: (id: string) => void;
+  flashing: boolean;
   item: Extract<ListItem, { kind: 'message' }>;
   isHighlighted: boolean;
   highlightRef: React.MutableRefObject<HTMLDivElement | null>;
@@ -505,10 +671,13 @@ function MessageRow({
   const name = message.message_by || 'Unknown';
   const member = message.message_by_uid ? members.find((m) => m.uid === message.message_by_uid) : null;
   const time = formatTime(message.timestamp);
+  const canEdit = useEditWindow(message.timestamp, Boolean(onSaveEdit) && !pending);
+  const [editing, setEditing] = useState(false);
 
   return (
     <Box
       ref={isHighlighted ? highlightRef : undefined}
+      data-msg-id={message.id}
       sx={{
         position: 'relative',
         display: 'flex',
@@ -519,9 +688,14 @@ function MessageRow({
         pb: 0.25,
         mt: startsGroup ? 1.25 : 0,
         borderRadius: t.radii.sm,
-        bgcolor: isHighlighted ? t.colors.active : 'transparent',
+        bgcolor: isHighlighted || flashing ? t.colors.active : 'transparent',
         transition: 'background-color 0.6s ease-out',
-        '@media (hover: hover)': { '&:hover': { bgcolor: isHighlighted ? t.colors.active : t.colors.hover } },
+        '@media (hover: hover)': {
+          '&:hover': { bgcolor: isHighlighted || flashing ? t.colors.active : t.colors.hover },
+          // Reply shows on the message you point at, or reach with the keyboard.
+          '& .chat-reply': { opacity: 0 },
+          '&:hover .chat-reply, &:focus-within .chat-reply': { opacity: 1 },
+        },
         '&:hover .chat-gutter-time': { opacity: 1 },
       }}
     >
@@ -572,9 +746,13 @@ function MessageRow({
                 {time}
               </Typography>
             </Tooltip>
+            <EditedMark editedAt={message.edited_at} />
           </Box>
         )}
 
+        {message.reply_to_id && (
+          <ReplyQuote original={original} isEarlier={originalIsEarlier} onJump={original ? () => onJumpTo(original.id) : undefined} />
+        )}
         <Box
           sx={{
             fontSize: t.typography.fontSize.regular,
@@ -587,13 +765,34 @@ function MessageRow({
             transition: 'opacity 0.2s ease',
           }}
         >
-          <MentionMessageText
-            text={message.message}
-            members={members}
-            issues={issues}
-            onClickMember={onOpenMember}
-            onClickIssue={onOpenIssue}
-          />
+          {editing && onSaveEdit ? (
+            <InlineEdit
+              initial={message.message}
+              label="Edit your message"
+              onCancel={() => setEditing(false)}
+              onSave={async (text) => {
+                await onSaveEdit(message, text);
+                setEditing(false);
+              }}
+            />
+          ) : (
+            <>
+              <MentionMessageText
+                text={message.message}
+                members={members}
+                issues={issues}
+                onClickMember={onOpenMember}
+                onClickIssue={onOpenIssue}
+                docs={docs}
+              />
+              {!startsGroup && message.edited_at && (
+                <>
+                  {' '}
+                  <EditedMark editedAt={message.edited_at} />
+                </>
+              )}
+            </>
+          )}
         </Box>
 
         {pending?.failed && (
@@ -601,28 +800,111 @@ function MessageRow({
             <Typography sx={{ fontSize: t.typography.fontSize.mini, color: t.colors.severity.critical.color }}>
               Not sent.
             </Typography>
-            <Button size="sm" variant="plain" onClick={() => onRetry(pending.localId)} sx={inlineActionSx}>
+            <TextButton onClick={() => onRetry(pending.localId)} sx={{ fontSize: t.typography.fontSize.mini }}>
               Retry
-            </Button>
-            <Button size="sm" variant="plain" onClick={() => onDiscard(pending.localId)} sx={inlineActionSx}>
+            </TextButton>
+            <TextButton onClick={() => onDiscard(pending.localId)} sx={{ fontSize: t.typography.fontSize.mini }}>
               Discard
-            </Button>
+            </TextButton>
           </Box>
         )}
       </Box>
+
+      {!pending && (
+        <Box className="chat-reply" sx={{ display: 'flex', flexShrink: 0, alignSelf: 'flex-start', mt: startsGroup ? 0 : -0.25, transition: `opacity ${t.motion.fast} ease` }}>
+          <TextButton
+            onClick={() => onReply(message)}
+            aria-label={`Reply to ${name}`}
+            sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
+          >
+            Reply
+          </TextButton>
+          {canEdit && !editing && (
+            <TextButton
+              onClick={() => setEditing(true)}
+              aria-label="Edit your message"
+              sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
+            >
+              Edit
+            </TextButton>
+          )}
+          {onDelete && (
+            <TextButton
+              onClick={() => onDelete(message)}
+              aria-label="Delete your message"
+              sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, '@media (hover: hover)': { '&:hover': { color: t.colors.risk } } }}
+            >
+              Delete
+            </TextButton>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }
 
-const inlineActionSx = {
-  minHeight: 0,
-  px: 0.5,
-  py: 0,
-  fontSize: t.typography.fontSize.mini,
-  fontWeight: 500,
-  color: t.colors.textSecondary,
-  '&:hover': { bgcolor: 'transparent', color: t.colors.textPrimary, textDecoration: 'underline' },
-};
+/** One line above a reply: who it answers and how that message began. Click to see it. */
+function snippet(text: string, max = 90) {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+function ReplyQuote({
+  original,
+  isEarlier = false,
+  onJump,
+}: {
+  original: ChatMessage | null;
+  isEarlier?: boolean;
+  onJump?: () => void;
+}) {
+  const lineSx = {
+    display: 'block',
+    maxWidth: '100%',
+    mb: 0.5,
+    pl: 1.25,
+    borderLeft: `2px solid ${t.colors.borderMedium}`,
+    fontSize: t.typography.fontSize.small,
+    letterSpacing: t.typography.tracking.small,
+    lineHeight: 1.5,
+    color: t.colors.textTertiary,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap' as const,
+  };
+  if (!original) {
+    return (
+      <Box component="span" sx={lineSx}>
+        {isEarlier ? 'Replying to an earlier message' : 'Replying to a message that was removed'}
+      </Box>
+    );
+  }
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={onJump}
+      title="Show the original message"
+      sx={{
+        // Reset the button first, then the line's look, so nothing is overridden.
+        border: 'none',
+        font: 'inherit',
+        p: 0,
+        bgcolor: 'transparent',
+        ...lineSx,
+        textAlign: 'left',
+        cursor: 'pointer',
+        transition: `color ${t.motion.fast} ease`,
+        '@media (hover: hover)': { '&:hover': { color: t.colors.textSecondary } },
+        '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2, borderRadius: '2px' },
+      }}
+    >
+      <Box component="span" sx={{ color: t.colors.textSecondary }}>{original.message_by || 'Someone'}</Box>
+      {': '}
+      {snippet(original.message)}
+    </Box>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Composer: a growing text box with @/# mention suggestions.
@@ -634,7 +916,15 @@ function Composer({
   currentUserId,
   onSend,
   resetKey,
+  gutter,
+  replyTo,
+  onCancelReply,
+  docs,
 }: {
+  docs: LinkedDoc[];
+  gutter: Record<string, number>;
+  replyTo: ChatMessage | null;
+  onCancelReply: () => void;
   placeholder: string;
   members: any[];
   issues: any[];
@@ -648,11 +938,15 @@ function Composer({
   const mirrorRef = useRef<HTMLDivElement | null>(null);
 
   const trigger = detectMentionTrigger(text);
-  const suggestions = getMentionSuggestions(trigger, members, issues, currentUserId);
+  const suggestions = getMentionSuggestions(trigger, members, issues, currentUserId, docs);
 
   useEffect(() => setMentionIndex(0), [trigger?.type, trigger?.query]);
   // A different channel starts with an empty box.
   useEffect(() => setText(''), [resetKey]);
+  // Choosing Reply puts you straight in the box.
+  useEffect(() => {
+    if (replyTo) textareaRef.current?.focus();
+  }, [replyTo]);
 
   // Grow with the text up to a limit, then scroll.
   useLayoutEffect(() => {
@@ -699,6 +993,12 @@ function Composer({
         return;
       }
     }
+    if (e.key === 'Escape' && replyTo) {
+      e.preventDefault();
+      e.stopPropagation();
+      onCancelReply();
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -712,14 +1012,14 @@ function Composer({
     fontFamily: t.typography.fontFamily,
     fontSize: '0.875rem',
     lineHeight: `${COMPOSER_LINE_HEIGHT}px`,
-    padding: '10px 12px',
+    padding: '10px 0',
     whiteSpace: 'pre-wrap' as const,
     overflowWrap: 'anywhere' as const,
     letterSpacing: 'normal',
   };
 
   return (
-    <Box sx={{ flexShrink: 0, px: { xs: 2.5, md: 4 }, pb: 2.5, pt: 0.5, bgcolor: t.colors.canvas }}>
+    <Box sx={{ flexShrink: 0, px: gutter, pb: 2.5, pt: 0.5, bgcolor: t.colors.canvas }}>
       <Box
         component="form"
         onSubmit={(e: React.FormEvent) => {
@@ -734,24 +1034,49 @@ function Composer({
           issues={issues}
           currentUserId={currentUserId}
           activeIndex={mentionIndex}
+          docs={docs}
           onSelect={(insertion) => {
             if (!trigger) return;
             setText((prev) => applyMentionSelection(prev, trigger, insertion));
             textareaRef.current?.focus();
           }}
         />
+        {replyTo && (
+          <Box
+            aria-live="polite"
+            sx={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 1.5,
+              mb: 1,
+              px: 0.5,
+              fontSize: t.typography.fontSize.small,
+              letterSpacing: t.typography.tracking.small,
+              color: t.colors.textTertiary,
+              animation: 'chatReplyIn 150ms cubic-bezier(0.23, 1, 0.32, 1)',
+              '@keyframes chatReplyIn': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+            }}
+          >
+            <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Replying to <Box component="span" sx={{ color: t.colors.textSecondary }}>{replyTo.message_by || 'Someone'}</Box>
+              {': '}
+              {snippet(replyTo.message, 120)}
+            </Box>
+            <TextButton onClick={onCancelReply} sx={{ flexShrink: 0, fontSize: t.typography.fontSize.small }}>
+              Cancel
+            </TextButton>
+          </Box>
+        )}
         <Box
           sx={{
             display: 'flex',
             alignItems: 'flex-end',
             gap: 0.5,
             pr: 0.75,
-            pb: 0.75,
-            bgcolor: t.colors.subtle,
-            border: '1px solid transparent',
-            borderRadius: t.radii.md,
-            transition: `border-color ${t.motion.fast} ease`,
-            '&:focus-within': { borderColor: t.colors.borderMedium },
+            // Equal space above and below, so one line of text sits in the middle.
+            py: '3px',
+            // No box: the line you write on, like every other place you write.
           }}
         >
           <Box sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
@@ -767,7 +1092,7 @@ function Composer({
                 color: t.colors.textPrimary,
               }}
             >
-              <MentionMessageText text={text} members={members} issues={issues} inlineOnly />
+              <MentionMessageText text={text} members={members} issues={issues} docs={docs} inlineOnly />
               {/* Keeps a trailing new line visible in the mirror. */}
               {'​'}
             </Box>
@@ -802,38 +1127,11 @@ function Composer({
               }}
             />
           </Box>
-          <IconButton
-            type="submit"
-            size="sm"
-            aria-label="Send message"
-            disabled={!canSend}
-            sx={{
-              width: 30,
-              height: 30,
-              minWidth: 30,
-              minHeight: 30,
-              borderRadius: t.radii.rounded,
-              bgcolor: canSend ? t.colors.buttonPrimaryBg : t.colors.buttonSecondaryBg,
-              color: canSend ? t.colors.buttonPrimaryText : t.colors.textMuted,
-              transition: 'background-color 0.15s ease, color 0.15s ease',
-              '&:hover': { bgcolor: canSend ? t.colors.buttonPrimaryHover : t.colors.buttonSecondaryBg },
-              '&.Mui-disabled': { bgcolor: t.colors.buttonSecondaryBg, color: t.colors.textQuaternary },
-            }}
-          >
-            <ArrowUpwardRoundedIcon sx={{ fontSize: 17 }} />
-          </IconButton>
+          {/* The Enter key is the send button; it appears once there's something to send. */}
+          <Box sx={{ minWidth: 28, height: `${COMPOSER_LINE_HEIGHT}px`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+            {canSend && <SendKey />}
+          </Box>
         </Box>
-        <Typography
-          sx={{
-            mt: 0.75,
-            px: 0.5,
-            fontSize: t.typography.fontSize.micro,
-            color: t.colors.textQuaternary,
-            display: { xs: 'none', md: 'block' },
-          }}
-        >
-          Enter to send, Shift + Enter for a new line. Type @ to mention someone or # for a task.
-        </Typography>
       </Box>
     </Box>
   );

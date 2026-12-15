@@ -141,34 +141,10 @@ export async function DELETE(request: NextRequest) {
       if (linkRow.drive_file_id) candidateSourceRefs.add(linkRow.drive_file_id);
       if (linkRow.drive_folder_id) candidateSourceRefs.add(linkRow.drive_folder_id);
 
-      let canUnlink = linkRow.user_id === user.id;
-      if (!canUnlink && linkRow.workspace_id) {
-        const [{ data: ws }, { data: member }] = await Promise.all([
-          supabaseAdmin
-            .from('workspaces')
-            .select('ceo_id')
-            .eq('id', linkRow.workspace_id)
-            .maybeSingle(),
-          supabaseAdmin
-            .from('workspace_members')
-            .select('role')
-            .eq('workspace_id', linkRow.workspace_id)
-            .eq('user_id', user.id)
-            .maybeSingle(),
-        ]);
-        if (
-          ws?.ceo_id === user.id ||
-          member?.role === 'ceo' ||
-          member?.role === 'owner' ||
-          member?.role === 'admin'
-        ) {
-          canUnlink = true;
-        }
-      }
-
-      if (!canUnlink) {
+      // Only the person who added a document can remove it.
+      if (linkRow.user_id !== user.id) {
         return NextResponse.json(
-          { error: 'Only the uploader or a workspace CEO/Admin can unlink this document.' },
+          { error: 'Only the person who added this document can remove it.' },
           { status: 403 }
         );
       }
@@ -204,7 +180,11 @@ export async function DELETE(request: NextRequest) {
           .select('id, workspace_id')
           .in('source_ref', refs);
         if (workspaceIdForCleanup) {
+          // The link's owner removed it: clear its index in that workspace.
           docQuery = docQuery.eq('workspace_id', workspaceIdForCleanup);
+        } else {
+          // No link named: only the caller's own indexed copies, never other people's or workspaces'.
+          docQuery = docQuery.eq('owner_id', user.id);
         }
         const { data: matchingDocs } = await docQuery;
         for (const doc of matchingDocs || []) {

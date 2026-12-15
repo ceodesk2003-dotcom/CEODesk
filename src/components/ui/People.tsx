@@ -203,6 +203,27 @@ export function PersonChip({
 }
 
 /**
+ * A name inside a sentence: hover (or focus) it to see "Name · Job title",
+ * the same card the faces show. No face, so the sentence stays a sentence.
+ */
+export function PersonName({ uid, children, sx, className }: { uid: string; children: React.ReactNode; sx?: object; className?: string }) {
+  const people = usePeople();
+  const p = people.get(uid) || null;
+  return (
+    <Tooltip
+      title={<PersonCard person={p} fallbackName={typeof children === 'string' ? children : undefined} />}
+      placement="top"
+      enterDelay={150}
+      sx={tooltipSx}
+    >
+      <Box component="span" tabIndex={0} className={className} sx={sx}>
+        {children}
+      </Box>
+    </Tooltip>
+  );
+}
+
+/**
  * Several faces, overlapping. Hover the group and they lift and spread apart;
  * hover one face to see who it is.
  */

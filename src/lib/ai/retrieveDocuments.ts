@@ -26,6 +26,9 @@ export async function getUserWorkspaceAccessContext(
   userDeptIds: Set<string>;
   userProjIds: Set<string>;
   projDeptMap: Record<string, string>;
+  /** Every team and project id in this workspace, to validate ids sent by a client. */
+  workspaceDeptIds: Set<string>;
+  workspaceProjIds: Set<string>;
 }> {
   const [
     { data: ws },
@@ -33,6 +36,7 @@ export async function getUserWorkspaceAccessContext(
     { data: deptRows },
     { data: projRows },
     { data: allProjects },
+    { data: allDepartments },
   ] = await Promise.all([
     supabaseAdmin
       .from('workspaces')
@@ -59,6 +63,10 @@ export async function getUserWorkspaceAccessContext(
       .from('projects')
       .select('id, department_id')
       .eq('workspace_id', workspaceId),
+    supabaseAdmin
+      .from('departments')
+      .select('id')
+      .eq('workspace_id', workspaceId),
   ]);
 
   // Managers (master admin, CEO, admins) see everything shared in the workspace.
@@ -76,14 +84,20 @@ export async function getUserWorkspaceAccessContext(
     (deptRows || []).filter((r: any) => r.is_lead).map((r: any) => String(r.department_id))
   );
 
+  const workspaceDeptIds = new Set<string>((allDepartments || []).map((d: any) => String(d.id)));
+  const workspaceProjIds = new Set<string>((allProjects || []).map((p: any) => String(p.id)));
+
+  // Teams come only from department_members (written by managers and leads),
+  // and only teams that belong to this workspace.
   const userDeptIds = new Set<string>(
-    [
-      ...(deptRows || []).map((r: any) => String(r.department_id)),
-      ...(wsMember?.department_id ? [String(wsMember.department_id)] : []),
-    ].filter(Boolean)
+    (deptRows || [])
+      .map((r: any) => String(r.department_id))
+      .filter((id: string) => id && workspaceDeptIds.has(id))
   );
   const userProjIds = new Set<string>(
-    (projRows || []).map((r: any) => String(r.project_id)).filter(Boolean)
+    (projRows || [])
+      .map((r: any) => String(r.project_id))
+      .filter((id: string) => id && workspaceProjIds.has(id))
   );
   const projDeptMap: Record<string, string> = {};
   (allProjects || []).forEach((p: any) => {
@@ -99,7 +113,52 @@ export async function getUserWorkspaceAccessContext(
     userDeptIds,
     userProjIds,
     projDeptMap,
+    workspaceDeptIds,
+    workspaceProjIds,
   };
+}
+
+export type WorkspaceAccessContext = Awaited<ReturnType<typeof getUserWorkspaceAccessContext>>;
+
+const VISIBILITIES = ['company', 'team', 'project', 'private'] as const;
+export type DocVisibility = (typeof VISIBILITIES)[number];
+
+/**
+ * Checks the visibility, team and project a client wants to give a document
+ * or Drive link. Teams and projects must belong to the workspace; people who
+ * aren't managers can only file under their own teams and visible projects.
+ */
+export function validateDocumentScope(
+  ctx: WorkspaceAccessContext,
+  input: { visibility?: unknown; departmentId?: unknown; projectId?: unknown }
+):
+  | { ok: true; visibility: DocVisibility; departmentId: string | null; projectId: string | null }
+  | { ok: false; error: string } {
+  if (!ctx.isMember) return { ok: false, error: 'You are not a member of this workspace.' };
+
+  const visibility = (input.visibility ?? 'company') as DocVisibility;
+  if (!VISIBILITIES.includes(visibility)) return { ok: false, error: 'Unknown visibility.' };
+
+  const departmentId = input.departmentId ? String(input.departmentId) : null;
+  const projectId = input.projectId ? String(input.projectId) : null;
+
+  if (departmentId) {
+    if (!ctx.workspaceDeptIds.has(departmentId)) return { ok: false, error: 'That team is not in this workspace.' };
+    if (!ctx.isCeo && !ctx.userDeptIds.has(departmentId)) {
+      return { ok: false, error: 'You can only file documents under your own teams.' };
+    }
+  }
+  if (projectId) {
+    if (!ctx.workspaceProjIds.has(projectId)) return { ok: false, error: 'That project is not in this workspace.' };
+    const visible =
+      ctx.userProjIds.has(projectId) ||
+      Boolean(ctx.projDeptMap[projectId] && ctx.userDeptIds.has(ctx.projDeptMap[projectId]));
+    if (!ctx.isCeo && !visible) return { ok: false, error: 'You can only file documents under your own projects.' };
+  }
+  if (visibility === 'team' && !departmentId) return { ok: false, error: 'Choose a team for a team-only document.' };
+  if (visibility === 'project' && !projectId) return { ok: false, error: 'Choose a project for a project-only document.' };
+
+  return { ok: true, visibility, departmentId, projectId };
 }
 
 export function canUserAccessDocument(
@@ -143,6 +202,9 @@ export async function retrieveDocuments(params: {
   workspaceId: string;
   userId: string;
   topK?: number;
+  /** Optional: reuse an access check and question embedding already made for this request. */
+  accessCtx?: WorkspaceAccessContext;
+  queryVector?: Promise<number[]>;
 }): Promise<RetrievedDocumentChunk[]> {
   const { question, workspaceId, userId, topK = 5 } = params;
 
@@ -151,13 +213,13 @@ export async function retrieveDocuments(params: {
   }
 
   // 1. Verify workspace membership & permissions server-side
-  const accessCtx = await getUserWorkspaceAccessContext(workspaceId, userId);
+  const accessCtx = params.accessCtx || (await getUserWorkspaceAccessContext(workspaceId, userId));
   if (!accessCtx.isMember) {
     return [];
   }
 
   // 2. Embed the user's question with the exact same embedding model
-  const queryVector = await generateEmbedding(question, 'RETRIEVAL_QUERY');
+  const queryVector = await (params.queryVector || generateEmbedding(question, 'RETRIEVAL_QUERY'));
 
   // 3. Search Zilliz collection (fetch slightly more candidates to account for visibility filtering)
   const zillizHits = await searchDocumentChunks({

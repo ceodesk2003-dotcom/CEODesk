@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
+import { useSearchParams } from 'next/navigation';
 import { useNavigate } from '../../utils/navigation';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -9,7 +10,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../../components/ui/TextButton';
 import AuthLayout from '../../components/auth/AuthLayout';
-import { WorkspaceSelectionSkeleton } from '../../components/linear/ShimmerSkeleton';
+import { AppShellSkeleton, WorkspaceSelectionSkeleton } from '../../components/linear/ShimmerSkeleton';
 
 const WorkspaceSelection = () => {
   const navigate = useNavigate();
@@ -31,8 +32,6 @@ const WorkspaceSelection = () => {
       setWorkspaces(wsList);
       setLoading(false);
       setError('');
-      // Fetch member counts for each workspace
-      fetchAllMemberCounts(wsList);
       return;
     }
     // Fallback: fetch user workspaces from Firestore if context is empty
@@ -94,7 +93,8 @@ const WorkspaceSelection = () => {
     await Promise.all(wsList.map(async (ws) => {
       try {
         const teamCount = await getTeamMemberCount(ws.id);
-        counts[ws.id] = teamCount + 1; // +1 for CEO
+        // Everyone, the owner included, has a row in workspace_members.
+        counts[ws.id] = teamCount;
       } catch {
         // Leave it out rather than show a number we don't know.
       }
@@ -102,10 +102,34 @@ const WorkspaceSelection = () => {
     setMemberCounts(counts);
   };
 
-  // Refetch member counts if workspaces change
+  // Someone with a single workspace goes straight into it; there's nothing to
+  // choose. "Switch workspace" asks for the list on purpose (?choose), since
+  // that's also where another workspace is created. If opening fails, the
+  // list shows with the error instead.
+  // Read from the router, not window.location: after a client-side move the
+  // new page renders before the address bar is updated.
+  const searchParams = useSearchParams();
+  const chooseAsked = Boolean(searchParams?.has('choose'));
+  const [autoOpenFailed, setAutoOpenFailed] = useState(false);
+  const autoOpenStarted = useRef(false);
+  const autoOpen = !loading && !error && !chooseAsked && !autoOpenFailed && workspaces.length === 1;
   useEffect(() => {
-    if (workspaces.length > 0) fetchAllMemberCounts(workspaces);
-  }, [workspaces]);
+    if (!autoOpen || autoOpenStarted.current) return;
+    autoOpenStarted.current = true;
+    setActiveWorkspace(workspaces[0].id)
+      // Replace, so Back doesn't return here only to be sent in again.
+      .then(() => navigate('/dashboard', { replace: true }))
+      .catch(() => {
+        setAutoOpenFailed(true);
+        setError('Couldn’t open your workspace. Try again.');
+      });
+  }, [autoOpen, workspaces, setActiveWorkspace, navigate]);
+
+  // Member counts are only needed when the list is shown.
+  useEffect(() => {
+    if (workspaces.length > 0 && !autoOpen) fetchAllMemberCounts(workspaces);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaces, autoOpen]);
 
   const handleCreateWorkspace = () => {
     navigate('/workspace/create');
@@ -134,6 +158,10 @@ const WorkspaceSelection = () => {
       setSigningOut(false);
     }
   };
+
+  if (autoOpen) {
+    return <AppShellSkeleton />;
+  }
 
   if (loading) {
     return <WorkspaceSelectionSkeleton />;

@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Box, Button, IconButton, Input, Option, Select, Typography } from '@mui/joy';
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { Box, Button, Input, Option, Select, Typography } from '@mui/joy';
 import { linearTokens } from '../../theme/linearTheme';
 import { ShimmerBox } from '../linear/ShimmerSkeleton';
 import TextButton from '../ui/TextButton';
@@ -44,6 +43,8 @@ type RowsProps = {
   onPasteEmails: (id: string, emails: string[]) => void;
   /** Shown on the right of the "Add person" row, e.g. a "Customize email" toggle. */
   footerExtra?: React.ReactNode;
+  /** Each person must get a team (team leads invite only into their own teams). */
+  teamRequired?: boolean;
 };
 
 /** One line per person: email, role, position and (optionally) teams. */
@@ -58,17 +59,18 @@ export function InviteRowsEditor({
   onRemove,
   onPasteEmails,
   footerExtra,
+  teamRequired = false,
 }: RowsProps) {
   const showTeams = Boolean(departments && departments.length > 0);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
   const columns = showTeams
-    ? 'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) minmax(150px, 1.1fr) 28px'
-    : 'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) 28px';
+    ? 'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) minmax(150px, 1.1fr) 64px'
+    : 'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) 64px';
   const atLimit = rows.length >= MAX_INVITE_ROWS;
 
   if (loading) {
     const skeletonCols =
-      'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) minmax(150px, 1.1fr) 28px';
+      'minmax(180px, 1.4fr) minmax(140px, 1fr) minmax(130px, 1fr) minmax(150px, 1.1fr) 64px';
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }} aria-busy="true" aria-label="Loading invite form">
         <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: skeletonCols, gap: 1.25 }}>
@@ -104,7 +106,7 @@ export function InviteRowsEditor({
         <Typography level="body-xs" sx={headerSx}>Email</Typography>
         <Typography level="body-xs" sx={headerSx}>Role</Typography>
         <Typography level="body-xs" sx={headerSx}>Position</Typography>
-        {showTeams && <Typography level="body-xs" sx={headerSx}>Teams</Typography>}
+        {showTeams && <Typography level="body-xs" sx={headerSx}>{teamRequired ? 'Team (required)' : 'Teams'}</Typography>}
         <span />
       </Box>
 
@@ -173,11 +175,11 @@ export function InviteRowsEditor({
               <Select
                 multiple
                 size="sm"
-                placeholder="No team"
+                placeholder={teamRequired ? 'Choose a team' : 'No team'}
                 value={row.departmentIds}
                 disabled={disabled}
                 onChange={(_, val) => onUpdate(row.id, { departmentIds: (val as string[]) || [] })}
-                slotProps={{ button: { 'aria-label': `Teams${who} (optional)` } }}
+                slotProps={{ button: { 'aria-label': `Teams${who} (${teamRequired ? 'required' : 'optional'})`, 'aria-required': teamRequired || undefined } }}
                 sx={{ minWidth: 0 }}
               >
                 {departments!.map((d) => (
@@ -187,26 +189,20 @@ export function InviteRowsEditor({
                 ))}
               </Select>
             )}
-            <IconButton
+            <TextButton
               type="button"
-              size="sm"
-              variant="plain"
               disabled={disabled || rows.length <= 1}
               onClick={() => onRemove(row.id)}
               aria-label={`Remove person ${idx + 1}`}
               sx={{
-                justifySelf: { xs: 'end', md: 'auto' },
-                width: 28,
-                height: 28,
-                minWidth: 28,
-                minHeight: 28,
-                color: linearTokens.colors.textMuted,
+                justifySelf: { xs: 'start', md: 'end' },
+                fontSize: linearTokens.typography.fontSize.small,
                 visibility: rows.length > 1 ? 'visible' : 'hidden',
-                '&:hover': { color: linearTokens.colors.severity.critical.color, bgcolor: linearTokens.colors.hover },
+                '@media (hover: hover)': { '&:hover': { color: linearTokens.colors.risk } },
               }}
             >
-              <CloseRoundedIcon sx={{ fontSize: 15 }} />
-            </IconButton>
+              Remove
+            </TextButton>
           </Box>
         );
       })}

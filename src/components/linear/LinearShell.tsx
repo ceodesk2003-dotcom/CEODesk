@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Box,
   Typography,
-  IconButton,
   Avatar,
   Button,
 } from '@mui/joy';
@@ -25,21 +24,19 @@ import {
   markNotificationRead,
   getUnreadNotificationCount,
 } from '../../lib/supabaseService';
-import CloseIcon from '@mui/icons-material/Close';
 import { Modal, ModalDialog, Input } from '@mui/joy';
 import { setWorkspaceCacheField } from '../../lib/sessionCache';
 
 // Company OS Views
 import IssuesWorkspace from './IssuesWorkspace';
-import ProjectsView from './ProjectsView';
-import TeamWorkspaceView from './TeamWorkspaceView';
-import CompanyChannels from './CompanyChannels';
 import ShortcutsDialog from './ShortcutsDialog';
+import { OPEN_DOC_EVENT } from '../../lib/linkedDocs';
 import CommandPalette from './CommandPalette';
-import EodReportsView from './EodReportsView';
+import TextButton from '../ui/TextButton';
+import EmptyState from '../ui/EmptyState';
+import { canReportBug, openBugReport } from '../../lib/bugReport';
 import NotificationsView from './NotificationsView';
-import GodsEye, { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
-import TeamManagement from '../../views/TeamManagement';
+import type { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import AddTeammateModal from '../AddTeammateModal';
 import { PeopleProvider } from '../ui/People';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
@@ -48,7 +45,31 @@ import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav from './shell/AppNav';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import HomeView from '../home/HomeView';
-import { DriveDocumentManager } from './DriveDocumentManager';
+import dynamic from 'next/dynamic';
+
+// Larger pages most visits don't open first: each loads as its own file.
+// Home and Tasks stay in the main bundle because they're the landing pages.
+const loadProjects = () => import('./ProjectsView');
+const loadTeamWorkspace = () => import('./TeamWorkspaceView');
+const loadChannels = () => import('./CompanyChannels');
+const loadReports = () => import('./EodReportsView');
+const loadGodsEye = () => import('../../views/GodsEye');
+const loadPeople = () => import('../../views/TeamManagement');
+const loadDocs = () => import('./DriveDocumentManager');
+const ProjectsView = dynamic(loadProjects);
+const TeamWorkspaceView = dynamic(loadTeamWorkspace);
+const CompanyChannels = dynamic(loadChannels);
+const EodReportsView = dynamic(loadReports);
+const GodsEye = dynamic(loadGodsEye);
+const TeamManagement = dynamic(loadPeople);
+const DriveDocumentManager = dynamic(() => loadDocs().then((m) => m.DriveDocumentManager));
+
+/** Fetch the other pages once the app is idle, so switching to them is instant. */
+function preloadPages() {
+  [loadProjects, loadTeamWorkspace, loadChannels, loadReports, loadGodsEye, loadPeople, loadDocs].forEach((load) =>
+    load().catch(() => {})
+  );
+}
 
 import { pressable } from '@/lib/a11y';
 
@@ -114,6 +135,9 @@ export default function LinearShell() {
     snippet: string;
     title?: string;
     documentId?: string | null;
+    /** A report to point out on the Reports page, by id and its day. */
+    reportId?: string;
+    reportDate?: string;
     nonce: number;
   } | null>(null);
   const highlightFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,7 +147,7 @@ export default function LinearShell() {
     highlightFadeTimerRef.current = setTimeout(() => {
       setHighlightedSource(null);
       highlightFadeTimerRef.current = null;
-    }, 1100);
+    }, 1600); // long enough to be seen once a smooth scroll has landed
   }, []);
 
   useEffect(() => {
@@ -141,6 +165,17 @@ export default function LinearShell() {
     };
   }, [highlightedSource]);
 
+  // After the first screen has settled, fetch the other pages in the background.
+  useEffect(() => {
+    const w = window as any;
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(preloadPages, { timeout: 4000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(preloadPages, 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Once the role is known, start on its default view unless the address names one.
   useEffect(() => {
     if (readLocation().view) return;
@@ -155,6 +190,7 @@ export default function LinearShell() {
     setMembers,
     loadingMembers,
     projects,
+    loadingProjects,
     issues,
     loadingIssues,
     issuesFresh,
@@ -186,6 +222,9 @@ export default function LinearShell() {
     type: 'feature' | 'bug' | 'todo';
     nonce: number;
   } | null>(null);
+  // Once Tasks/Errors has opened the window, forget the request; otherwise the
+  // page would open it again every time it's visited.
+  const clearCreateIssueTrigger = useCallback(() => setCreateIssueTrigger(null), []);
 
   // A deleted issue disappears from lists and its unread notifications go with it.
   const handleIssueDeleted = (deletedId: string) => {
@@ -290,6 +329,7 @@ export default function LinearShell() {
           (i.projectId && visibleProjectIdSet.has(i.projectId)) ||
           i.assignee_id === currentUid ||
           i.ownerUid === currentUid ||
+          i.reporter_id === currentUid || // tasks they created, even in another team
           i.created_by === currentUid ||
           i.createdByUid === currentUid
       )
@@ -439,6 +479,19 @@ export default function LinearShell() {
     []
   );
 
+  // A doc mentioned in a chat or a task: open Docs and point it out.
+  useEffect(() => {
+    const onOpenDoc = (e: Event) => {
+      const { id, name } = (e as CustomEvent<{ id: string; name: string }>).detail || ({} as any);
+      if (!id && !name) return;
+      setHighlightedSource({ snippet: '', title: name, documentId: id, nonce: Date.now() });
+      setOpenIssueId(null); // a task's panel would cover the doc
+      openView('documents');
+    };
+    window.addEventListener(OPEN_DOC_EVENT, onOpenDoc);
+    return () => window.removeEventListener(OPEN_DOC_EVENT, onOpenDoc);
+  }, [openView]);
+
   const openIssue = useCallback((issueId: string | null) => {
     if (issueId) setOpenIssueId(issueId);
   }, []);
@@ -570,7 +623,7 @@ export default function LinearShell() {
               view: 'teams',
               label: 'Teams',
               shortcut: 'teams',
-              match: ['teamview', 'channels'],
+              match: ['teamview'],
               // A list in the nav, not a page: pick a team and it opens.
               items: visibleDepartments.map((d: any) => ({
                 id: d.id,
@@ -581,7 +634,8 @@ export default function LinearShell() {
                 const dept = visibleDepartments.find((d: any) => d.id === id);
                 if (dept) openTeam(dept);
               },
-              emptyText: loadingDepartments ? 'Loading…' : isManager ? 'No teams yet.' : 'You’re not in a team yet.',
+              loading: loadingDepartments,
+              emptyText: isManager ? 'No teams yet.' : 'You’re not in a team yet.',
               itemAction: isManager ? { label: 'New team', run: () => setShowCreateTeamModal(true) } : undefined,
             },
             {
@@ -603,8 +657,11 @@ export default function LinearShell() {
                 setSelectedProjectFilter(id);
                 setActiveView('issues');
               },
+              loading: loadingProjects,
               emptyText: 'No projects yet.',
             },
+            // Every team and project conversation in one place.
+            { view: 'channels', label: 'Channels' },
             { view: 'eod', label: 'Reports', shortcut: 'reports' },
             { view: 'documents', label: 'Docs', shortcut: 'docs' },
           ],
@@ -612,11 +669,13 @@ export default function LinearShell() {
         ]}
         menu={[
           { id: 'team', label: 'People', run: () => openView('team'), show: Boolean(capabilities?.canManageWorkspace) },
-          { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace) },
+          // Team leads invite members into the teams they lead (the window limits the choices).
+          { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
           'divider',
           { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true) },
           { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: () => setShortcutsOpen(true) },
-          { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection') },
+          { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection?choose=1') },
+          { id: 'bug', label: 'Report a bug', run: () => void openBugReport(), show: canReportBug() },
           'divider',
           { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
         ]}
@@ -695,7 +754,11 @@ export default function LinearShell() {
               canUseGodsEye={Boolean(capabilities?.canUseGodsEye)}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
-              onInvite={capabilities?.canManageWorkspace ? () => setShowTeammateModal(true) : undefined}
+              onOpenReport={(report) => {
+                setHighlightedSource({ snippet: '', reportId: report.id, reportDate: report.date, nonce: Date.now() });
+                openView('eod');
+              }}
+              onInvite={capabilities?.canManageWorkspace || capabilities?.isLead ? () => setShowTeammateModal(true) : undefined}
             />
           )}
 
@@ -713,6 +776,7 @@ export default function LinearShell() {
               members={visibleMembers}
               externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
+              onExternalCreateHandled={clearCreateIssueTrigger}
               onIssueDeleted={handleIssueDeleted}
             />
           )}
@@ -728,6 +792,7 @@ export default function LinearShell() {
               members={visibleMembers}
               externalIssues={visibleIssues}
               externalCreateTrigger={createIssueTrigger}
+              onExternalCreateHandled={clearCreateIssueTrigger}
               onIssueDeleted={handleIssueDeleted}
             />
           )}
@@ -747,6 +812,7 @@ export default function LinearShell() {
                 setActiveView('channels');
               }}
               onOpenCreateTeam={() => setShowCreateTeamModal(true)}
+              loading={loadingProjects}
             />
           )}
 
@@ -754,9 +820,12 @@ export default function LinearShell() {
             <EodReportsView
               departments={visibleDepartments}
               members={visibleMembers}
+              allMembers={members}
               issues={visibleIssues}
               onOpenIssue={openIssue}
               highlightSnippet={highlightedSource?.snippet || null}
+              highlightReportId={highlightedSource?.reportId || null}
+              highlightReportDate={highlightedSource?.reportDate || null}
               onHighlightShown={handleHighlightShown}
             />
           )}
@@ -801,9 +870,20 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'godseye' && (
+          {activeView === 'godseye' && capabilities && !capabilities.canUseGodsEye && (
+            // Opened by its address: say so instead of offering a box whose questions are refused.
+            <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
+              <EmptyState actionLabel="Go to Home" onAction={() => openView('home')}>
+                GodsEye is available to the master admin, CEO, admins and team leads.
+              </EmptyState>
+            </Box>
+          )}
+
+          {activeView === 'godseye' && (!capabilities || capabilities.canUseGodsEye) && (
             <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               <GodsEye
+                issues={visibleIssues}
+                onOpenIssue={openIssue}
                 onNavigateSource={(target: GodsEyeSourceTarget, source: GodsEyeSource) => {
                   setHighlightedSource({
                     snippet: source?.snippet || '',
@@ -1005,27 +1085,20 @@ export default function LinearShell() {
               </Typography>
             )}
           </Box>
-          <IconButton aria-label="Dismiss notification"
-            size="sm"
-            variant="plain"
+          <TextButton
+            aria-label="Dismiss notification"
             onClick={(e) => {
               e.stopPropagation();
               dismissBanner();
             }}
-            sx={{
-              minWidth: 20,
-              minHeight: 20,
-              p: 0,
-              color: linearTokens.colors.textMuted,
-              '&:hover': { color: linearTokens.colors.textPrimary, bgcolor: linearTokens.colors.hover },
-            }}
+            sx={{ flexShrink: 0, fontSize: linearTokens.typography.fontSize.small, mt: -0.25 }}
           >
-            <CloseIcon sx={{ fontSize: 14 }} />
-          </IconButton>
+            Dismiss
+          </TextButton>
         </Box>
       )}
 
-      {/* Global Quick Find (Shift + Space) */}
+      {/* Global Quick Find (⌘K) */}
       <ShortcutsDialog
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
@@ -1039,7 +1112,7 @@ export default function LinearShell() {
         onSelectView={(view: ActiveView) => openView(view)}
         onOpenInvite={() => setShowTeammateModal(true)}
         onAskGodsEye={() => openView('godseye')}
-        onSwitchWorkspace={() => navigate('/workspace/selection')}
+        onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onTriggerCreateIssue={() => {
           setActiveView('issues');

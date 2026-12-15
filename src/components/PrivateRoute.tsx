@@ -1,10 +1,9 @@
 'use client';
 
+import { AppShellSkeleton } from './linear/ShimmerSkeleton';
 import React from 'react';
-import { Box } from '@mui/joy';
 import { Navigate, useLocation } from '../utils/navigation';
 import { useAuth } from '../contexts/AuthContext';
-import { linearTokens } from '../theme/linearTheme';
 
 const PrivateRoute = ({ children, requiredPermission = null }) => {
   const { currentUser, loading, currentWorkspace, workspaces, hasPermission } = useAuth();
@@ -12,15 +11,7 @@ const PrivateRoute = ({ children, requiredPermission = null }) => {
 
   // Wait for initial auth hydration without redirecting or flashing a spinner
   if (loading) {
-    return (
-      <Box
-        sx={{
-          height: '100vh',
-          width: '100vw',
-          bgcolor: linearTokens.colors.canvas,
-        }}
-      />
-    );
+    return <AppShellSkeleton />;
   }
 
   // Not logged in -> always redirect to sign in

@@ -2,8 +2,6 @@
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { Snackbar } from '@mui/joy';
-import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
-import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlineRounded';
 import { linearTokens } from '../theme/linearTheme';
 
 type ToastKind = 'error' | 'success';
@@ -83,20 +81,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         autoHideDuration={isError ? 7000 : 3500}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         variant="outlined"
-        startDecorator={
-          isError ? (
-            <ErrorOutlineRoundedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.blocked.color }} />
-          ) : (
-            <CheckCircleOutlineRoundedIcon sx={{ fontSize: 18, color: linearTokens.colors.status.done.color }} />
-          )
-        }
         // Errors interrupt screen readers; confirmations wait their turn.
         role={isError ? 'alert' : 'status'}
         aria-live={isError ? 'assertive' : 'polite'}
         sx={{
           bgcolor: linearTokens.colors.elevated,
-          borderColor: isError ? linearTokens.colors.status.blocked.color : linearTokens.colors.borderMedium,
-          color: linearTokens.colors.textPrimary,
+          borderColor: linearTokens.colors.borderSubtle,
+          // Words only: red says something went wrong, nothing else is needed.
+          color: isError ? linearTokens.colors.risk : linearTokens.colors.textPrimary,
           fontSize: linearTokens.typography.fontSize.small,
           boxShadow: linearTokens.shadows.elevated,
           maxWidth: 'min(480px, calc(100vw - 32px))',

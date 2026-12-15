@@ -1,12 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BriefingSkeleton, RowListSkeleton } from '../linear/ShimmerSkeleton';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
-import ReactMarkdown from 'react-markdown';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { supabase } from '../../lib/supabaseClient';
-import { buildHome, plainBriefing, HomeItem, HomeRole } from '../../lib/home/selectors';
+import { buildHome, HomeItem, HomeRole, type BriefingSource } from '../../lib/home/selectors';
 import Section from '../ui/Section';
 import Row from '../ui/Row';
 import { PersonChip } from '../ui/People';
@@ -14,8 +13,10 @@ import EmptyState from '../ui/EmptyState';
 import TextButton from '../ui/TextButton';
 import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
+import AskGodsEye from './AskGodsEye';
+import { askSuggestionsFor } from '../../lib/home/askSuggestions';
 import { useHomeReports } from './useHomeReports';
-import Kbd from '../ui/Kbd';
+import { useDailyBriefing } from './useDailyBriefing';
 
 const LIST_LIMIT = 5;
 
@@ -37,6 +38,7 @@ export default function HomeView({
   canUseGodsEye,
   onOpenIssue,
   onOpenView,
+  onOpenReport,
   onInvite,
 }: {
   issues: any[];
@@ -51,6 +53,8 @@ export default function HomeView({
   canUseGodsEye: boolean;
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
+  /** Opens the Reports page at this report and points it out. */
+  onOpenReport: (report: { id: string; date: string }) => void;
   /** Opens the invite form; given only to people who may invite. */
   onInvite?: () => void;
 }) {
@@ -60,9 +64,6 @@ export default function HomeView({
   const workspaceId = currentWorkspace?.id;
   const { reports, status: reportStatus, retry } = useHomeReports(workspaceId, timeZone);
 
-  // The briefing is written once per visit, so it waits for live tasks: a saved
-  // copy can be out of date (e.g. a task reopened elsewhere).
-  const ready = !loadingIssues && issuesFresh && reportStatus !== 'loading';
   const home = useMemo(
     () =>
       buildHome({
@@ -80,11 +81,12 @@ export default function HomeView({
     [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds]
   );
 
-  // --- Briefing: written from the facts by rules (lib/home/selectors) -------
-  // Waits for live data, then follows it: when a task or report changes, the
-  // sentence changes with the lists (in place, without retyping), so the two
-  // never disagree.
-  const [briefing, setBriefing] = useState<string | null>(null);
+  // --- Briefing: written overnight by the daily-briefings job ---------------
+  // The lists below stay live; the briefing is last night's read of the day.
+  const daily = useDailyBriefing(workspaceId, uid, timeZone);
+  const briefing = daily.briefing;
+  // The lists wait for live tasks and reports, so they never flash "nothing".
+  const listsReady = !loadingIssues && issuesFresh && reportStatus !== 'loading';
   const [revealed, setRevealed] = useState(false);
   // The sentence types itself out once a day; later visits that day show it at once.
   const typedKey = `ceodesk:briefing-typed:${uid || 'anon'}:${home.today}`;
@@ -102,64 +104,30 @@ export default function HomeView({
       // storage blocked: it just types again next time
     }
   };
+  // No briefing (a quiet day, or before the first night): show the lists at once.
   useEffect(() => {
-    if (ready) setBriefing(plainBriefing(home.facts));
-  }, [ready, home.facts]);
+    if (daily.status === 'ready' && !daily.briefing) setRevealed(true);
+  }, [daily.status, daily.briefing]);
 
   // --- Panels and GodsEye ---------------------------------------------------
   const [openReport, setOpenReport] = useState<any | null>(null);
+  // A task or report the briefing mentions: tasks open in their panel; reports
+  // open here when they're among this week's, otherwise on the Reports page.
+  const openSource = (source: BriefingSource) => {
+    if (source.type === 'issue') onOpenIssue(source.id);
+    else if (source.type === 'report') {
+      const report = reports.find((r) => r.id === source.id);
+      if (report) setOpenReport(report);
+      else onOpenReport({ id: source.id, date: source.date });
+    }
+  };
   const openItem = (item: HomeItem) => {
     if (item.issueId) onOpenIssue(item.issueId);
     else if (item.report) setOpenReport(item.report);
   };
 
-  const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [askError, setAskError] = useState<string | null>(null);
-  const askRef = useRef<HTMLInputElement>(null);
-
-  // "/" anywhere on Home jumps to the question box.
-  useEffect(() => {
-    if (!canUseGodsEye || !revealed) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const typing = target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
-      if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        askRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [canUseGodsEye, revealed]);
-
-  const ask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = question.trim();
-    if (!q || asking || !workspaceId) return;
-    setAsking(true);
-    setAnswer(null);
-    setAskError(null);
-    try {
-      const { data } = await supabase.auth.getSession();
-      const token = data?.session?.access_token;
-      const res = await fetch('/api/godseye', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        credentials: 'include',
-        body: JSON.stringify({ query: q, workspaceId }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json?.error || 'GodsEye couldn’t answer that.');
-      setAnswer(String(json?.response || '').replace(/\n*\*Generated by GodsEye[^*]*\*\s*$/i, '').trim());
-    } catch (err: any) {
-      setAskError(err?.message || 'GodsEye couldn’t answer that. Try again.');
-    } finally {
-      setAsking(false);
-    }
-  };
+  // Places to start asking: general questions that fit the role.
+  const askSuggestions = useMemo(() => askSuggestionsFor(role), [role]);
 
   // --- Layout ------------------------------------------------------------------
   const when = home.lastDayLabel === 'Yesterday' ? 'yesterday' : `on ${home.lastDayLabel}`;
@@ -228,9 +196,12 @@ export default function HomeView({
           Hi {firstName},
         </Typography>
 
+        {daily.status === 'loading' && <BriefingSkeleton />}
         {briefing && (
           <Briefing
-            text={briefing}
+            text={briefing.text}
+            segments={briefing.segments}
+            onOpenSource={openSource}
             animate={animateBriefing}
             onDone={() => {
               markTyped();
@@ -240,79 +211,13 @@ export default function HomeView({
         )}
 
         {canUseGodsEye && (
-          <Box sx={{ maxWidth: 640, ...fade(revealed) }} aria-hidden={!revealed}>
-            <Box
-              component="form"
-              onSubmit={ask}
-              sx={{ mt: 5, display: 'flex', alignItems: 'baseline', gap: 1.75, flexDirection: { xs: 'column', sm: 'row' } }}
-            >
-              <Box
-                component="label"
-                htmlFor="home-ask"
-                sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textTertiary, whiteSpace: 'nowrap' }}
-              >
-                Ask GodsEye
-              </Box>
-              <Box
-                component="input"
-                id="home-ask"
-                ref={askRef}
-                autoComplete="off"
-                value={question}
-                disabled={!revealed}
-                onChange={(e: any) => setQuestion(e.target.value)}
-                placeholder={asking ? 'Thinking…' : 'What’s blocking us this week?'}
-                sx={{
-                  flex: 1,
-                  width: '100%',
-                  py: 1,
-                  border: 'none',
-                  borderBottom: `1px solid ${t.colors.borderSubtle}`,
-                  bgcolor: 'transparent',
-                  color: t.colors.textPrimary,
-                  font: 'inherit',
-                  fontSize: t.typography.fontSize.body,
-                  letterSpacing: t.typography.tracking.body,
-                  outline: 'none',
-                  transition: `border-color ${t.motion.fast} ease`,
-                  '&::placeholder': { color: t.colors.textTertiary, opacity: 1 },
-                  '&:focus': { borderColor: t.colors.textTertiary },
-                }}
-              />
-              {/* Says how to get here without the mouse; gone once you're in the box. */}
-              {!question && <Kbd id="godseye" sx={{ alignSelf: 'center', display: { xs: 'none', sm: 'inline-flex' } }} />}
-            </Box>
-            {(answer || askError) && (
-              <Box aria-live="polite" sx={{ mt: 3 }}>
-                {askError ? (
-                  <Typography sx={{ fontSize: t.typography.fontSize.body, color: t.colors.risk }}>{askError}</Typography>
-                ) : (
-                  <Box
-                    sx={{
-                      fontSize: t.typography.fontSize.body,
-                      lineHeight: 1.6,
-                      letterSpacing: t.typography.tracking.body,
-                      color: t.colors.textSecondary,
-                      '& p': { m: 0, mb: 1.5 },
-                      '& ul, & ol': { pl: 2.5, m: 0, mb: 1.5 },
-                      '& strong': { fontWeight: 500, color: t.colors.textPrimary },
-                      '& a': { color: t.colors.textPrimary },
-                    }}
-                  >
-                    <ReactMarkdown disallowedElements={['img']} unwrapDisallowed>
-                      {answer || ''}
-                    </ReactMarkdown>
-                  </Box>
-                )}
-                <TextButton onClick={() => onOpenView('godseye')} sx={{ ml: -1 }}>
-                  Continue in GodsEye
-                </TextButton>
-              </Box>
-            )}
+          <Box sx={fade(revealed)} aria-hidden={!revealed}>
+            <AskGodsEye workspaceId={workspaceId} ready={revealed} suggestions={askSuggestions} onContinue={() => onOpenView('godseye')} issues={issues} onOpenIssue={onOpenIssue} />
           </Box>
         )}
 
         <Box aria-hidden={!revealed} sx={{ maxWidth: 680 }}>
+          {revealed && !listsReady && <Box sx={{ mt: 6 }}><RowListSkeleton rows={3} avatar={false} /></Box>}
           {onInvite && members.length <= 1 && (
             <Box sx={{ mt: 6, ...fade(revealed, 0) }}>
               <Typography sx={{ fontSize: t.typography.fontSize.body, lineHeight: 1.6, letterSpacing: t.typography.tracking.body, color: t.colors.textSecondary }}>
@@ -323,17 +228,17 @@ export default function HomeView({
               </TextButton>
             </Box>
           )}
-          <Box sx={fade(revealed, 0)}>
+          <Box sx={{ ...fade(revealed && listsReady, 0), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-yesterday" label={home.lastDayLabel}>
               {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
             </Section>
           </Box>
-          <Box sx={fade(revealed, 220)}>
+          <Box sx={{ ...fade(revealed && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-needs" label="Needs you">
               {list(home.needs, { label: (n) => `and ${n} more waiting`, view: 'issues' }, 'Nothing needs you right now.')}
             </Section>
           </Box>
-          <Box sx={fade(revealed, 440)}>
+          <Box sx={{ ...fade(revealed && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-today" label="Today">
               {list(
                 home.planned,
@@ -400,11 +305,11 @@ export default function HomeView({
             <Button
               onClick={() => {
                 setOpenReport(null);
-                onOpenView('eod');
+                onOpenReport({ id: openReport.id, date: openReport.report_date });
               }}
               sx={{ ...primaryButtonSx, mt: 5 }}
             >
-              Open reports
+              Show in Reports
             </Button>
           </>
         )}

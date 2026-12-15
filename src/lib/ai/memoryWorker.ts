@@ -19,10 +19,11 @@ export interface ProcessQueueResult {
 
 export async function logAiUsage(params: {
   workspaceId: string;
-  operationType: 'memory_embed' | 'query_embed' | 'chat_answer';
+  operationType: 'memory_embed' | 'query_embed' | 'chat_answer' | 'chat_summary' | 'document_index';
   modelName: string;
   inputTokens: number;
   estimatedCost?: number | null;
+  userId?: string | null;
 }): Promise<void> {
   try {
     await supabaseAdmin.from('ai_usage_logs').insert({
@@ -31,6 +32,7 @@ export async function logAiUsage(params: {
       model_name: params.modelName,
       input_tokens: Math.max(0, Math.round(params.inputTokens)),
       estimated_cost: params.estimatedCost ?? null,
+      user_id: params.userId ?? null,
     });
   } catch {
     // Usage logging must never break primary workflows
@@ -222,40 +224,10 @@ async function fetchChannelContextRecords(params: {
   }
 
   if (sourceType === 'godseye_chat') {
-    const { data: target } = await supabaseAdmin
-      .from('godseye_chats')
-      .select('id, workspace_id, user_id, date_key')
-      .eq('id', sourceId)
-      .eq('workspace_id', workspaceId)
-      .maybeSingle();
-
-    if (!target) return null;
-
-    const { data: rows } = await supabaseAdmin
-      .from('godseye_chats')
-      .select('id, workspace_id, user_id, sender, message, date_key, created_at')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', target.user_id)
-      .eq('date_key', target.date_key)
-      .order('created_at', { ascending: true });
-
-    const channelId = `godseye:${target.user_id}:${target.date_key}`;
-    const records: NormalizedMemoryRecord[] = (rows || []).map((r: any) => ({
-      sourceId: r.id,
-      sourceType: 'godseye_chat',
-      workspaceId: r.workspace_id,
-      channelId,
-      channelLabel: 'GodsEye AI Conversation',
-      departmentId: null,
-      projectId: null,
-      senderId: r.user_id,
-      senderName: r.sender === 'ai' || r.sender === 'GodsEye' ? 'GodsEye AI' : 'CEO / User',
-      visibility: 'private',
-      content: r.message || '',
-      createdAt: r.created_at,
-    }));
-
-    return { channelId, records };
+    // GodsEye's own chat is not indexed as company memory: its earlier answers
+    // are not records, and a wrong one was repeated as fact. Old jobs finish
+    // here without indexing anything.
+    return null;
   }
 
   return null;
@@ -459,23 +431,40 @@ export async function processPendingMemoryQueue(options?: {
   const limit = options?.limit ?? 50;
   const nowIso = new Date().toISOString();
 
-  let query = supabaseAdmin
-    .from('ai_index_queue')
-    .select('*')
-    .eq('status', 'pending')
-    .order('created_at', { ascending: true })
-    .limit(limit);
+  // Jobs that are due, plus jobs whose run stopped before finishing (the
+  // server was stopped or timed out): those are taken again once their
+  // lease (below) runs out.
+  const due = <T extends { or: (filter: string) => T; eq: (c: string, v: any) => T }>(q: T): T => {
+    const pending = options?.ignoreDebounce ? 'status.eq.pending' : `and(status.eq.pending,available_at.lte."${nowIso}")`;
+    const stalled = `and(status.eq.processing,available_at.lte."${nowIso}")`;
+    const filtered = q.or(`${pending},${stalled}`);
+    return options?.workspaceId ? filtered.eq('workspace_id', options.workspaceId) : filtered;
+  };
 
-  if (options?.workspaceId) {
-    query = query.eq('workspace_id', options.workspaceId);
-  }
-  if (!options?.ignoreDebounce) {
-    query = query.lte('available_at', nowIso);
-  }
-
-  const { data: queueItems, error } = await query;
+  const { data: candidates, error } = await due(
+    supabaseAdmin.from('ai_index_queue').select('id').order('created_at', { ascending: true }).limit(limit) as any
+  );
   if (error) {
     throw new Error(`Failed to fetch ai_index_queue: ${error.message}`);
+  }
+
+  // Claim them in one step. Only rows still due are updated, so when two
+  // runs start together (two questions at once) each job goes to one of
+  // them, and Gemini is never paid twice for the same work. The claim is a
+  // 5-minute lease: if this run stops, the job becomes due again.
+  let queueItems: any[] = [];
+  if (candidates && candidates.length > 0) {
+    const leaseIso = new Date(Date.now() + 5 * 60_000).toISOString();
+    const { data: claimed, error: claimError } = await due(
+      supabaseAdmin
+        .from('ai_index_queue')
+        .update({ status: 'processing', available_at: leaseIso })
+        .in('id', candidates.map((c: any) => c.id)) as any
+    ).select('*');
+    if (claimError) {
+      throw new Error(`Failed to claim ai_index_queue items: ${claimError.message}`);
+    }
+    queueItems = (claimed || []).sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)));
   }
 
   if (!queueItems || queueItems.length === 0) {
@@ -489,12 +478,6 @@ export async function processPendingMemoryQueue(options?: {
       failed: 0,
     };
   }
-
-  const queueIds = queueItems.map((q: any) => q.id);
-  await supabaseAdmin
-    .from('ai_index_queue')
-    .update({ status: 'processing' })
-    .in('id', queueIds);
 
   let chunksUpserted = 0;
   let chunksDeleted = 0;
@@ -536,14 +519,8 @@ export async function processPendingMemoryQueue(options?: {
         }
       }
 
-      await supabaseAdmin
-        .from('ai_index_queue')
-        .update({
-          status: 'completed',
-          processed_at: new Date().toISOString(),
-          error_message: null,
-        })
-        .eq('id', item.id);
+      // Done: the job is removed, so the list holds only work still to do.
+      await supabaseAdmin.from('ai_index_queue').delete().eq('id', item.id);
     } catch (err: any) {
       failed++;
       const nextAttempt = Number(item.attempt_count || 0) + 1;
@@ -568,4 +545,31 @@ export async function processPendingMemoryQueue(options?: {
     skippedUnchanged,
     failed,
   };
+}
+
+/**
+ * Brings one workspace's memory up to date before GodsEye answers a question
+ * there (the memory is filled on demand: there's no schedule).
+ *
+ * It works in small batches until nothing is due or `budgetMs` has passed;
+ * then the answer goes ahead. Work still running at that point finishes in
+ * the background, and anything left over is picked up by the next question.
+ * Messages from the last few seconds are still waiting out their 45-second
+ * grouping delay; GodsEye reads those directly anyway.
+ * Never throws: a memory problem must not stop the answer.
+ */
+export async function catchUpWorkspaceMemory(workspaceId: string, budgetMs = 6000): Promise<void> {
+  const BATCH = 25;
+  const deadline = Date.now() + budgetMs;
+  const work = (async () => {
+    while (Date.now() < deadline) {
+      const res = await processPendingMemoryQueue({ workspaceId, limit: BATCH });
+      if (res.claimed < BATCH) break;
+    }
+  })().catch((err) => {
+    console.error('[memory catch-up] Failed for workspace', workspaceId, err?.message || err);
+  });
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, budgetMs)))]);
+  if (timer) clearTimeout(timer);
 }

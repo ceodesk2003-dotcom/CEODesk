@@ -1,5 +1,6 @@
 'use client';
 
+import { NavItemsSkeleton } from '../ShimmerSkeleton';
 import React, { useEffect, useState } from 'react';
 import { Box, Dropdown, MenuButton, Menu, MenuItem, ListDivider, Typography } from '@mui/joy';
 import Kbd from '../../ui/Kbd';
@@ -40,6 +41,8 @@ export type NavLink = {
   onSelectItem?: (id: string) => void;
   /** Said in the list when there are no items. */
   emptyText?: string;
+  /** The items are still on their way: show placeholders instead of emptyText. */
+  loading?: boolean;
   /** One quiet action at the end of the list, such as "New team" or "All projects". */
   itemAction?: { label: string; run: () => void; active?: boolean };
 };
@@ -219,7 +222,12 @@ export default function AppNav({
                       >
                         <Box sx={{ minHeight: 0, overflow: 'hidden' }}>
                         <Box component="ul" id={listId} sx={{ listStyle: 'none', m: 0, mt: 0.25, mb: 0.75, p: 0, pl: 1.5, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-                          {l.items.length === 0 && l.emptyText && (
+                          {l.items.length === 0 && l.loading && (
+                            <Box component="li" sx={{ listStyle: 'none' }}>
+                              <NavItemsSkeleton />
+                            </Box>
+                          )}
+                          {l.items.length === 0 && !l.loading && l.emptyText && (
                             <Box component="li" sx={{ py: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'normal' }}>
                               {l.emptyText}
                             </Box>
@@ -375,7 +383,9 @@ export default function AppNav({
                     <Typography key={`h-${l.view}`} sx={{ px: 1.5, pt: 1, pb: 0.5, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
                       {l.label}
                     </Typography>,
-                    ...(l.items.length === 0 && l.emptyText
+                    ...(l.items.length === 0 && l.loading
+                      ? [<Box key={`l-${l.view}`} sx={{ px: 1.5 }}><NavItemsSkeleton /></Box>]
+                      : l.items.length === 0 && l.emptyText
                       ? [<Typography key={`e-${l.view}`} sx={{ px: 1.5, pb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>{l.emptyText}</Typography>]
                       : []),
                     ...l.items.map((item) => (
