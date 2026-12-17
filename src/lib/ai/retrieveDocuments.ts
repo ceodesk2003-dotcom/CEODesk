@@ -222,14 +222,22 @@ export async function retrieveDocuments(params: {
   const queryVector = await (params.queryVector || generateEmbedding(question, 'RETRIEVAL_QUERY'));
 
   // 3. Search Zilliz collection (fetch slightly more candidates to account for visibility filtering)
-  const zillizHits = await searchDocumentChunks({
-    vector: queryVector,
-    workspaceId,
-    topK: topK * 3,
-  });
+  const [zillizHits, namedChunks] = await Promise.all([
+    searchDocumentChunks({
+      vector: queryVector,
+      workspaceId,
+      topK: topK * 3,
+    }),
+    // A document named in the question is always included: a search by
+    // meaning alone can rank other documents above it.
+    chunksOfNamedDocuments(question, workspaceId, userId, accessCtx).catch((err) => {
+      console.warn('[retrieveDocuments] name match skipped:', err?.message || err);
+      return [] as RetrievedDocumentChunk[];
+    }),
+  ]);
 
   if (!zillizHits.length) {
-    return [];
+    return namedChunks;
   }
 
   const chunkIds = Array.from(
@@ -303,5 +311,94 @@ export async function retrieveDocuments(params: {
     if (results.length >= topK) break;
   }
 
-  return results;
+  if (!namedChunks.length) return results;
+  const namedIds = new Set(namedChunks.map((c) => c.chunkId));
+  return [...namedChunks, ...results.filter((r) => !namedIds.has(r.chunkId))].slice(
+    0,
+    topK + namedChunks.length
+  );
+}
+
+/** Lower case, single spaces, no file extension: "Report Q3.PDF" → "report q3". */
+export function normalizeDocumentName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\.[a-z0-9]{1,5}$/, '')
+    .replace(/[_\s]+/g, ' ')
+    .trim();
+}
+
+/** Names written in quotes after the word "document" or "file":
+ *  the document “TEST Scope Sales”, the file "plan.pdf". */
+export function quotedDocumentNames(question: string): string[] {
+  const names: string[] = [];
+  const pattern = /\b(?:document|doc|file)s?\s+(?:named\s+|called\s+)?[“"'‘]([^”"'’]{2,150})[”"'’]/gi;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(String(question || '')))) names.push(match[1].trim());
+  return names;
+}
+
+const NAMED_DOCUMENT_PAGES = 3;
+const NAMED_DOCUMENT_MAX = 2;
+
+/** The first pages of up to 2 documents that the question names and this person can see. */
+async function chunksOfNamedDocuments(
+  question: string,
+  workspaceId: string,
+  userId: string,
+  accessCtx: WorkspaceAccessContext
+): Promise<RetrievedDocumentChunk[]> {
+  const asked = normalizeDocumentName(question);
+  const quoted = quotedDocumentNames(question).map(normalizeDocumentName);
+  if (!asked) return [];
+
+  const { data: docs, error } = await supabaseAdmin
+    .from('ai_documents')
+    .select('id, workspace_id, document_name, visibility, department_id, project_id, owner_id, indexing_status')
+    .eq('workspace_id', workspaceId)
+    .eq('indexing_status', 'indexed');
+  if (error || !docs?.length) return [];
+
+  const named = docs
+    .filter((doc: any) => {
+      const name = normalizeDocumentName(doc.document_name);
+      if (name.length < 4) return false;
+      // A quoted part of a name counts too: “Scope Sales” finds "TEST Scope Sales".
+      return (
+        asked.includes(name) ||
+        quoted.some((q) => q.length >= 4 && (q === name || name.includes(q)))
+      );
+    })
+    .filter((doc: any) => canUserAccessDocument(doc, workspaceId, userId, accessCtx))
+    // The longest name first: "plan 2027" before "plan".
+    .sort((a: any, b: any) => String(b.document_name).length - String(a.document_name).length)
+    .slice(0, NAMED_DOCUMENT_MAX);
+  if (!named.length) return [];
+
+  const pages = await Promise.all(
+    named.map((doc: any) =>
+      supabaseAdmin
+        .from('ai_document_chunks')
+        .select('id, page_number, element_type, content_text, structured_content')
+        .eq('document_id', doc.id)
+        .eq('workspace_id', workspaceId)
+        .order('page_number', { ascending: true })
+        .limit(NAMED_DOCUMENT_PAGES)
+        .then(({ data }) =>
+          (data || []).map((row: any) => ({
+            chunkId: row.id,
+            documentId: doc.id,
+            documentName: doc.document_name,
+            pageNumber: row.page_number,
+            elementType: row.element_type || 'page',
+            // Named in the question: ranked as a strong match.
+            score: 1,
+            visibility: doc.visibility,
+            contentText: row.content_text,
+            structuredContent: row.structured_content,
+          }))
+        )
+    )
+  );
+  return pages.flat();
 }

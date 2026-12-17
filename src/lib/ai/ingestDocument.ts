@@ -76,6 +76,8 @@ export async function ingestDocument(
         .from('ai_documents')
         .update({
           document_name: documentName,
+          // Reading again also corrects who owns it (it follows the link's owner).
+          owner_id: ownerId,
           visibility,
           department_id: departmentId,
           project_id: projectId,

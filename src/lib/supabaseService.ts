@@ -311,9 +311,11 @@ export async function getWorkspaceDetails(workspaceId) {
     .from('workspaces')
     .select('*')
     .eq('id', workspaceId)
-    .single();
+    .maybeSingle();
 
   if (error) throw error;
+  // Deleted, or not yours to see: no workspace (callers decide where to go).
+  if (!data) return null;
 
   // Also fetch departments
   const { data: departments } = await supabase
@@ -1021,10 +1023,15 @@ export async function getFiles(workspaceId, departmentId) {
 // GODSEYE CHAT
 // ==============================================================================
 export async function addGodsEyeChatMessage(workspaceId, uid, dateKey, message) {
-  const metadata =
-    Array.isArray(message?.sources) && message.sources.length > 0
-      ? { sources: message.sources }
-      : {};
+  const metadata: Record<string, unknown> = {};
+  if (Array.isArray(message?.sources) && message.sources.length > 0) {
+    metadata.sources = message.sources;
+  }
+  // The documents GodsEye read for this answer. The server leaves the answer
+  // out of later history if this person loses access to one of them.
+  if (Array.isArray(message?.documentIds) && message.documentIds.length > 0) {
+    metadata.documentIds = message.documentIds;
+  }
 
   const { error } = await supabase
     .from('godseye_chats')

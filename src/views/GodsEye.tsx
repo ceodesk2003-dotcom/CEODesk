@@ -174,6 +174,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
         sender: 'ai',
         timestamp: new Date().toISOString(),
         sources: Array.isArray(data.sources) ? data.sources : [],
+        documentIds: Array.isArray(data.documentIds) ? data.documentIds : [],
       };
       if (isStillHere()) setMessages((prev) => [...prev, aiMessage]);
       await addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, aiMessage);

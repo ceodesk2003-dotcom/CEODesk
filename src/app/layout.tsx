@@ -5,6 +5,7 @@ import ThemeRegistry from '../theme/ThemeRegistry';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ToastProvider } from '../contexts/ToastContext';
 import AuthPersistenceHandler from '../AuthPersistenceHandler';
+import StaleCodeRecovery from '../components/StaleCodeRecovery';
 
 // Self-hosted variable Inter. The optical-size axis switches large text (the
 // greeting, page titles) to Inter Display automatically.
@@ -29,6 +30,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className={inter.variable}>
       <body>
+        <StaleCodeRecovery />
         <ThemeRegistry>
           <ToastProvider>
             <Suspense fallback={null}>

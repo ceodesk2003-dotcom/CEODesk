@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -45,6 +45,7 @@ import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav from './shell/AppNav';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import HomeView from '../home/HomeView';
+import { setupStep, lockedViews, rememberedDone, rememberDone, type SetupStep } from '../../lib/home/setup';
 import dynamic from 'next/dynamic';
 
 // Larger pages most visits don't open first: each loads as its own file.
@@ -101,7 +102,9 @@ function readLocation() {
   const rawView = params.get('view') as ActiveView | null;
   const rawTab = params.get('tab') as TeamTab | null;
   return {
-    view: rawView && VALID_VIEWS.includes(rawView) ? rawView : params.get('drive') === 'connected' ? 'documents' : null,
+    // Google Drive connection is turned off (2026-12-17); ?drive=connected no longer opens Docs.
+    // view: rawView && VALID_VIEWS.includes(rawView) ? rawView : params.get('drive') === 'connected' ? 'documents' : null,
+    view: rawView && VALID_VIEWS.includes(rawView) ? rawView : null,
     team: params.get('team'),
     // Old links said "overview"; that page is now the team's tasks.
     tab: (rawTab as string) === 'overview' ? 'tasks' : rawTab && (TEAM_TABS as readonly string[]).includes(rawTab) ? rawTab : null,
@@ -109,7 +112,7 @@ function readLocation() {
 }
 
 export default function LinearShell() {
-  const { currentWorkspace, currentUser, capabilities, signOut } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, signOut, workspaces } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   // Master admin, CEO and admins run the whole workspace. Everyone else (team
@@ -195,9 +198,62 @@ export default function LinearShell() {
     loadingIssues,
     issuesFresh,
     invitations,
+    invitationsFresh,
     removeIssue,
     refreshMembers,
   } = useWorkspaceData(currentWorkspace?.id);
+
+  // --- First steps of a new workspace ------------------------------------------
+  // Until the owner has invited someone, made a team and added a task, the
+  // places that can't be used yet stay out of the nav (see lib/home/setup).
+  const shellUid = currentUser?.uid || currentUser?.id;
+  // After a reload the workspace can arrive a moment before your membership;
+  // until then everyone looks like a member, and members have nothing locked.
+  // So nothing is decided (and only the greeting is drawn) until the role is
+  // known. If the membership never arrives, stop waiting after 5 seconds.
+  const [roleWaitOver, setRoleWaitOver] = useState(false);
+  useEffect(() => {
+    setRoleWaitOver(false);
+    const timer = setTimeout(() => setRoleWaitOver(true), 5000);
+    return () => clearTimeout(timer);
+  }, [currentWorkspace?.id]);
+  const roleKnown =
+    Boolean(currentUser && currentWorkspace?.id) &&
+    (Boolean((workspaces as any)?.[currentWorkspace!.id]) || isManager || roleWaitOver);
+  // Done once means done for good in this browser, also while this page is open.
+  const [doneLatch, setDoneLatch] = useState(() => rememberedDone(currentWorkspace?.id));
+  useEffect(() => setDoneLatch(rememberedDone(currentWorkspace?.id)), [currentWorkspace?.id]);
+  const workspaceDoneBefore = doneLatch;
+  const othersJoined = members.some((m: any) => m?.uid && m.uid !== shellUid);
+  const setupKnown = !loadingMembers && !loadingDepartments && issuesFresh && (invitationsFresh || othersJoined);
+  const workedOutStep = setupStep({ uid: shellUid, members, invitations, departments, issues });
+  const setup: SetupStep =
+    workspaceDoneBefore || (roleKnown && !isManager) || (roleKnown && setupKnown && workedOutStep === 'done')
+      ? 'done'
+      : roleKnown && setupKnown
+      ? workedOutStep
+      : 'invite'; // still loading: keep the nav small rather than flash places that may go away
+  // Steps and role both known: the address may be corrected, and Home may speak.
+  const stepsKnown = roleKnown && setupKnown;
+  useEffect(() => {
+    if (isManager && stepsKnown && workedOutStep === 'done') {
+      rememberDone(currentWorkspace?.id);
+      setDoneLatch(true);
+    }
+  }, [isManager, stepsKnown, workedOutStep, currentWorkspace?.id]);
+  const locked = lockedViews(setup);
+  const lockedList = useMemo(() => Array.from(lockedViews(setup)), [setup]);
+  // A locked place can't be opened another way (Search, a shortcut, an old
+  // link): it is never drawn; Home is drawn instead, from the first frame.
+  // Once the steps are known, the address follows.
+  const viewBlocked = locked.has(activeView as any);
+  const shownView: ActiveView = viewBlocked ? 'home' : activeView;
+  useLayoutEffect(() => {
+    if (stepsKnown && viewBlocked) {
+      setActiveView('home');
+      setCreateIssueTrigger(null);
+    }
+  }, [stepsKnown, viewBlocked, activeView]);
   const [selectedDepartment, setSelectedDepartment] = useState<any>(null);
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
@@ -501,8 +557,8 @@ export default function LinearShell() {
   // There is no Teams page any more (teams are a list in the nav). Old links,
   // the palette's "Teams" and G T land on your current team instead.
   useEffect(() => {
-    if (activeView === 'teams') setActiveView('teamview');
-  }, [activeView]);
+    if (activeView === 'teams' && !viewBlocked) setActiveView('teamview');
+  }, [activeView, viewBlocked]);
 
   /** Where a notification (in the list or the live banner) leads. */
   const routeNotification = (n: any) => {
@@ -535,6 +591,7 @@ export default function LinearShell() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    // Old addresses may still carry ?drive= from the Google Drive connection (turned off); drop it.
     params.delete('drive');
     params.set('view', activeView);
     const teamId = activeView === 'teamview' ? selectedDepartment?.id || pendingTeamFromUrl.current : null;
@@ -591,7 +648,7 @@ export default function LinearShell() {
       }}
     >
       <AppNav
-        activeView={activeView}
+        activeView={shownView}
         onNavigate={(view) => {
           // "Tasks" in the nav means every task, not the last project's.
           if (view === 'issues') setSelectedProjectFilter(null);
@@ -609,13 +666,14 @@ export default function LinearShell() {
         groups={[
           [
             { view: 'home', label: 'Home', shortcut: 'home' },
-            { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount, shortcut: 'notifications' },
+            { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount, shortcut: 'notifications', show: !locked.has('notifications') },
             {
               view: 'issues',
               label: 'Tasks',
               shortcut: 'tasks',
+              show: !locked.has('issues'),
               // A project's tasks belong to Projects in the nav.
-              active: (activeView === 'issues' || activeView === 'bugs') && !(runsTeams && selectedProjectFilter),
+              active: (shownView === 'issues' || shownView === 'bugs') && !(runsTeams && selectedProjectFilter),
             },
           ],
           [
@@ -623,12 +681,13 @@ export default function LinearShell() {
               view: 'teams',
               label: 'Teams',
               shortcut: 'teams',
+              show: !locked.has('teams'),
               match: ['teamview'],
               // A list in the nav, not a page: pick a team and it opens.
               items: visibleDepartments.map((d: any) => ({
                 id: d.id,
                 label: d.name,
-                active: activeView === 'teamview' && selectedDepartment?.id === d.id,
+                active: shownView === 'teamview' && selectedDepartment?.id === d.id,
               })),
               onSelectItem: (id: string) => {
                 const dept = visibleDepartments.find((d: any) => d.id === id);
@@ -642,8 +701,8 @@ export default function LinearShell() {
               view: 'projects',
               label: 'Projects',
               shortcut: 'projects',
-              show: runsTeams,
-              active: activeView === 'projects' || (activeView === 'issues' && Boolean(selectedProjectFilter)),
+              show: runsTeams && !locked.has('projects'),
+              active: shownView === 'projects' || (shownView === 'issues' && Boolean(selectedProjectFilter)),
               // Like Teams: a list in the nav. A project opens its tasks.
               // Finished projects stay on the All projects page, out of the way.
               items: visibleProjects
@@ -651,7 +710,7 @@ export default function LinearShell() {
                 .map((p: any) => ({
                 id: p.id,
                 label: p.name,
-                active: activeView === 'issues' && selectedProjectFilter === p.id,
+                active: shownView === 'issues' && selectedProjectFilter === p.id,
               })),
               onSelectItem: (id: string) => {
                 setSelectedProjectFilter(id);
@@ -661,11 +720,11 @@ export default function LinearShell() {
               emptyText: 'No projects yet.',
             },
             // Every team and project conversation in one place.
-            { view: 'channels', label: 'Channels' },
-            { view: 'eod', label: 'Reports', shortcut: 'reports' },
+            { view: 'channels', label: 'Channels', show: !locked.has('channels') },
+            { view: 'eod', label: 'Reports', shortcut: 'reports', show: !locked.has('eod') },
             { view: 'documents', label: 'Docs', shortcut: 'docs' },
           ],
-          [{ view: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', show: Boolean(capabilities?.canUseGodsEye) }],
+          [{ view: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', show: Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye') }],
         ]}
         menu={[
           { id: 'team', label: 'People', run: () => openView('team'), show: Boolean(capabilities?.canManageWorkspace) },
@@ -685,7 +744,7 @@ export default function LinearShell() {
       {/* Main Content Canvas */}
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
         {/* Where you are, quietly. Hidden on small screens, where the top bar says it. */}
-        {!['home', 'teams', 'teamview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'channels', 'documents', 'team'].includes(activeView) && (
+        {!['home', 'teams', 'teamview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'channels', 'documents', 'team'].includes(shownView) && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -705,7 +764,7 @@ export default function LinearShell() {
                 color: linearTokens.colors.textTertiary,
               }}
             >
-              {VIEW_TITLES[activeView]}
+              {VIEW_TITLES[shownView]}
             </Typography>
           </Box>
         )}
@@ -713,7 +772,7 @@ export default function LinearShell() {
 
         {/* Active View Viewport (Full-bleed, no nested padding clutter) */}
         <Box
-          key={activeView}
+          key={shownView}
           sx={{
             flex: 1,
             display: 'flex',
@@ -726,7 +785,7 @@ export default function LinearShell() {
             },
           }}
         >
-          {activeView === 'notifications' && (
+          {shownView === 'notifications' && (
             <NotificationsView
               notifications={notifications}
               loading={loadingNotifications}
@@ -741,7 +800,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'home' && (
+          {shownView === 'home' && (
             <HomeView
               issues={visibleIssues}
               loadingIssues={loadingIssues}
@@ -751,7 +810,15 @@ export default function LinearShell() {
               role={isManager ? 'manager' : capabilities?.isLead ? 'lead' : 'member'}
               teamIds={myDepartmentIds}
               ledTeamIds={capabilities?.leadDepartmentIds || []}
-              canUseGodsEye={Boolean(capabilities?.canUseGodsEye)}
+              canUseGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
+              setup={isManager && stepsKnown && setup !== 'done' ? setup : null}
+              setupLoading={!roleKnown || (isManager && !setupKnown && setup !== 'done')}
+              onCreateTeam={() => setShowCreateTeamModal(true)}
+              onAddTask={() => {
+                setSelectedProjectFilter(null);
+                setActiveView('issues');
+                setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
+              }}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
               onOpenReport={(report) => {
@@ -762,7 +829,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'issues' && (
+          {shownView === 'issues' && (
             <IssuesWorkspace
               title="Tasks"
               loading={loadingIssues}
@@ -781,7 +848,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'bugs' && (
+          {shownView === 'bugs' && (
             <IssuesWorkspace
               title="Errors"
               loading={loadingIssues}
@@ -797,7 +864,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'projects' && (
+          {shownView === 'projects' && (
             <ProjectsView
               projects={visibleProjects}
               departments={visibleDepartments}
@@ -816,7 +883,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'eod' && (
+          {shownView === 'eod' && (
             <EodReportsView
               departments={visibleDepartments}
               members={visibleMembers}
@@ -830,7 +897,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'teamview' && (
+          {shownView === 'teamview' && (
             <TeamWorkspaceView
               department={selectedDepartment}
               initialTab={teamTab}
@@ -857,7 +924,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'channels' && (
+          {shownView === 'channels' && (
             <CompanyChannels
               departments={visibleDepartments}
               projects={visibleProjects}
@@ -870,7 +937,7 @@ export default function LinearShell() {
             />
           )}
 
-          {activeView === 'godseye' && capabilities && !capabilities.canUseGodsEye && (
+          {shownView === 'godseye' && capabilities && !capabilities.canUseGodsEye && (
             // Opened by its address: say so instead of offering a box whose questions are refused.
             <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
               <EmptyState actionLabel="Go to Home" onAction={() => openView('home')}>
@@ -879,7 +946,7 @@ export default function LinearShell() {
             </Box>
           )}
 
-          {activeView === 'godseye' && (!capabilities || capabilities.canUseGodsEye) && (
+          {shownView === 'godseye' && (!capabilities || capabilities.canUseGodsEye) && (
             <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               <GodsEye
                 issues={visibleIssues}
@@ -952,7 +1019,7 @@ export default function LinearShell() {
             </Box>
           )}
 
-          {activeView === 'documents' && (
+          {shownView === 'documents' && (
             <Box sx={{ flex: 1, overflow: 'auto' }}>
               <DriveDocumentManager
                 departments={visibleDepartments}
@@ -967,7 +1034,7 @@ export default function LinearShell() {
             </Box>
           )}
 
-          {activeView === 'team' && (
+          {shownView === 'team' && (
             <Box sx={{ flex: 1, overflow: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
               <TeamManagement
                 initialMembers={visibleMembers}
@@ -1102,9 +1169,10 @@ export default function LinearShell() {
       <ShortcutsDialog
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
-        canCreate={Boolean(capabilities?.canCreateIssue)}
-        runsTeams={runsTeams}
-        canGodsEye={Boolean(capabilities?.canUseGodsEye)}
+        canCreate={Boolean(capabilities?.canCreateIssue) && !locked.has('issues')}
+        runsTeams={runsTeams && !locked.has('projects')}
+        canGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
+        hidden={lockedList}
       />
       <CommandPalette
         open={commandPaletteOpen}
@@ -1114,6 +1182,7 @@ export default function LinearShell() {
         onAskGodsEye={() => openView('godseye')}
         onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        hidden={lockedList}
         onTriggerCreateIssue={() => {
           setActiveView('issues');
           setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });

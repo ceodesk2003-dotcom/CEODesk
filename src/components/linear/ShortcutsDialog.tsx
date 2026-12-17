@@ -15,13 +15,17 @@ export default function ShortcutsDialog({
   canCreate,
   runsTeams,
   canGodsEye,
+  hidden = [],
 }: {
   open: boolean;
   onClose: () => void;
   canCreate: boolean;
   runsTeams: boolean;
   canGodsEye: boolean;
+  /** Places that aren't open yet (a new workspace's first steps). */
+  hidden?: string[];
 }) {
+  const open_ = (view: string) => !hidden.includes(view);
   const all: { title: string; items: Entry[] }[] = [
     {
       title: 'Anywhere',
@@ -34,20 +38,20 @@ export default function ShortcutsDialog({
       title: 'Go to',
       items: [
         { id: 'home', label: 'Home' },
-        { id: 'notifications', label: 'Notifications' },
-        { id: 'tasks', label: 'Tasks' },
-        { id: 'teams', label: 'Teams' },
-        { id: 'projects', label: 'Projects', show: runsTeams },
-        { id: 'reports', label: 'Reports' },
+        { id: 'notifications', label: 'Notifications', show: open_('notifications') },
+        { id: 'tasks', label: 'Tasks', show: open_('issues') },
+        { id: 'teams', label: 'Teams', show: open_('teams') },
+        { id: 'projects', label: 'Projects', show: runsTeams && open_('projects') },
+        { id: 'reports', label: 'Reports', show: open_('eod') },
         { id: 'docs', label: 'Docs' },
-        { id: 'godseye', label: 'Ask GodsEye', show: canGodsEye },
+        { id: 'godseye', label: 'Ask GodsEye', show: canGodsEye && open_('godseye') },
       ],
     },
     {
       title: 'Create',
       items: [
-        { id: 'newTask', label: 'New task', show: canCreate },
-        { id: 'reportError', label: 'Report an error', show: canCreate },
+        { id: 'newTask', label: 'New task', show: canCreate && open_('issues') },
+        { id: 'reportError', label: 'Report an error', show: canCreate && open_('issues') },
       ],
     },
   ];

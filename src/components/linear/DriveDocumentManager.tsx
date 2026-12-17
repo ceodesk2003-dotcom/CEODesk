@@ -15,6 +15,7 @@ import {
   ModalDialog,
   Option,
   Select,
+  Tooltip,
   Typography,
 } from '@mui/joy';
 import { useAuth } from '../../contexts/AuthContext';
@@ -38,6 +39,7 @@ import {
   formatBytes,
   formatDate,
   getFileTypeMeta,
+  godsEyeCanRead,
   type DocumentVisibility,
   type DriveDocumentManagerProps,
   type LinkedDriveItem,
@@ -68,9 +70,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [loading, setLoading] = useState(!cachedDrive);
   const [folderLoading, setFolderLoading] = useState(false);
   const highlightedDocRef = useRef<HTMLDivElement | null>(null);
-  const [connected, setConnected] = useState(cachedDrive?.connected ?? false);
-  const [googleEmail, setGoogleEmail] = useState<string | null>(cachedDrive?.googleEmail ?? null);
-  const [accessToken, setAccessToken] = useState<string | null>(cachedDrive?.accessToken ?? null);
+  // Google Drive connection is turned off (2026-12-17): Docs keeps links to Drive
+  // files, and GodsEye reads only the ones their uploader chooses.
+  // const [connected, setConnected] = useState(cachedDrive?.connected ?? false);
+  // const [googleEmail, setGoogleEmail] = useState<string | null>(cachedDrive?.googleEmail ?? null);
+  // const [accessToken, setAccessToken] = useState<string | null>(cachedDrive?.accessToken ?? null);
   const [links, setLinks] = useState<LinkedDriveItem[]>(cachedDrive?.links ?? []);
   // Mentions in chats and tasks reuse this list; when it changes, let them fetch it again.
   useEffect(() => forgetLinkedDocs(workspaceId), [links, workspaceId]);
@@ -93,8 +97,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [linkingItems, setLinkingItems] = useState(false);
+  // const [uploading, setUploading] = useState(false);
+  // const [linkingItems, setLinkingItems] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // User's department IDs, project IDs, and admin privileges
@@ -112,15 +116,15 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
 
   // Modals
-  const [newFolderOpen, setNewFolderOpen] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [creatingFolder, setCreatingFolder] = useState(false);
+  // const [newFolderOpen, setNewFolderOpen] = useState(false);
+  // const [newFolderName, setNewFolderName] = useState('');
+  // const [creatingFolder, setCreatingFolder] = useState(false);
   const [previewItem, setPreviewItem] = useState<DriveFileEntry | null>(null);
   const [iframeLoading, setIframeLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<DriveFileEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  // const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
+  // const [disconnecting, setDisconnecting] = useState(false);
 
   // Move / Categorize / Permissions Modal
   const [moveModalOpen, setMoveModalOpen] = useState(false);
@@ -129,8 +133,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   // Add Link Modal
   const [addLinkOpen, setAddLinkOpen] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const aiPdfInputRef = useRef<HTMLInputElement | null>(null);
+  // const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [aiDocsByRef, setAiDocsByRef] = useState<
     Record<
       string,
@@ -143,7 +146,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     >
   >(cachedDrive?.aiDocsByRef ?? {});
   const [indexingDocId, setIndexingDocId] = useState<string | null>(null);
-  const [uploadingAiPdf, setUploadingAiPdf] = useState(false);
   const currentFolder = breadcrumbs[breadcrumbs.length - 1];
   const activeFolderId = currentFolder?.id || null;
 
@@ -295,16 +297,16 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       );
       const data = await readJson(res);
       if (signal.aborted) return;
-      if (!res.ok) throw new Error(data.error || "Couldn't check your Google Drive connection. Reload to try again.");
-      setConnected(Boolean(data.connected));
-      setGoogleEmail(data.googleEmail || null);
-      setAccessToken(data.accessToken || null);
+      if (!res.ok) throw new Error(data.error || "Couldn't load your documents. Reload to try again.");
+      // setConnected(Boolean(data.connected));
+      // setGoogleEmail(data.googleEmail || null);
+      // setAccessToken(data.accessToken || null);
       setLinks(Array.isArray(data.links) ? data.links : []);
       const snapshot = {
         loadedAt: Date.now(),
-        connected: Boolean(data.connected),
-        googleEmail: data.googleEmail || null,
-        accessToken: data.accessToken || null,
+        // connected: Boolean(data.connected),
+        // googleEmail: data.googleEmail || null,
+        // accessToken: data.accessToken || null,
         links: Array.isArray(data.links) ? data.links : [],
         userDepartmentIds: Array.isArray(data.userDepartmentIds) ? data.userDepartmentIds : [],
         userProjectIds: Array.isArray(data.userProjectIds) ? data.userProjectIds : [],
@@ -347,7 +349,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       }
     } catch (err: any) {
       if (signal.aborted || isAbortError(err)) return;
-      setErrorMsg(err?.message || "Couldn't load Google Drive. Reload to try again.");
+      setErrorMsg(err?.message || "Couldn't load your documents. Reload to try again.");
     } finally {
       if (statusRequestRef.current === request) setLoading(false);
     }
@@ -399,7 +401,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     if (indexing || Date.now() - cached.loadedAt > DRIVE_FRESH_MS) loadStatus({ silent: true });
   }, [loadStatus, workspaceId]);
 
-  // Changes made on this page (disconnecting, removing a link, indexing) are
+  // Changes made on this page (removing a link, indexing) are
   // kept too, so the next visit doesn't show the old state.
   useEffect(() => {
     if (loading || workspaceId === 'default') return;
@@ -407,27 +409,25 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     if (!cached) return;
     setWorkspaceCacheField(workspaceId, 'drive', {
       ...cached,
-      connected,
-      googleEmail,
-      accessToken,
       links,
       aiDocsByRef,
     });
-  }, [loading, workspaceId, connected, googleEmail, accessToken, links, aiDocsByRef]);
+  }, [loading, workspaceId, links, aiDocsByRef]);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('drive=')) {
-      const params = new URLSearchParams(window.location.search);
-      const isConnected = params.get('drive') === 'connected';
-      params.delete('drive');
-      const search = params.toString();
-      const cleanUrl = search ? `${window.location.pathname}?${search}` : window.location.pathname;
-      window.history.replaceState({}, '', cleanUrl);
-      if (isConnected) {
-        setSuccessMsg('✓ Google Drive connected successfully!');
-      }
-    }
-  }, []);
+  // The return from connecting Google Drive; connecting is turned off.
+//   useEffect(() => {
+//     if (typeof window !== 'undefined' && window.location.search.includes('drive=')) {
+//       const params = new URLSearchParams(window.location.search);
+//       const isConnected = params.get('drive') === 'connected';
+//       params.delete('drive');
+//       const search = params.toString();
+//       const cleanUrl = search ? `${window.location.pathname}?${search}` : window.location.pathname;
+//       window.history.replaceState({}, '', cleanUrl);
+//       if (isConnected) {
+//         setSuccessMsg('✓ Google Drive connected successfully!');
+//       }
+//     }
+//   }, []);
 
   useEffect(() => {
     if (activeFolderId) {
@@ -435,255 +435,257 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     }
   }, [activeFolderId, loadFolderContents]);
 
-  const handleConnectDrive = () => {
-    const returnTo =
-      typeof window !== 'undefined'
-        ? `${window.location.pathname}?view=documents`
-        : '/dashboard?view=documents';
-    window.location.href = `/api/google-drive/auth?returnTo=${encodeURIComponent(returnTo)}`;
-  };
-
-  const handleDisconnectDrive = async () => {
-    setErrorMsg(null);
-    setDisconnecting(true);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/google-drive/status', {
-        method: 'DELETE',
-        headers,
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error('Failed to disconnect Google Drive.');
-      setConnected(false);
-      setAccessToken(null);
-      setGoogleEmail(null);
-      setBreadcrumbs([{ id: null, name: 'Linked Google Drive' }]);
-      setSuccessMsg('Google Drive disconnected.');
-    } catch (err: any) {
-      setErrorMsg("Couldn't disconnect Google Drive. Try again.");
-    } finally {
-      setDisconnecting(false);
-      setConfirmDisconnectOpen(false);
-    }
-  };
-
-  const loadGooglePickerScript = (): Promise<void> =>
-    new Promise((resolve, reject) => {
-      if (typeof window === 'undefined') return reject(new Error('No window'));
-      if (window.google?.picker) return resolve();
-
-      const existing = document.getElementById('google-api-script');
-      if (existing) {
-        existing.addEventListener('load', () => {
-          window.gapi?.load('picker', () => resolve());
-        });
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.id = 'google-api-script';
-      script.src = 'https://apis.google.com/js/api.js';
-      script.async = true;
-      script.onload = () => {
-        window.gapi.load('picker', () => resolve());
-      };
-      script.onerror = () => reject(new Error('Failed to load Google Picker script.'));
-      document.body.appendChild(script);
-    });
-
-  const handleOpenPicker = async () => {
-    setErrorMsg(null);
-    const developerKey = process.env.NEXT_PUBLIC_GOOGLE_API_KEY || '';
-    const appId = process.env.NEXT_PUBLIC_GOOGLE_APP_ID || '';
-
-    if (!accessToken) {
-      setErrorMsg('Google Drive token unavailable. Please reconnect Google Drive.');
-      return;
-    }
-
-    try {
-      await loadGooglePickerScript();
-      const google = window.google;
-      if (!google?.picker) {
-        throw new Error('Google Picker API failed to initialize.');
-      }
-
-      const docsView = new google.picker.DocsView(google.picker.ViewId.DOCS)
-        .setIncludeFolders(true)
-        .setSelectFolderEnabled(true);
-
-      const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
-      const targetVisibility = targetScope;
-      const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
-      const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
-
-      const builder = new google.picker.PickerBuilder()
-        .addView(docsView)
-        .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
-        .setOAuthToken(accessToken)
-        .setCallback(async (data: any) => {
-          if (data.action === google.picker.Action.PICKED) {
-            const picked = (data.docs || []).map((doc: any) => ({
-              id: doc.id,
-              name: doc.name,
-              mimeType: doc.mimeType,
-              isFolder: doc.mimeType === 'application/vnd.google-apps.folder',
-              webViewLink: doc.url,
-              iconLink: doc.iconUrl,
-              scope: targetScope,
-              visibility: targetVisibility,
-              departmentId: targetDeptId,
-              projectId: targetProjId,
-            }));
-            if (picked.length > 0) {
-              setLinkingItems(true);
-              try {
-                const headers = await getAuthHeaders('application/json');
-                const saveRes = await fetch('/api/google-drive/status', {
-                  method: 'POST',
-                  headers,
-                  credentials: 'include',
-                  body: JSON.stringify({ workspaceId, items: picked }),
-                });
-                if (saveRes.ok) {
-                  await loadStatus({ silent: true });
-                  setSuccessMsg(`✓ Linked ${picked.length} item${picked.length > 1 ? 's' : ''} from Google Drive.`);
-                } else {
-                  const errData = await saveRes.json().catch(() => ({}));
-                  setErrorMsg(errData.error || 'Failed to save selected Drive items.');
-                }
-              } catch (err: any) {
-                setErrorMsg(err?.message || 'Error linking selected items.');
-              } finally {
-                setLinkingItems(false);
-              }
-            }
-          }
-        });
-
-      if (developerKey) builder.setDeveloperKey(developerKey);
-      if (appId) builder.setAppId(appId);
-
-      const picker = builder.build();
-      picker.setVisible(true);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to open Google Picker.');
-    }
-  };
-
-  const handleUploadChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploading(true);
-    setErrorMsg(null);
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (activeFolderId) {
-        formData.append('folderId', activeFolderId);
-      }
-
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/google-drive/files', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: formData,
-      });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(data.error || 'Upload failed.');
-
-      if (activeFolderId) {
-        await loadFolderContents(activeFolderId);
-      } else if (data.file) {
-        const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
-        const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
-        const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
-
-        const statusHeaders = await getAuthHeaders('application/json');
-        await fetch('/api/google-drive/status', {
-          method: 'POST',
-          headers: statusHeaders,
-          credentials: 'include',
-          body: JSON.stringify({
-            workspaceId,
-            items: [{
-              ...data.file,
-              isFolder: false,
-              scope: targetScope,
-              visibility: targetScope,
-              departmentId: targetDeptId,
-              projectId: targetProjId,
-            }],
-          }),
-        });
-        await loadStatus({ silent: true });
-      }
-      setSuccessMsg(`✓ Uploaded "${file.name}" to Google Drive.`);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to upload file.');
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleCreateFolder = async () => {
-    if (!newFolderName.trim()) return;
-    setCreatingFolder(true);
-    setErrorMsg(null);
-    try {
-      const folderName = newFolderName.trim();
-      const headers = await getAuthHeaders('application/json');
-      const res = await fetch('/api/google-drive/files', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          name: folderName,
-          parentFolderId: activeFolderId || undefined,
-        }),
-      });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(data.error || 'Failed to create folder.');
-
-      setNewFolderOpen(false);
-      setNewFolderName('');
-
-      if (activeFolderId) {
-        await loadFolderContents(activeFolderId);
-      } else if (data.folder) {
-        const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
-        const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
-        const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
-
-        const statusHeaders = await getAuthHeaders('application/json');
-        await fetch('/api/google-drive/status', {
-          method: 'POST',
-          headers: statusHeaders,
-          credentials: 'include',
-          body: JSON.stringify({
-            workspaceId,
-            items: [{
-              ...data.folder,
-              isFolder: true,
-              scope: targetScope,
-              visibility: targetScope,
-              departmentId: targetDeptId,
-              projectId: targetProjId,
-            }],
-          }),
-        });
-        await loadStatus({ silent: true });
-      }
-      setSuccessMsg(`✓ Created folder "${folderName}" in Google Drive.`);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to create folder.');
-    } finally {
-      setCreatingFolder(false);
-    }
-  };
+  // Connecting, disconnecting, the Drive picker, uploading to Drive and new
+  // folders all used the Google Drive connection, which is turned off.
+//   const handleConnectDrive = () => {
+//     const returnTo =
+//       typeof window !== 'undefined'
+//         ? `${window.location.pathname}?view=documents`
+//         : '/dashboard?view=documents';
+//     window.location.href = `/api/google-drive/auth?returnTo=${encodeURIComponent(returnTo)}`;
+//   };
+//
+//   const handleDisconnectDrive = async () => {
+//     setErrorMsg(null);
+//     setDisconnecting(true);
+//     try {
+//       const headers = await getAuthHeaders();
+//       const res = await fetch('/api/google-drive/status', {
+//         method: 'DELETE',
+//         headers,
+//         credentials: 'include',
+//       });
+//       if (!res.ok) throw new Error('Failed to disconnect Google Drive.');
+//       setConnected(false);
+//       setAccessToken(null);
+//       setGoogleEmail(null);
+//       setBreadcrumbs([{ id: null, name: 'Linked Google Drive' }]);
+//       setSuccessMsg('Google Drive disconnected.');
+//     } catch (err: any) {
+//       setErrorMsg("Couldn't disconnect Google Drive. Try again.");
+//     } finally {
+//       setDisconnecting(false);
+//       setConfirmDisconnectOpen(false);
+//     }
+//   };
+//
+//   const loadGooglePickerScript = (): Promise<void> =>
+//     new Promise((resolve, reject) => {
+//       if (typeof window === 'undefined') return reject(new Error('No window'));
+//       if (window.google?.picker) return resolve();
+//
+//       const existing = document.getElementById('google-api-script');
+//       if (existing) {
+//         existing.addEventListener('load', () => {
+//           window.gapi?.load('picker', () => resolve());
+//         });
+//         return;
+//       }
+//
+//       const script = document.createElement('script');
+//       script.id = 'google-api-script';
+//       script.src = 'https://apis.google.com/js/api.js';
+//       script.async = true;
+//       script.onload = () => {
+//         window.gapi.load('picker', () => resolve());
+//       };
+//       script.onerror = () => reject(new Error('Failed to load Google Picker script.'));
+//       document.body.appendChild(script);
+//     });
+//
+//   const handleOpenPicker = async () => {
+//     setErrorMsg(null);
+//     const developerKey = process.env.NEXT_PUBLIC_GOOGLE_API_KEY || '';
+//     const appId = process.env.NEXT_PUBLIC_GOOGLE_APP_ID || '';
+//
+//     if (!accessToken) {
+//       setErrorMsg('Google Drive token unavailable. Please reconnect Google Drive.');
+//       return;
+//     }
+//
+//     try {
+//       await loadGooglePickerScript();
+//       const google = window.google;
+//       if (!google?.picker) {
+//         throw new Error('Google Picker API failed to initialize.');
+//       }
+//
+//       const docsView = new google.picker.DocsView(google.picker.ViewId.DOCS)
+//         .setIncludeFolders(true)
+//         .setSelectFolderEnabled(true);
+//
+//       const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
+//       const targetVisibility = targetScope;
+//       const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
+//       const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
+//
+//       const builder = new google.picker.PickerBuilder()
+//         .addView(docsView)
+//         .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+//         .setOAuthToken(accessToken)
+//         .setCallback(async (data: any) => {
+//           if (data.action === google.picker.Action.PICKED) {
+//             const picked = (data.docs || []).map((doc: any) => ({
+//               id: doc.id,
+//               name: doc.name,
+//               mimeType: doc.mimeType,
+//               isFolder: doc.mimeType === 'application/vnd.google-apps.folder',
+//               webViewLink: doc.url,
+//               iconLink: doc.iconUrl,
+//               scope: targetScope,
+//               visibility: targetVisibility,
+//               departmentId: targetDeptId,
+//               projectId: targetProjId,
+//             }));
+//             if (picked.length > 0) {
+//               setLinkingItems(true);
+//               try {
+//                 const headers = await getAuthHeaders('application/json');
+//                 const saveRes = await fetch('/api/google-drive/status', {
+//                   method: 'POST',
+//                   headers,
+//                   credentials: 'include',
+//                   body: JSON.stringify({ workspaceId, items: picked }),
+//                 });
+//                 if (saveRes.ok) {
+//                   await loadStatus({ silent: true });
+//                   setSuccessMsg(`✓ Linked ${picked.length} item${picked.length > 1 ? 's' : ''} from Google Drive.`);
+//                 } else {
+//                   const errData = await saveRes.json().catch(() => ({}));
+//                   setErrorMsg(errData.error || 'Failed to save selected Drive items.');
+//                 }
+//               } catch (err: any) {
+//                 setErrorMsg(err?.message || 'Error linking selected items.');
+//               } finally {
+//                 setLinkingItems(false);
+//               }
+//             }
+//           }
+//         });
+//
+//       if (developerKey) builder.setDeveloperKey(developerKey);
+//       if (appId) builder.setAppId(appId);
+//
+//       const picker = builder.build();
+//       picker.setVisible(true);
+//     } catch (err: any) {
+//       setErrorMsg(err?.message || 'Unable to open Google Picker.');
+//     }
+//   };
+//
+//   const handleUploadChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+//     const file = e.target.files?.[0];
+//     if (!file) return;
+//
+//     setUploading(true);
+//     setErrorMsg(null);
+//     try {
+//       const formData = new FormData();
+//       formData.append('file', file);
+//       if (activeFolderId) {
+//         formData.append('folderId', activeFolderId);
+//       }
+//
+//       const headers = await getAuthHeaders();
+//       const res = await fetch('/api/google-drive/files', {
+//         method: 'POST',
+//         headers,
+//         credentials: 'include',
+//         body: formData,
+//       });
+//       const data = await readJson(res);
+//       if (!res.ok) throw new Error(data.error || 'Upload failed.');
+//
+//       if (activeFolderId) {
+//         await loadFolderContents(activeFolderId);
+//       } else if (data.file) {
+//         const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
+//         const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
+//         const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
+//
+//         const statusHeaders = await getAuthHeaders('application/json');
+//         await fetch('/api/google-drive/status', {
+//           method: 'POST',
+//           headers: statusHeaders,
+//           credentials: 'include',
+//           body: JSON.stringify({
+//             workspaceId,
+//             items: [{
+//               ...data.file,
+//               isFolder: false,
+//               scope: targetScope,
+//               visibility: targetScope,
+//               departmentId: targetDeptId,
+//               projectId: targetProjId,
+//             }],
+//           }),
+//         });
+//         await loadStatus({ silent: true });
+//       }
+//       setSuccessMsg(`✓ Uploaded "${file.name}" to Google Drive.`);
+//     } catch (err: any) {
+//       setErrorMsg(err?.message || 'Failed to upload file.');
+//     } finally {
+//       setUploading(false);
+//       if (fileInputRef.current) fileInputRef.current.value = '';
+//     }
+//   };
+//
+//   const handleCreateFolder = async () => {
+//     if (!newFolderName.trim()) return;
+//     setCreatingFolder(true);
+//     setErrorMsg(null);
+//     try {
+//       const folderName = newFolderName.trim();
+//       const headers = await getAuthHeaders('application/json');
+//       const res = await fetch('/api/google-drive/files', {
+//         method: 'POST',
+//         headers,
+//         credentials: 'include',
+//         body: JSON.stringify({
+//           name: folderName,
+//           parentFolderId: activeFolderId || undefined,
+//         }),
+//       });
+//       const data = await readJson(res);
+//       if (!res.ok) throw new Error(data.error || 'Failed to create folder.');
+//
+//       setNewFolderOpen(false);
+//       setNewFolderName('');
+//
+//       if (activeFolderId) {
+//         await loadFolderContents(activeFolderId);
+//       } else if (data.folder) {
+//         const targetScope = structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
+//         const targetDeptId = structureTab === 'teams' && selectedTeamFilter !== 'all' ? selectedTeamFilter : myDepartments[0]?.id || null;
+//         const targetProjId = structureTab === 'projects' && selectedProjectFilter !== 'all' ? selectedProjectFilter : myProjects[0]?.id || null;
+//
+//         const statusHeaders = await getAuthHeaders('application/json');
+//         await fetch('/api/google-drive/status', {
+//           method: 'POST',
+//           headers: statusHeaders,
+//           credentials: 'include',
+//           body: JSON.stringify({
+//             workspaceId,
+//             items: [{
+//               ...data.folder,
+//               isFolder: true,
+//               scope: targetScope,
+//               visibility: targetScope,
+//               departmentId: targetDeptId,
+//               projectId: targetProjId,
+//             }],
+//           }),
+//         });
+//         await loadStatus({ silent: true });
+//       }
+//       setSuccessMsg(`✓ Created folder "${folderName}" in Google Drive.`);
+//     } catch (err: any) {
+//       setErrorMsg(err?.message || 'Failed to create folder.');
+//     } finally {
+//       setCreatingFolder(false);
+//     }
+//   };
 
   const handleOpenMoveModal = (entry: DriveFileEntry) => {
     setMoveTarget(entry);
@@ -772,20 +774,12 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({
-          workspaceId,
-          linkId: entry.linkId || null,
-          driveFileId: entry.id,
-          documentName: entry.name,
-          mimeType: entry.mimeType,
-          visibility: entry.visibility || 'company',
-          departmentId: entry.departmentId || null,
-          projectId: entry.projectId || null,
-        }),
+        // The server reads the link's own file, name and scope.
+        body: JSON.stringify({ workspaceId, linkId: entry.linkId }),
       });
       const data = await readJson(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to index PDF for GodsEye.');
+        throw new Error(data.error || "GodsEye couldn't read this file. Try again.");
       }
 
       setAiDocsByRef((prev) => ({
@@ -798,7 +792,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         },
       }));
       setSuccessMsg(
-        `✓ Indexed "${entry.name}" for GodsEye (${data.totalPages} page${data.totalPages === 1 ? '' : 's'}).`
+        `GodsEye can now read “${entry.name}” (${data.totalPages} page${data.totalPages === 1 ? '' : 's'}).`
       );
     } catch (err: any) {
       setAiDocsByRef((prev) => ({
@@ -809,64 +803,49 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           error_message: err?.message || 'Indexing failed',
         },
       }));
-      setErrorMsg(err?.message || 'Failed to index PDF for GodsEye.');
+      setErrorMsg(err?.message || "GodsEye couldn't read this file. Try again.");
     } finally {
       setIndexingDocId(null);
     }
   };
 
-  const handleDirectAiPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploadingAiPdf(true);
+  /** The uploader takes a Drive link back from GodsEye; the link stays in Docs. */
+  const handleStopGodsEye = async (entry: DriveFileEntry, aiDocId: string) => {
+    const refKey = entry.linkId || entry.id;
+    setIndexingDocId(entry.id);
     setErrorMsg(null);
     try {
-      const targetVisibility =
-        structureTab === 'teams' ? 'team' : structureTab === 'projects' ? 'project' : 'company';
-      const targetDeptId =
-        structureTab === 'teams' && selectedTeamFilter !== 'all'
-          ? selectedTeamFilter
-          : myDepartments[0]?.id || '';
-      const targetProjId =
-        structureTab === 'projects' && selectedProjectFilter !== 'all'
-          ? selectedProjectFilter
-          : myProjects[0]?.id || '';
-
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('workspaceId', workspaceId);
-      formData.append('visibility', targetVisibility);
-      if (targetVisibility === 'team' && targetDeptId) {
-        formData.append('departmentId', targetDeptId);
-      }
-      if (targetVisibility === 'project' && targetProjId) {
-        formData.append('projectId', targetProjId);
-      }
-
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/ai/ingest', {
-        method: 'POST',
+      const res = await fetch(`/api/ai/ingest?id=${encodeURIComponent(aiDocId)}`, {
+        method: 'DELETE',
         headers,
         credentials: 'include',
-        body: formData,
       });
       const data = await readJson(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to ingest PDF for GodsEye.');
-      }
-
-      await loadStatus({ silent: true });
-      setSuccessMsg(
-        `Added “${file.name}” for GodsEye (${plural(data.totalPages || 0, 'page')}). It’s listed under Only for GodsEye.`
-      );
+      if (!res.ok) throw new Error(data.error || "Couldn't stop GodsEye reading it. Try again.");
+      setAiDocsByRef((prev) => {
+        const next: Record<string, any> = {};
+        Object.entries(prev).forEach(([k, v]: [string, any]) => {
+          if (k !== refKey && v?.id !== aiDocId) next[k] = v;
+        });
+        return next;
+      });
+      setSuccessMsg(`GodsEye no longer reads “${entry.name}”. It’s still in Docs.`);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to index PDF.');
+      setErrorMsg(err?.message || "Couldn't stop GodsEye reading it. Try again.");
     } finally {
-      setUploadingAiPdf(false);
-      if (aiPdfInputRef.current) aiPdfInputRef.current.value = '';
+      setIndexingDocId(null);
     }
   };
+
+  /** Right after a link is added with "Let GodsEye read it" ticked. */
+  const readNewLink = (link: LinkedDriveItem) =>
+    handleIndexDrivePdf({
+      id: link.drive_file_id || link.id,
+      name: link.name,
+      mimeType: link.mime_type || 'application/octet-stream',
+      linkId: link.id,
+    } as DriveFileEntry);
 
   // Move / Permissions modal handler
 
@@ -1052,18 +1031,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     File: 'File',
   };
 
-  const READABLE_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'];
-  const canIndex = (entry: DriveFileEntry) => {
-    if (entry.mimeType === 'application/vnd.google-apps.folder') return false;
-    const lower = entry.name.toLowerCase();
-    return (
-      entry.mimeType.includes('pdf') ||
-      READABLE_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
-      entry.mimeType.startsWith('text/') ||
-      entry.mimeType.includes('python') ||
-      entry.mimeType.includes('markdown')
-    );
-  };
+  // GodsEye reads a linked file only when the person who added it says so
+  // (or the master admin / CEO); files inside a linked folder aren't offered.
+  const canIndex = (entry: DriveFileEntry) => Boolean(entry.linkId) && godsEyeCanRead(entry.mimeType, entry.name);
+  const mayChooseGodsEye = (entry: DriveFileEntry) =>
+    Boolean(entry.linkId) && (entry.userId === currentUserId || isWorkspaceAdmin);
 
   const openEntry = (entry: DriveFileEntry) => {
     if (entry.mimeType === 'application/vnd.google-apps.folder') {
@@ -1102,126 +1074,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     </Typography>
   );
 
-  const hiddenInputs = (
-    <>
-      <input ref={fileInputRef} type="file" hidden onChange={handleUploadChange} />
-      <input
-        ref={aiPdfInputRef}
-        type="file"
-        hidden
-        accept=".pdf,.txt,.md,.markdown,.py,.json,.csv,.ts,.tsx,.js,.jsx,.sql,.yaml,.yml"
-        onChange={handleDirectAiPdfUpload}
-      />
-    </>
-  );
-
   const addLinkButton = (
     <Button size="sm" onClick={() => setAddLinkOpen(true)} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
-      Add a link
+      Add link
     </Button>
   );
 
   /** One quiet line for a message, with a way to dismiss it. */
-  // Files added for GodsEye only (uploads, not Drive links). They aren't in
-  // the Drive list, so they get their own short list with a Remove option.
-  const uploadedDocs = useMemo(() => {
-    const byId = new Map<string, any>();
-    Object.values(aiDocsByRef || {}).forEach((d: any) => {
-      if (d?.id && d.source_type === 'upload') byId.set(d.id, d);
-    });
-    return Array.from(byId.values()).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-  }, [aiDocsByRef]);
-  const [removeUpload, setRemoveUpload] = useState<any | null>(null);
-  const [removingUpload, setRemovingUpload] = useState(false);
-
-  const confirmRemoveUpload = async () => {
-    if (!removeUpload) return;
-    setRemovingUpload(true);
-    setErrorMsg(null);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(`/api/ai/ingest?id=${encodeURIComponent(removeUpload.id)}`, {
-        method: 'DELETE',
-        headers,
-        credentials: 'include',
-      });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(data.error || "Couldn't remove the file. Try again.");
-      // Drop it from the list at once; the next load confirms it.
-      setAiDocsByRef((prev) => {
-        const next: Record<string, any> = {};
-        Object.entries(prev).forEach(([k, v]: [string, any]) => {
-          if (v?.id !== removeUpload.id) next[k] = v;
-        });
-        return next;
-      });
-      setSuccessMsg(`Removed “${removeUpload.document_name}”. GodsEye no longer reads it.`);
-      setRemoveUpload(null);
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Couldn't remove the file. Try again.");
-    } finally {
-      setRemovingUpload(false);
-    }
-  };
-
-  const uploadStatusWord = (d: any) =>
-    d.indexing_status === 'indexed'
-      ? `GodsEye can read it${d.total_pages ? ` · ${plural(d.total_pages, 'page')}` : ''}`
-      : d.indexing_status === 'processing'
-      ? 'GodsEye is reading it…'
-      : d.indexing_status === 'failed'
-      ? 'GodsEye couldn’t read it'
-      : 'Waiting';
-
-  const uploadedSection =
-    uploadedDocs.length > 0 ? (
-      <Box component="section" aria-labelledby="godseye-only-title" sx={{ mt: 6 }}>
-        <Typography
-          id="godseye-only-title"
-          component="h2"
-          sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, mb: 1 }}
-        >
-          Only for GodsEye
-        </Typography>
-        <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-          {uploadedDocs.map((d) => (
-            <Box
-              component="li"
-              key={d.id}
-              sx={{ display: 'flex', alignItems: 'baseline', gap: 2, py: 1.25, minWidth: 0 }}
-            >
-              <Typography
-                sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: t.typography.fontSize.regular, color: t.colors.textPrimary }}
-              >
-                {d.document_name}
-              </Typography>
-              <Typography
-                sx={{ fontSize: t.typography.fontSize.small, whiteSpace: 'nowrap', color: d.indexing_status === 'failed' ? t.colors.risk : t.colors.textTertiary }}
-              >
-                {uploadStatusWord(d)}
-              </Typography>
-              {d.owner_id === currentUserId ? (
-                <TextButton onClick={() => setRemoveUpload(d)} sx={{ minHeight: 'auto', px: 0.5 }} aria-label={`Remove ${d.document_name}`}>
-                  Remove
-                </TextButton>
-              ) : null}
-            </Box>
-          ))}
-        </Box>
-        <ConfirmDialog
-          open={Boolean(removeUpload)}
-          title="Remove this file?"
-          confirmLabel="Remove"
-          busyLabel="Removing…"
-          busy={removingUpload}
-          onConfirm={confirmRemoveUpload}
-          onCancel={() => !removingUpload && setRemoveUpload(null)}
-        >
-          GodsEye will stop reading <ConfirmTarget>{removeUpload?.document_name}</ConfirmTarget>. The file isn’t in Google Drive, so nothing there changes.
-        </ConfirmDialog>
-      </Box>
-    ) : null;
-
   const notice = (text: React.ReactNode, color: string, onDismiss?: () => void, role: 'status' | 'alert' = 'status') => (
     <Box role={role} sx={{ mt: 2, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
       <Typography sx={{ fontSize: t.typography.fontSize.regular, lineHeight: 1.5, color }}>{text}</Typography>
@@ -1235,7 +1094,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 
   const modals = (
     <>
-      {/* New folder */}
+      {/* New folder used the Google Drive connection, which is turned off.
       <Modal open={newFolderOpen} onClose={() => !creatingFolder && setNewFolderOpen(false)}>
         <ModalDialog aria-labelledby="new-folder-title" sx={{ width: 'min(420px, 92vw)', p: 3, gap: 0 }}>
           <Typography
@@ -1279,6 +1138,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           </Box>
         </ModalDialog>
       </Modal>
+      */}
 
       {/* Preview */}
       <Modal open={Boolean(previewItem)} onClose={() => setPreviewItem(null)}>
@@ -1369,8 +1229,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       >
         {deleteTarget?.linkId ? (
           <>
-            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will no longer be listed here. The original stays in
-            Google Drive, untouched.
+            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will no longer be listed here, and GodsEye stops
+            reading it. The original stays in Google Drive, untouched.
           </>
         ) : (
           <>
@@ -1380,6 +1240,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         )}
       </ConfirmDialog>
 
+      {/* Disconnecting Google Drive is turned off.
       <ConfirmDialog
         open={confirmDisconnectOpen}
         title="Disconnect Google Drive?"
@@ -1392,6 +1253,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         CEODesk will stop using your Google account{googleEmail ? <> (<ConfirmTarget>{googleEmail}</ConfirmTarget>)</> : null}.
         Documents already listed stay here. To add or open Drive files again, connect again.
       </ConfirmDialog>
+      */}
 
       <MoveDocumentModal
         open={moveModalOpen}
@@ -1414,6 +1276,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         getAuthHeaders={getAuthHeaders}
         reload={loadStatus}
         onSuccess={setSuccessMsg}
+        onReadByGodsEye={readNewLink}
         defaultVisibility={addLinkDefaults.visibility}
         defaultDepartmentId={addLinkDefaults.departmentId}
         defaultProjectId={addLinkDefaults.projectId}
@@ -1434,29 +1297,23 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     );
   }
 
-  // Nothing linked and no Drive account: say what Docs is for, and offer the two ways in.
-  if (!connected && links.length === 0) {
+  // Nothing linked yet: say what Docs is for, and offer the ways in.
+  if (links.length === 0) {
     return (
       <Box sx={pageSx}>
         {h1}
         <Typography
           sx={{ mt: 2, maxWidth: 560, fontSize: t.typography.fontSize.body, lineHeight: 1.6, color: t.colors.textSecondary }}
         >
-          Keep the Google Drive files your company works from in one list. Each one can be open to everyone, a team, a
-          project, or only you, and GodsEye can read the ones you choose.
+          Keep links to the Google Drive files your company works from in one list. Each one can be open to everyone, a
+          team, a project, or only you, and GodsEye reads only the ones you choose.
         </Typography>
-        {hiddenInputs}
         {successMsg && notice(successMsg, t.colors.done, () => setSuccessMsg(null))}
         {errorMsg && notice(errorMsg, t.colors.risk, () => setErrorMsg(null), 'alert')}
         <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
           {addLinkButton}
-          <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton>
-          <TextButton onClick={() => aiPdfInputRef.current?.click()} disabled={uploadingAiPdf}>
-            {uploadingAiPdf ? 'Adding for GodsEye…' : 'Add a file for GodsEye only'}
-          </TextButton>
+          {/* <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton> */}
         </Box>
-        {uploadingAiPdf && notice('Adding the file for GodsEye. This takes a few seconds…', t.colors.textSecondary)}
-        {uploadedSection}
         {modals}
       </Box>
     );
@@ -1506,7 +1363,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     ? `Nothing here is called “${searchQuery.trim()}”.`
     : activeFolderId
     ? folderRestricted
-      ? 'This folder is private in Google Drive. Set its access to “Anyone with the link”, or choose it from Drive, to see what’s inside.'
+      ? 'This folder is private in Google Drive. Set its access to “Anyone with the link” to see what’s inside.'
       : 'This folder is empty.'
     : structureTab === 'teams'
     ? myDepartments.length === 0
@@ -1518,39 +1375,18 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       : 'No documents for your projects yet.'
     : 'No documents yet.';
 
-  const menuItems: React.ReactNode[] = [
-    connected ? (
-      <MenuItem key="upload" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-        {uploading ? 'Uploading…' : 'Upload a file to Drive'}
-      </MenuItem>
-    ) : null,
-    connected ? (
-      <MenuItem key="folder" onClick={() => setNewFolderOpen(true)}>
-        New folder
-      </MenuItem>
-    ) : null,
-    <MenuItem key="ai" onClick={() => aiPdfInputRef.current?.click()} disabled={uploadingAiPdf}>
-      {uploadingAiPdf ? 'Adding for GodsEye…' : 'Add a file for GodsEye only'}
-    </MenuItem>,
-    <ListDivider key="d1" />,
-    <MenuItem key="refresh" onClick={refresh}>
-      Refresh
-    </MenuItem>,
-    connected ? (
-      <MenuItem key="disconnect" onClick={() => setConfirmDisconnectOpen(true)}>
-        Disconnect Google Drive
-      </MenuItem>
-    ) : null,
-  ].filter(Boolean);
+  // The page-level "More" menu held Upload to Drive, New folder and Disconnect
+  // (Google Drive connection, turned off) and the GodsEye-only upload (removed).
+  // Only Refresh is left, so it stands on its own.
 
   return (
     <Box sx={pageSx}>
-      {hiddenInputs}
 
       {/* Title, connection, and the actions */}
       <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
         <Box>
           {h1}
+          {/* The Google Drive connection line; connecting is turned off.
           <Typography
             sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
           >
@@ -1563,22 +1399,20 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               ? `Google Drive connected${googleEmail ? ` as ${googleEmail}` : ''}.`
               : 'Google Drive isn’t connected. Links still work.'}
           </Typography>
+          */}
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          {connected ? (
+          {/* {connected ? (
             <TextButton onClick={handleOpenPicker}>Choose from Drive</TextButton>
           ) : (
             <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton>
-          )}
-          <Dropdown>
-            <MenuButton slots={{ root: TextButton }} aria-label="More document actions">
-              More
-            </MenuButton>
-            <Menu placement="bottom-end" sx={{ minWidth: 240, zIndex: 1400 }}>
-              {menuItems}
-            </Menu>
-          </Dropdown>
-          <Box sx={{ ml: 1 }}>{addLinkButton}</Box>
+          )} */}
+          <Tooltip title="Check for new and changed documents" placement="top" enterDelay={300}>
+            <TextButton onClick={refresh}>Refresh</TextButton>
+          </Tooltip>
+          <Tooltip title="Paste a link to a Google Drive file or folder" placement="top" enterDelay={300}>
+            <Box sx={{ ml: 1 }}>{addLinkButton}</Box>
+          </Tooltip>
         </Box>
       </Box>
 
@@ -1672,8 +1506,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       </Box>
 
       {/* Messages, one line each */}
-      {linkingItems && notice('Adding the files you chose from Google Drive…', t.colors.textSecondary)}
-      {uploadingAiPdf && notice('Adding the file for GodsEye. This takes a few seconds…', t.colors.textSecondary)}
+      {/* {linkingItems && notice('Adding the files you chose from Google Drive…', t.colors.textSecondary)} */}
       {successMsg && notice(successMsg, t.colors.done, () => setSuccessMsg(null))}
       {errorMsg && notice(errorMsg, t.colors.risk, () => setErrorMsg(null), 'alert')}
       {structureTab === 'company' && !activeFolderId && companyDuplicatesCount > 0 && (
@@ -1691,7 +1524,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           </Box>
         ) : displayedEntries.length === 0 ? (
           <EmptyState
-            actionLabel={searchQuery ? 'Clear search' : folderRestricted && activeFolderId ? undefined : 'Add a link'}
+            actionLabel={searchQuery ? 'Clear search' : folderRestricted && activeFolderId ? undefined : 'Add link'}
             onAction={searchQuery ? () => setSearchQuery('') : () => setAddLinkOpen(true)}
           >
             {emptyText}
@@ -1701,7 +1534,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             {displayedEntries.map((entry) => {
               const isFolder = entry.mimeType === 'application/vnd.google-apps.folder';
               const indexable = canIndex(entry);
-              const aiDocRecord = aiDocsByRef[entry.linkId || entry.id] || aiDocsByRef[`name:${entry.name}`];
+              // By the link (or its Drive file id), never by name, so another file can't match.
+              const aiDocRecord = (entry.linkId && aiDocsByRef[entry.linkId]) || aiDocsByRef[entry.id];
+              const canChoose = indexable && mayChooseGodsEye(entry);
               const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
               const indexingNow = indexingDocId === entry.id || aiStatus === 'processing';
               const typeWord = TYPE_WORDS[getFileTypeMeta(entry.mimeType).label] || 'File';
@@ -1712,7 +1547,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   (highlightDocName && entry.name && entry.name.toLowerCase() === highlightDocName.toLowerCase())
               );
 
-              const meta: { text: React.ReactNode; color?: string }[] = [
+              const meta: { text: React.ReactNode; color?: string; hint?: string }[] = [
                 { text: typeWord },
                 // Team or project name; 'Company' would repeat on every row.
                 ...(activeFolderId || locationLabel(entry) === 'Company' ? [] : [{ text: locationLabel(entry) }]),
@@ -1734,11 +1569,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                   ? [{ text: `also in ${plural(entry.duplicateCount, 'other place')}` }]
                   : []),
                 ...(indexable && indexingNow
-                  ? [{ text: 'GodsEye is reading it…' }]
+                  ? [{ text: 'Reading…', hint: 'GodsEye is reading this file' }]
                   : indexable && aiStatus === 'indexed'
-                  ? [{ text: 'GodsEye can read it', color: t.colors.done }]
+                  ? [{ text: 'In GodsEye', color: t.colors.done, hint: 'GodsEye can answer from this file' }]
                   : indexable && aiStatus === 'failed'
-                  ? [{ text: 'GodsEye couldn’t read it', color: t.colors.risk }]
+                  ? [{ text: 'GodsEye failed', color: t.colors.risk, hint: aiDocRecord?.error_message || 'GodsEye couldn’t read this file' }]
                   : []),
               ];
 
@@ -1821,11 +1656,19 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                         color: t.colors.textTertiary,
                       }}
                     >
-                      {meta.map((m, i) => (
-                        <Box component="span" key={i} sx={{ color: m.color }}>
-                          {m.text}
-                        </Box>
-                      ))}
+                      {meta.map((m, i) =>
+                        m.hint ? (
+                          <Tooltip key={i} title={m.hint} placement="top" enterDelay={300}>
+                            <Box component="span" sx={{ color: m.color }}>
+                              {m.text}
+                            </Box>
+                          </Tooltip>
+                        ) : (
+                          <Box component="span" key={i} sx={{ color: m.color }}>
+                            {m.text}
+                          </Box>
+                        )
+                      )}
                     </Box>
                   </Box>
 
@@ -1835,15 +1678,65 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, transition: `opacity ${t.motion.fast} ease` }}
                   >
                     {entry.webViewLink && (
-                      <TextButton
-                        href={entry.webViewLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open ${entry.name} in Google Drive`}
-                        sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                      <Tooltip title="Open in Google Drive" placement="top" enterDelay={300}>
+                        <TextButton
+                          href={entry.webViewLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open ${entry.name} in Google Drive`}
+                          sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                        >
+                          Open
+                        </TextButton>
+                      </Tooltip>
+                    )}
+                    {/* GodsEye on or off, for the person who added the link. */}
+                    {canChoose && (
+                      <Tooltip
+                        placement="top"
+                        enterDelay={300}
+                        title={
+                          indexingNow
+                            ? 'GodsEye is reading this file'
+                            : aiStatus === 'indexed'
+                            ? 'GodsEye can answer from this file. Click to stop.'
+                            : aiStatus === 'failed'
+                            ? `${aiDocRecord?.error_message || 'GodsEye couldn’t read this file'}. Click to try again.`
+                            : 'Let GodsEye read this file and answer from it'
+                        }
                       >
-                        Open in Drive
-                      </TextButton>
+                        <span>
+                          <TextButton
+                            aria-pressed={aiStatus === 'indexed'}
+                            aria-label={aiStatus === 'indexed' ? `Stop GodsEye reading ${entry.name}` : `Let GodsEye read ${entry.name}`}
+                            disabled={indexingNow}
+                            onClick={() =>
+                              aiStatus === 'indexed' && aiDocRecord?.id
+                                ? handleStopGodsEye(entry, aiDocRecord.id)
+                                : handleIndexDrivePdf(entry)
+                            }
+                            sx={{
+                              gap: 0.75,
+                              color:
+                                aiStatus === 'indexed' ? t.colors.done : aiStatus === 'failed' ? t.colors.risk : undefined,
+                            }}
+                          >
+                            <Box
+                              component="span"
+                              aria-hidden
+                              sx={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                flexShrink: 0,
+                                bgcolor: aiStatus === 'indexed' ? t.colors.done : 'transparent',
+                                boxShadow: aiStatus === 'indexed' ? 'none' : `inset 0 0 0 1px ${t.colors.textTertiary}`,
+                              }}
+                            />
+                            {indexingNow ? 'Reading…' : 'GodsEye'}
+                          </TextButton>
+                        </span>
+                      </Tooltip>
                     )}
                     <Dropdown>
                       <MenuButton slots={{ root: TextButton }} aria-label={`More actions for ${entry.name}`}>
@@ -1851,47 +1744,41 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                       </MenuButton>
                       <Menu placement="bottom-end" sx={{ minWidth: 220, zIndex: 1400 }}>
                         {[
-                          !isFolder ? (
-                            <MenuItem key="preview" onClick={() => openEntry(entry)}>
-                              Preview
-                            </MenuItem>
-                          ) : (
-                            <MenuItem key="open" onClick={() => openEntry(entry)}>
-                              Open folder
-                            </MenuItem>
-                          ),
+                          <Tooltip key="open" title={isFolder ? 'See what’s inside' : 'See it here, without leaving CEODesk'} placement="left" enterDelay={300}>
+                            <MenuItem onClick={() => openEntry(entry)}>{isFolder ? 'Open' : 'Preview'}</MenuItem>
+                          </Tooltip>,
                           entry.webViewLink ? (
                             <MenuItem key="drive" component="a" href={entry.webViewLink} target="_blank" rel="noopener noreferrer" sx={{ display: { sm: 'none' } }}>
                               Open in Drive
                             </MenuItem>
                           ) : null,
                           entry.webViewLink ? (
-                            <MenuItem key="copy" onClick={() => handleCopyLink(entry)}>
-                              {copiedId === entry.id ? 'Link copied' : 'Copy link'}
-                            </MenuItem>
+                            <Tooltip key="copy" title="Copy the Google Drive link" placement="left" enterDelay={300}>
+                              <MenuItem onClick={() => handleCopyLink(entry)}>
+                                {copiedId === entry.id ? 'Copied' : 'Copy link'}
+                              </MenuItem>
+                            </Tooltip>
                           ) : null,
-                          entry.linkId ? (
-                            <MenuItem key="access" onClick={() => handleOpenMoveModal(entry)}>
-                              Who can see it…
-                            </MenuItem>
+                          // Access: the person who added it, or a manager (the server checks too).
+                          entry.linkId && (entry.userId === currentUserId || isWorkspaceAdmin) ? (
+                            <Tooltip key="access" title="Choose who can see it: everyone, a team, a project, or only you" placement="left" enterDelay={300}>
+                              <MenuItem onClick={() => handleOpenMoveModal(entry)}>Access</MenuItem>
+                            </Tooltip>
                           ) : null,
-                          indexable ? (
-                            <MenuItem key="index" disabled={indexingNow} onClick={() => handleIndexDrivePdf(entry)}>
-                              {indexingNow
-                                ? 'GodsEye is reading it…'
-                                : aiStatus === 'indexed'
-                                ? 'Let GodsEye read it again'
-                                : aiStatus === 'failed'
-                                ? 'Try GodsEye again'
-                                : 'Let GodsEye read it'}
-                            </MenuItem>
+                          canChoose && aiStatus === 'indexed' && !indexingNow ? (
+                            <Tooltip key="reread" title="GodsEye reads the latest version of this file" placement="left" enterDelay={300}>
+                              <MenuItem onClick={() => handleIndexDrivePdf(entry)}>Re-read</MenuItem>
+                            </Tooltip>
                           ) : null,
                           // Only the person who added a document can remove it.
-                          !entry.linkId || entry.userId === currentUserId ? <ListDivider key="div" /> : null,
-                          !entry.linkId || entry.userId === currentUserId ? (
-                            <MenuItem key="delete" onClick={() => setDeleteTarget(entry)} sx={{ color: t.colors.risk }}>
-                              {entry.linkId ? 'Remove from Docs' : 'Delete from Drive'}
-                            </MenuItem>
+                          // (Deleting a file from Google Drive itself is turned off.)
+                          entry.linkId && entry.userId === currentUserId ? <ListDivider key="div" /> : null,
+                          entry.linkId && entry.userId === currentUserId ? (
+                            <Tooltip key="delete" title="Take it off Docs and GodsEye. The file stays in Google Drive." placement="left" enterDelay={300}>
+                              <MenuItem onClick={() => setDeleteTarget(entry)} sx={{ color: t.colors.risk }}>
+                                Remove
+                              </MenuItem>
+                            </Tooltip>
                           ) : null,
                         ].filter(Boolean)}
                       </Menu>
@@ -1903,8 +1790,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           </Box>
         )}
       </Box>
-
-      {uploadedSection}
 
       {modals}
     </Box>

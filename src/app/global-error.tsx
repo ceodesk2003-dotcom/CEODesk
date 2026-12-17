@@ -1,22 +1,14 @@
-'use client';
+'use client'; // Error boundaries must be Client Components
 
-import * as Sentry from '@sentry/nextjs';
-import NextError from 'next/error';
-import { useEffect } from 'react';
+import ErrorScreen from '../components/ErrorScreen';
 
-export default function GlobalError({
-  error,
-}: {
-  error: Error & { digest?: string };
-}) {
-  useEffect(() => {
-    Sentry.captureException(error);
-  }, [error]);
-
+/** The root layout itself failed: this page brings its own <html> and <body>. */
+export default function GlobalError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
-    <html lang="en">
-      <body>
-        <NextError statusCode={0} />
+    <html lang="en" style={{ colorScheme: 'dark', background: '#0e0e10' }}>
+      <body style={{ margin: 0 }}>
+        <title>CEODesk</title>
+        <ErrorScreen error={error} retry={retry} />
       </body>
     </html>
   );

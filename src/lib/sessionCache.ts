@@ -10,12 +10,13 @@ interface WorkspaceCacheEntry {
   members?: any[];
   invitations?: any[];
   chats: Record<string, any[]>;
-  /** The Docs page's last Drive status (connection, linked items, indexing), and when it was loaded. */
+  /** The Docs page's last Drive links and indexing, and when it was loaded. */
   drive?: {
     loadedAt: number;
-    connected: boolean;
-    googleEmail: string | null;
-    accessToken: string | null;
+    // Google Drive connection is turned off (2026-12-17).
+    // connected: boolean;
+    // googleEmail: string | null;
+    // accessToken: string | null;
     links: any[];
     userDepartmentIds: string[];
     userProjectIds: string[];

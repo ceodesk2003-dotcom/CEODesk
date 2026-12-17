@@ -83,6 +83,7 @@ export default function AuthLayout({
           sx={{
             display: 'flex',
             alignItems: 'center',
+            gap: 1.25,
             minHeight: 32,
             fontSize: 17,
             letterSpacing: '-0.013em',
@@ -90,6 +91,13 @@ export default function AuthLayout({
             [NARROW]: { mr: 'auto', fontSize: 15, minHeight: 44 },
           }}
         >
+          <Box
+            component="img"
+            src="/ceodesk-logo.png"
+            alt=""
+            aria-hidden
+            sx={{ width: 28, height: 28, borderRadius: '7px', flexShrink: 0, display: 'block' }}
+          />
           CEODesk
         </Typography>
         {items.map((item) => (

@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Box, Button, Input, Modal, ModalDialog, Typography } from '@mui/joy';
+import { Box, Button, Checkbox, Input, Modal, ModalDialog, Tooltip, Typography } from '@mui/joy';
 import { linearTokens, primaryButtonSx } from '../../../theme/linearTheme';
 import TextButton from '../../ui/TextButton';
 import { readJson } from '@/lib/utils';
-import { getFileTypeMeta, type DocumentVisibility } from './driveShared';
+import { getFileTypeMeta, godsEyeCanRead, type DocumentVisibility, type LinkedDriveItem } from './driveShared';
 import DriveAccessSelector from './DriveAccessSelector';
 
 type AddDriveLinkModalProps = {
@@ -16,6 +16,8 @@ type AddDriveLinkModalProps = {
   /** Reloads the document list after a link is added. */
   reload: (options?: { silent?: boolean }) => Promise<void>;
   onSuccess: (message: string) => void;
+  /** Called with the saved link when its uploader chose to let GodsEye read it. */
+  onReadByGodsEye: (link: LinkedDriveItem) => void;
   /** Access level and team/project preselected when the dialog opens. */
   defaultVisibility: DocumentVisibility;
   defaultDepartmentId: string;
@@ -32,6 +34,7 @@ export default function AddDriveLinkModal({
   getAuthHeaders,
   reload: loadStatus,
   onSuccess: setSuccessMsg,
+  onReadByGodsEye,
   defaultVisibility,
   defaultDepartmentId,
   defaultProjectId,
@@ -55,6 +58,8 @@ export default function AddDriveLinkModal({
   const [addLinkVisibility, setAddLinkVisibility] = useState<DocumentVisibility>('company');
   const [addLinkDepartmentId, setAddLinkDepartmentId] = useState<string>('');
   const [addLinkProjectId, setAddLinkProjectId] = useState<string>('');
+  // Off unless the uploader ticks it: GodsEye reads only the files people choose.
+  const [readByGodsEye, setReadByGodsEye] = useState(false);
 
   const setAddLinkOpen = (next: boolean) => {
     if (!next) onClose();
@@ -75,6 +80,7 @@ export default function AddDriveLinkModal({
     setLinkCheckError(null);
     setInspectedLink(null);
     setCustomLinkTitle('');
+    setReadByGodsEye(false);
   };
 
   const handleInspectLink = async () => {
@@ -148,9 +154,19 @@ export default function AddDriveLinkModal({
       if (!res.ok) {
         throw new Error(data.error || 'Failed to save Drive link.');
       }
+      const saved: LinkedDriveItem | undefined = Array.isArray(data.links) ? data.links[0] : undefined;
+      const sendToGodsEye = godsEyeOffered && inspectedLink.isPublic && readByGodsEye;
       resetAddLinkModal();
       await loadStatus({ silent: true });
-      setSuccessMsg(`${finalTitle} was added to Docs.`);
+      if ((saved as any)?.already_added) {
+        // Someone already added this file and you can see it: theirs stays as it is.
+        setSuccessMsg(`${saved?.name || finalTitle} is already in Docs${saved?.uploader_name ? `, added by ${saved.uploader_name}` : ''}.`);
+      } else if (sendToGodsEye && saved?.id) {
+        // The list shows "GodsEye is reading it…" and then the result.
+        onReadByGodsEye(saved);
+      } else {
+        setSuccessMsg(`${finalTitle} was added to Docs.`);
+      }
     } catch (err: any) {
       setLinkCheckError(err?.message || 'Could not save Drive link.');
     } finally {
@@ -186,6 +202,10 @@ export default function AddDriveLinkModal({
       ] || 'A file'
     : '';
   const labelSx = { mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary };
+  // Offered for files GodsEye can read; never for folders.
+  const godsEyeOffered = Boolean(
+    inspectedLink && !inspectedLink.isFolder && godsEyeCanRead(inspectedLink.mimeType, inspectedLink.title)
+  );
 
   return (
     <Modal open={addLinkOpen} onClose={() => !savingLink && resetAddLinkModal()}>
@@ -195,7 +215,7 @@ export default function AddDriveLinkModal({
           component="h2"
           sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}
         >
-          Add a link
+          Add link
         </Typography>
         <Typography sx={{ mt: 0.5, mb: 3, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
           Paste a link to a Google Drive file or folder.
@@ -218,13 +238,18 @@ export default function AddDriveLinkModal({
               setLinkUrl(e.target.value);
               if (linkCheckError) setLinkCheckError(null);
               if (inspectedLink) setInspectedLink(null);
+              setReadByGodsEye(false);
             }}
             sx={{ flex: 1 }}
           />
           {!inspectedLink && (
-            <Button type="submit" size="sm" loading={checkingLink} disabled={!linkUrl.trim()} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
-              Check link
-            </Button>
+            <Tooltip title="See what the link is and who can open it" placement="top" enterDelay={300}>
+              <span>
+                <Button type="submit" size="sm" loading={checkingLink} disabled={!linkUrl.trim()} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                  Check
+                </Button>
+              </span>
+            </Tooltip>
           )}
         </Box>
 
@@ -238,26 +263,35 @@ export default function AddDriveLinkModal({
           <>
             {/* What the link is, and whether teammates can open it */}
             {inspectedLink.isPublic ? (
-              <Typography sx={{ mt: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>
-                {typeWord}. Anyone with the link can open it.
-              </Typography>
+              <Tooltip title="Anyone with the link can open it" placement="top-start" enterDelay={300}>
+                <Typography sx={{ mt: 1.5, alignSelf: 'flex-start', fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>
+                  {typeWord}, shared by link
+                </Typography>
+              </Tooltip>
             ) : (
-              <Box sx={{ mt: 1.5 }}>
-                <Typography sx={{ fontSize: t.typography.fontSize.small, lineHeight: 1.55, color: t.colors.warn }}>
-                  {typeWord} that only people with Drive access can open.
-                </Typography>
-                <Typography sx={{ mt: 0.5, fontSize: t.typography.fontSize.small, lineHeight: 1.55, color: t.colors.textTertiary }}>
-                  To let everyone here open it: in Google Drive choose Share, set General access to “Anyone with the
-                  link”, then check again.
-                </Typography>
-                <Box sx={{ mt: 0.5, ml: -1, display: 'flex', flexWrap: 'wrap' }}>
+              <Box sx={{ mt: 1.5, display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1 }}>
+                <Tooltip
+                  title="Only people with Drive access can open it. To share it: in Google Drive choose Share, set General access to “Anyone with the link”, then recheck."
+                  placement="top-start"
+                  enterDelay={300}
+                  sx={{ maxWidth: 320 }}
+                >
+                  <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.warn }}>
+                    {typeWord}, private in Drive
+                  </Typography>
+                </Tooltip>
+                <Tooltip title="Open it in Google Drive to change its sharing" placement="top" enterDelay={300}>
                   <TextButton href={inspectedLink.webViewLink} target="_blank" rel="noopener noreferrer">
-                    Open in Drive
+                    Open
                   </TextButton>
-                  <TextButton onClick={handleInspectLink} disabled={checkingLink}>
-                    {checkingLink ? 'Checking…' : 'Check again'}
-                  </TextButton>
-                </Box>
+                </Tooltip>
+                <Tooltip title="Check its sharing again" placement="top" enterDelay={300}>
+                  <span>
+                    <TextButton onClick={handleInspectLink} disabled={checkingLink}>
+                      {checkingLink ? 'Checking…' : 'Recheck'}
+                    </TextButton>
+                  </span>
+                </Tooltip>
               </Box>
             )}
 
@@ -284,13 +318,46 @@ export default function AddDriveLinkModal({
               )}
             </Box>
 
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1, mt: 1 }}>
+            {godsEyeOffered && (
+              <Box sx={{ mt: 2 }}>
+                <Tooltip
+                  placement="top-start"
+                  enterDelay={300}
+                  title={
+                    inspectedLink.isPublic
+                      ? 'Let GodsEye read this file and answer from it, for the people who can see it here'
+                      : 'GodsEye can read it once anyone with the link can open it'
+                  }
+                >
+                  <span style={{ display: 'inline-flex' }}>
+                    <Checkbox
+                      size="sm"
+                      checked={inspectedLink.isPublic && readByGodsEye}
+                      disabled={!inspectedLink.isPublic || savingLink}
+                      onChange={(e) => setReadByGodsEye(e.target.checked)}
+                      label="GodsEye"
+                      sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textPrimary }}
+                    />
+                  </span>
+                </Tooltip>
+              </Box>
+            )}
+
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1, mt: 3 }}>
               <TextButton onClick={resetAddLinkModal} disabled={savingLink}>
                 Cancel
               </TextButton>
-              <Button size="sm" loading={savingLink} onClick={handleSaveInspectedLink} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
-                {inspectedLink.isPublic ? 'Add to Docs' : 'Add anyway'}
-              </Button>
+              <Tooltip
+                title={inspectedLink.isPublic ? 'Add it to Docs' : 'Add it now; only people with Drive access can open it'}
+                placement="top"
+                enterDelay={300}
+              >
+                <span>
+                  <Button size="sm" loading={savingLink} onClick={handleSaveInspectedLink} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+                    {inspectedLink.isPublic ? 'Add' : 'Add anyway'}
+                  </Button>
+                </span>
+              </Tooltip>
             </Box>
           </>
         )}

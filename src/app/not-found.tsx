@@ -16,7 +16,10 @@ export default function NotFound() {
         boxSizing: 'border-box',
       }}
     >
-      <p style={{ margin: 0, fontSize: t.typography.fontSize.regular, fontWeight: 500 }}>CEODesk</p>
+      <p style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 10, fontSize: t.typography.fontSize.regular, fontWeight: 500 }}>
+        <img src="/ceodesk-logo.png" alt="" aria-hidden style={{ width: 26, height: 26, borderRadius: 7, display: 'block' }} />
+        CEODesk
+      </p>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
         <div style={{ width: '100%', maxWidth: 400, margin: '0 auto' }}>
           <h1

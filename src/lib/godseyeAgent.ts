@@ -5,7 +5,10 @@ import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { HumanMessage } from '@langchain/core/messages';
 import { generateEmbedding, getGeminiChatModel } from './ai/gemini';
 import {
+  canUserAccessDocument,
   getUserWorkspaceAccessContext,
+  normalizeDocumentName,
+  quotedDocumentNames,
   retrieveDocuments,
   RetrievedDocumentChunk,
   WorkspaceAccessContext,
@@ -34,16 +37,6 @@ function chatModel(temperature: number) {
   });
 }
 
-const SUMMARIZATION_PROMPT = `
-You are GodsEye, an executive assistant AI for CEODesk. Write clean, minimal, jargon-free summaries.
-
-STYLE RULES:
-1. Keep it brief, calm, and scannable—use 1 short summary sentence and at most 3–5 concise bullet points.
-2. Explain everything in plain, everyday language (translate technical, finance, or marketing jargon into simple words).
-3. Keep key anchors: **people's names** (bold), *team/project names* (italics), and task IDs (e.g., ERR-103, CEO-105).
-4. Do NOT clutter bullets with repeated inline "(Channel, Date, Time)" citations—source cards are already shown below your answer. Only mention dates/times when relevant to a deadline or timeline.
-5. Never add closing filler ("Is there anything else I can help you with?") or AI signatures.
-`;
 
 const CONVERSATIONAL_PROMPT = `
 You are GodsEye, an executive assistant AI for CEODesk. Write clean, uncluttered, plain-language answers.
@@ -55,9 +48,9 @@ STYLE & CLARITY RULES:
 4. Do NOT repeat inline "(Source, Date, Time)" citations on every bullet—clickable source cards appear right below your reply. Only include exact dates/times inline when the user asks "when" something happened or when a deadline matters.
 
 ACCURACY RULES:
-5. Use only the records below: LIVE TASKS, team summaries, conversation memory and documents. Earlier GodsEye answers in the conversation history are not records. They can be out of date or wrong, so never repeat a fact from them that the records don't support.
-6. LIVE TASKS is the current truth for tasks: key, type, status, severity, owner, team, project and due date. Name a task's owner only as written there. "No owner" means nobody owns it.
-7. Never invent decisions, reasons, dates, numbers or people. A task's title is not a decision and not a reason. If the records don't answer the question, say so plainly first (for example: "I don't find any decision about the TV ad."). You may then mention a related record, marked clearly as related, not as the answer.
+5. Use only the records below: LIVE TASKS, team records, conversation memory and documents. Earlier GodsEye answers in the conversation history are not records. They can be out of date or wrong, so never repeat a fact from them that the records don't support.
+6. LIVE TASKS is the current truth for tasks: key, type, status, severity, owner, team, project and due date. Name a task's owner only as written there. "No owner" means nobody owns it. Use each status word exactly as written: "Pending" means not started yet; never add a stage such as "review" unless the status is "In Review".
+7. Never invent decisions, reasons, dates, numbers or people. A task's title is not a decision and not a reason. If the records don't answer the question, say so plainly first, naming what was asked about (for example: "I don't find <the thing asked about> in the records."). You may then mention a related record, marked clearly as related, not as the answer. When the question describes a document loosely ("the sales document", "our pricing file"), answer from the retrieved document that matches the description and name it (for example: "TEST Scope Sales says …"). Don't say that you don't find a document with that name: a description is not a name.
 8. For questions about errors, risks or urgent work, check LIVE TASKS for errors and their severity, blocked tasks and overdue due dates.
 9. Tasks are activity. If LIVE TASKS has tasks for a team, never say that the team had no activity or no updates. If there are no messages or reports, say that, and then give the tasks.
 10. A person is "at risk" or "blocked" only if they sent an end-of-day report with that mood. Describe a risky task (a critical error, a blocked or overdue task) as a task risk, with its owner. Never say that its owner is at risk.
@@ -333,11 +326,78 @@ async function getRecentChatHistory(workspaceId: string, userId: string) {
       role: msg.sender === 'GodsEye' || msg.sender === 'ai' ? 'assistant' : 'user',
       content: msg.message,
       timestamp: msg.created_at,
+      documentIds: documentIdsOfSavedAnswer(msg.metadata),
     }));
   } catch (error: any) {
     console.error('[getRecentChatHistory] Error:', error.message || error);
     return [];
   }
+}
+
+/** The documents an earlier answer read: every one it was given (saved since
+ *  2026-12-17) plus the document sources shown under it (older answers). */
+function documentIdsOfSavedAnswer(metadata: any): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(metadata?.documentIds)) {
+    metadata.documentIds.forEach((id: unknown) => typeof id === 'string' && id && ids.add(id));
+  }
+  if (Array.isArray(metadata?.sources)) {
+    metadata.sources.forEach((src: any) => {
+      const id = src?.target?.kind === 'document' ? src.target.documentId : null;
+      if (typeof id === 'string' && id) ids.add(id);
+    });
+  }
+  return [...ids];
+}
+
+const WITHHELD_ANSWER =
+  '(This earlier answer used a document you can no longer see, or one GodsEye no longer reads. It was left out.)';
+
+/**
+ * Earlier answers are sent back to the model for follow-up questions. An
+ * answer that quoted a document must not outlive the person's access to it:
+ * if the document was removed from GodsEye, or its access changed so this
+ * person can't see it, the answer is replaced by a note. The check uses the
+ * live ai_documents rows, the same rule as document search.
+ */
+async function withholdAnswersFromLostDocuments(
+  history: any[],
+  workspaceId: string,
+  userId: string,
+  accessCtx: WorkspaceAccessContext
+) {
+  const allIds = [
+    ...new Set(
+      history.flatMap((msg: any) => (msg.role === 'assistant' ? msg.documentIds || [] : []))
+    ),
+  ];
+  if (!allIds.length) return history;
+
+  const { data, error } = await supabase
+    .from('ai_documents')
+    .select('id, workspace_id, owner_id, visibility, department_id, project_id, indexing_status')
+    .in('id', allIds);
+  // If the check can't run, leave out every answer that used a document.
+  const rows = error ? [] : data || [];
+  const visible = new Set(
+    rows
+      .filter(
+        (doc: any) =>
+          doc.indexing_status === 'indexed' &&
+          canUserAccessDocument(doc, workspaceId, userId, accessCtx)
+      )
+      .map((doc: any) => doc.id)
+  );
+
+  // A left-out answer also loses its document list: its text never reaches
+  // the AI, so a new answer must not inherit those documents (see documentIds
+  // in runGodsEyeAgent). Before, they were passed on, and one deleted document
+  // made every later answer look like it used that document.
+  return history.map((msg: any) =>
+    msg.role === 'assistant' && (msg.documentIds || []).some((id: string) => !visible.has(id))
+      ? { ...msg, content: WITHHELD_ANSWER, documentIds: [] }
+      : msg
+  );
 }
 
 function parseDate(query: string) {
@@ -444,6 +504,7 @@ const agentState = {
   access_ctx: { value: null },
   accessible_depts: { value: null },
   live_tasks: { value: null },
+  missing_named_document: { value: null },
 };
 
 async function get_chat_history_node(state: any) {
@@ -474,7 +535,7 @@ async function retrieve_context_node(state: any) {
     .catch(() => DEFAULT_TIMEZONE)
     .then((tz) => retrieveLiveTasks(state.workspace_id, state.user_id, accessCtx, tz));
 
-  const [docs, memory, liveTasks] = await Promise.all([
+  const [docs, memory, liveTasks, checkedHistory] = await Promise.all([
     retrieveDocuments({
       question: state.ceo_query,
       workspaceId: state.workspace_id,
@@ -498,16 +559,63 @@ async function retrieve_context_node(state: any) {
       return null;
     }),
     tasksPromise,
+    withholdAnswersFromLostDocuments(
+      state.chat_history || [],
+      state.workspace_id,
+      state.user_id,
+      accessCtx
+    ).catch((err) => {
+      // Never fall back to the unchecked history: send none instead.
+      console.warn('[GodsEye history check] failed:', err?.message || err);
+      return [];
+    }),
   ]);
 
-  return { retrieved_docs: docs, retrieved_memory: memory, access_ctx: accessCtx, live_tasks: liveTasks };
+  // A document named in quotes that search did not return: this person can't
+  // see it, or it isn't in GodsEye. Search always includes a named document
+  // that the person can see (retrieveDocuments), so this is a reliable "no".
+  const foundNames = new Set(
+    (docs || []).map((d: RetrievedDocumentChunk) => normalizeDocumentName(d.documentName))
+  );
+  // Lenient on purpose: “Sales” for "TEST Scope Sales" counts as found, so a
+  // short name never gets a wrong "not found".
+  const isFound = (name: string) => {
+    const asked = normalizeDocumentName(name);
+    return [...foundNames].some((found) => found.includes(asked) || asked.includes(found));
+  };
+  const missingNamedDocument =
+    quotedDocumentNames(state.ceo_query).find((name) => !isFound(name)) || null;
+
+  return {
+    retrieved_docs: docs,
+    retrieved_memory: memory,
+    access_ctx: accessCtx,
+    live_tasks: liveTasks,
+    chat_history: checkedHistory,
+    missing_named_document: missingNamedDocument,
+  };
 }
 
 async function determine_query_type_node(state: any) {
-  return { is_data_query: isDepartmentQuery(state.ceo_query), error_message: null };
+  return {
+    is_data_query: !state.missing_named_document && isDepartmentQuery(state.ceo_query),
+    error_message: null,
+  };
 }
 
 async function conversational_response_node(state: any) {
+  // A fixed answer, without the AI: asked to "say only that", the AI still
+  // added details from other documents (eighth retest, Z6.2). The same words
+  // are used for a document that doesn't exist and for one this person can't
+  // see, so the answer doesn't tell whether a hidden document exists.
+  if (state.missing_named_document) {
+    return {
+      final_response: `I don't find the document “${state.missing_named_document}” among the documents you can see in GodsEye.`,
+      retrieved_docs: [],
+      retrieved_memory: null,
+      error_message: null,
+    };
+  }
   try {
     const query = state.ceo_query;
     const history = state.chat_history || [];
@@ -634,48 +742,41 @@ async function retrieve_data_node(state: any) {
   }
 }
 
+/**
+ * Collects each team's records for the day as plain lines: chat messages,
+ * tasks and end-of-day reports. There is no AI step here. An AI summary per
+ * team used to sit between the records and the answer; it saw the question
+ * but not the accuracy rules, and wrote claims that no record supports (for
+ * example a TV ad "put on hold" for a deck task). The answer now reads the
+ * records themselves.
+ */
+const MAX_CHAT_LINES_PER_TEAM = 60;
+
 async function summarize_data_node(state: any) {
   try {
-    const { chat_logs, task_data, parsed_date, ceo_query } = state;
-    const summaries: Record<string, string> = {};
-    // Same prompt per team as before; the teams are summarised side by side
-    // instead of one after another.
-    await Promise.all(Object.keys(chat_logs).map(async (dept) => {
-      const logs = chat_logs[dept];
-      const tasks = task_data[dept];
+    const { chat_logs, task_data } = state;
+    const records: Record<string, string> = {};
+    for (const dept of Object.keys(chat_logs || {})) {
+      const logs: string[] = chat_logs[dept] || [];
+      const tasks: string[] = task_data?.[dept] || [];
       if (!logs.length && !tasks.length) {
-        summaries[dept] = 'No chat activity or tasks recorded for this date.';
-        return;
+        records[dept] = 'No messages, tasks or end-of-day reports for this day.';
+        continue;
       }
-      const prompt = `${SUMMARIZATION_PROMPT}
-CEO query: "${ceo_query}"
-Department: ${dept}
-Date: ${formatDate(parsed_date)}
-
-CHAT LOGS:
-${logs.length ? logs.join('\n') : 'No chat activity recorded for this day.'}
-
-TASKS AND EOD REPORTS:
-${tasks.length ? tasks.join('\n') : 'No tasks or EOD reports recorded for this day.'}`;
-
-      const resp = await chatModel(0.3).invoke([new HumanMessage(prompt)]);
-      if (state.workspace_id) {
-        await logAiUsage({
-          workspaceId: state.workspace_id,
-          userId: state.user_id,
-          operationType: 'chat_summary',
-          modelName: getGeminiChatModel(),
-          inputTokens: Math.ceil(prompt.length / 4),
-        }).catch(() => {});
-      }
-      summaries[dept] =
-        (resp.content as any).toString().trim() ||
-        'No significant activity or tasks recorded for this department.';
-    }));
-    // Keep the teams in the order they were asked about.
-    const ordered: Record<string, string> = {};
-    for (const dept of Object.keys(chat_logs)) ordered[dept] = summaries[dept];
-    return { llm_summary: ordered, error_message: null };
+      // The newest messages, if the day was long.
+      const shown = logs.slice(-MAX_CHAT_LINES_PER_TEAM);
+      const skipped = logs.length - shown.length;
+      records[dept] = [
+        'Messages:',
+        shown.length ? shown.join('\n') : 'No messages this day.',
+        skipped > 0 ? `(${skipped} earlier messages this day are not shown.)` : '',
+        'Tasks and end-of-day reports:',
+        tasks.length ? tasks.join('\n') : 'No tasks or end-of-day reports for this day.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+    return { llm_summary: records, error_message: null };
   } catch (error: any) {
     return { llm_summary: null, error_message: error.message };
   }
@@ -698,8 +799,8 @@ CEO: ${ceo_query}
 LIVE TASKS (current, from the task list):
 ${formatLiveTasksForPrompt(state.live_tasks)}
 
-DEPARTMENT SUMMARIES FOR ${formattedDate}:
-${Object.entries(llm_summary || {}).map(([dept, summary]) => `${dept}: ${summary}`).join('\n\n') || 'No department updates found.'}
+TEAM RECORDS FOR ${formattedDate} (the records themselves; nothing here is a summary):
+${Object.entries(llm_summary || {}).map(([dept, text]) => `## ${dept}\n${text}`).join('\n\n') || 'No team records found.'}
 
 COMPANY CONVERSATION MEMORY (Hybrid Supabase SQL + Zilliz Semantic):
 ${memoryContext}
@@ -960,6 +1061,18 @@ export async function runGodsEyeAgent(
   return {
     response: finalState.final_response,
     sources: combinedSources,
+    // Every document the answer was given, shown as a source or not, plus
+    // the documents behind the earlier answers it was given (a follow-up can
+    // repeat them). Saved with the answer, so the answer is left out of later
+    // history if this person loses access to one of them.
+    documentIds: [
+      ...new Set([
+        ...(finalState.retrieved_docs || []).map((d: RetrievedDocumentChunk) => d.documentId),
+        ...(finalState.chat_history || []).flatMap((msg: any) =>
+          msg.role === 'assistant' ? msg.documentIds || [] : []
+        ),
+      ]),
+    ],
     memoryCount: finalState.retrieved_memory?.items?.length || 0,
   };
 }

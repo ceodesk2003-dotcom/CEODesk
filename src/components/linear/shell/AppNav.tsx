@@ -168,6 +168,25 @@ export default function AppNav({
         }}
       >
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+            <Box
+              component="img"
+              src="/ceodesk-logo.png"
+              alt=""
+              aria-hidden
+              sx={{ width: 26, height: 26, borderRadius: '7px', flexShrink: 0, display: 'block' }}
+            />
+            <Typography
+              sx={{
+                fontSize: t.typography.fontSize.regular,
+                fontWeight: t.typography.weights.medium,
+                letterSpacing: t.typography.tracking.regular,
+                color: t.colors.textPrimary,
+              }}
+            >
+              CEODesk
+            </Typography>
+          </Box>
           {onOpenPalette && (
             <Box component="button" type="button" onClick={onOpenPalette} sx={linkSx(false)}>
               Search
@@ -346,19 +365,28 @@ export default function AppNav({
         }}
       >
         {/* The page's own heading says where you are; the bar says which company. */}
-        <Typography
-          sx={{
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            fontSize: t.typography.fontSize.regular,
-            fontWeight: t.typography.weights.medium,
-            color: t.colors.textPrimary,
-          }}
-        >
-          {workspaceName}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+          <Box
+            component="img"
+            src="/ceodesk-logo.png"
+            alt=""
+            aria-hidden
+            sx={{ width: 26, height: 26, borderRadius: '7px', flexShrink: 0, display: 'block' }}
+          />
+          <Typography
+            sx={{
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: t.typography.fontSize.regular,
+              fontWeight: t.typography.weights.medium,
+              color: t.colors.textPrimary,
+            }}
+          >
+            {workspaceName}
+          </Typography>
+        </Box>
         <Dropdown>
           <MenuButton
             variant="plain"

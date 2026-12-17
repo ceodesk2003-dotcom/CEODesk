@@ -132,3 +132,31 @@ export function getFileTypeMeta(mimeType: string): { label: string } {
   if (mimeType.startsWith('image/')) return { label: 'Image' };
   return { label: 'File' };
 }
+
+const GODSEYE_READABLE_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'];
+const GODSEYE_READABLE_GOOGLE_TYPES = [
+  'application/vnd.google-apps.document',
+  'application/vnd.google-apps.spreadsheet',
+  'application/vnd.google-apps.presentation',
+];
+
+/**
+ * Whether GodsEye can read this kind of file: PDFs, Google Docs, Sheets and
+ * Slides, and text files. A link whose type Google didn't tell us
+ * (application/octet-stream) is let through; the server checks the bytes.
+ */
+export function godsEyeCanRead(mimeType: string, name: string): boolean {
+  const mime = (mimeType || '').toLowerCase();
+  if (mime === 'application/vnd.google-apps.folder') return false;
+  if (GODSEYE_READABLE_GOOGLE_TYPES.includes(mime)) return true;
+  const lower = (name || '').toLowerCase();
+  return (
+    mime.includes('pdf') ||
+    mime === 'application/octet-stream' ||
+    mime.startsWith('text/') ||
+    mime.includes('python') ||
+    mime.includes('markdown') ||
+    mime.includes('json') ||
+    GODSEYE_READABLE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  );
+}

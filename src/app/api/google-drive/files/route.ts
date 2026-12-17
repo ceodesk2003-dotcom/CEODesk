@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+// Google Drive connection is turned off (2026-12-17): folders are listed only when
+// anyone with the link can open them, and nothing is uploaded to or deleted from Drive.
 import {
-  createDriveSubfolder,
-  deleteDriveFile,
+  // createDriveSubfolder,
+  // deleteDriveFile,
   getAuthenticatedSupabaseUser,
-  getValidDriveTokenForUser,
-  listDriveFolderItems,
+  // getValidDriveTokenForUser,
+  // listDriveFolderItems,
   listPublicDriveFolderItems,
-  uploadFileToDriveFolder,
+  // uploadFileToDriveFolder,
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
 import { deleteDocumentVectors } from '../../../../lib/ai/zilliz';
@@ -26,28 +28,27 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Missing folderId' }, { status: 400 });
     }
 
-    let driveApiFiles: any[] = [];
-    let hasDriveAuth = false;
+    // let driveApiFiles: any[] = [];
+    // let hasDriveAuth = false;
+    //
+    // try {
+    //   const { accessToken } = await getValidDriveTokenForUser(user.id);
+    //   hasDriveAuth = true;
+    //   driveApiFiles = await listDriveFolderItems(accessToken, folderId);
+    // } catch {
+    //   // User may be in Link-Only mode or folder not created by this app (drive.file scope)
+    // }
+    //
+    // if (driveApiFiles.length > 0) {
+    //   return NextResponse.json({ files: driveApiFiles, source: 'drive_api', isRestricted: false });
+    // }
 
-    try {
-      const { accessToken } = await getValidDriveTokenForUser(user.id);
-      hasDriveAuth = true;
-      driveApiFiles = await listDriveFolderItems(accessToken, folderId);
-    } catch {
-      // User may be in Link-Only mode or folder not created by this app (drive.file scope)
-    }
-
-    if (driveApiFiles.length > 0) {
-      return NextResponse.json({ files: driveApiFiles, source: 'drive_api', isRestricted: false });
-    }
-
-    // Fallback: list public / Anyone-with-the-link folder contents via Google Drive embedded view
+    // List Anyone-with-the-link folder contents via Google Drive's embedded view.
     const publicResult = await listPublicDriveFolderItems(folderId);
     return NextResponse.json({
       files: publicResult.files,
       source: 'public_embed',
       isRestricted: publicResult.isRestricted,
-      hasDriveAuth,
     });
   } catch (err: any) {
     console.error('[google-drive/files GET] Error:', err);
@@ -58,56 +59,63 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const user = await getAuthenticatedSupabaseUser(request);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const { accessToken } = await getValidDriveTokenForUser(user.id);
-    const contentType = request.headers.get('content-type') || '';
-
-    // 1) Multipart file upload
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await request.formData();
-      const file = formData.get('file') as File | null;
-      const folderId = (formData.get('folderId') as string | null) || undefined;
-
-      if (!file) {
-        return NextResponse.json({ error: 'No file provided.' }, { status: 400 });
-      }
-
-      const bytes = await file.arrayBuffer();
-      const uploaded = await uploadFileToDriveFolder(accessToken, {
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        bytes,
-        parentFolderId: folderId,
-      });
-
-      return NextResponse.json({ file: uploaded });
-    }
-
-    // 2) Create subfolder
-    const body = await request.json();
-    const name = String(body.name || '').trim();
-    const parentFolderId = body.parentFolderId ? String(body.parentFolderId) : undefined;
-
-    if (!name) {
-      return NextResponse.json({ error: 'Folder name is required.' }, { status: 400 });
-    }
-
-    const folder = await createDriveSubfolder(accessToken, name, parentFolderId);
-    return NextResponse.json({ folder });
-  } catch (err: any) {
-    console.error('[google-drive/files POST] Error:', err);
-    return NextResponse.json(
-      { error: err?.message || 'Failed to create or upload in Google Drive.' },
-      { status: 500 }
-    );
-  }
+export async function POST() {
+  return NextResponse.json(
+    { error: 'Uploading to Google Drive is turned off. Add a Drive link in Docs instead.' },
+    { status: 410 }
+  );
 }
+
+// export async function POST(request: NextRequest) {
+//   try {
+//     const user = await getAuthenticatedSupabaseUser(request);
+//     if (!user) {
+//       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+//     }
+//
+//     const { accessToken } = await getValidDriveTokenForUser(user.id);
+//     const contentType = request.headers.get('content-type') || '';
+//
+//     // 1) Multipart file upload
+//     if (contentType.includes('multipart/form-data')) {
+//       const formData = await request.formData();
+//       const file = formData.get('file') as File | null;
+//       const folderId = (formData.get('folderId') as string | null) || undefined;
+//
+//       if (!file) {
+//         return NextResponse.json({ error: 'No file provided.' }, { status: 400 });
+//       }
+//
+//       const bytes = await file.arrayBuffer();
+//       const uploaded = await uploadFileToDriveFolder(accessToken, {
+//         fileName: file.name,
+//         mimeType: file.type || 'application/octet-stream',
+//         bytes,
+//         parentFolderId: folderId,
+//       });
+//
+//       return NextResponse.json({ file: uploaded });
+//     }
+//
+//     // 2) Create subfolder
+//     const body = await request.json();
+//     const name = String(body.name || '').trim();
+//     const parentFolderId = body.parentFolderId ? String(body.parentFolderId) : undefined;
+//
+//     if (!name) {
+//       return NextResponse.json({ error: 'Folder name is required.' }, { status: 400 });
+//     }
+//
+//     const folder = await createDriveSubfolder(accessToken, name, parentFolderId);
+//     return NextResponse.json({ folder });
+//   } catch (err: any) {
+//     console.error('[google-drive/files POST] Error:', err);
+//     return NextResponse.json(
+//       { error: err?.message || 'Failed to create or upload in Google Drive.' },
+//       { status: 500 }
+//     );
+//   }
+// }
 
 export async function DELETE(request: NextRequest) {
   try {
@@ -119,6 +127,15 @@ export async function DELETE(request: NextRequest) {
     const fileId = request.nextUrl.searchParams.get('fileId');
     const linkId = request.nextUrl.searchParams.get('linkId');
     const mode = request.nextUrl.searchParams.get('mode') || 'unlink';
+    if (linkId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(linkId)) {
+      return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
+    }
+    if (mode === 'delete' && !linkId) {
+      return NextResponse.json(
+        { error: 'Deleting files from Google Drive is turned off. Remove the link instead.' },
+        { status: 410 }
+      );
+    }
 
     let workspaceIdForCleanup: string | null = null;
     const candidateSourceRefs = new Set<string>();
@@ -152,8 +169,9 @@ export async function DELETE(request: NextRequest) {
       // If this link is a folder, collect its direct Drive children so any indexed files inside are also un-indexed
       if (linkRow.drive_folder_id) {
         try {
-          const { accessToken } = await getValidDriveTokenForUser(user.id);
-          const folderItems = await listDriveFolderItems(accessToken, linkRow.drive_folder_id);
+          // const { accessToken } = await getValidDriveTokenForUser(user.id);
+          // const folderItems = await listDriveFolderItems(accessToken, linkRow.drive_folder_id);
+          const { files: folderItems } = await listPublicDriveFolderItems(linkRow.drive_folder_id);
           for (const child of folderItems || []) {
             if (child?.id) candidateSourceRefs.add(child.id);
           }
@@ -179,9 +197,13 @@ export async function DELETE(request: NextRequest) {
           .from('ai_documents')
           .select('id, workspace_id')
           .in('source_ref', refs);
-        if (workspaceIdForCleanup) {
-          // The link's owner removed it: clear its index in that workspace.
-          docQuery = docQuery.eq('workspace_id', workspaceIdForCleanup);
+        if (workspaceIdForCleanup && linkId) {
+          // The link's owner removed it: clear GodsEye's copy of this link (keyed by
+          // the link id) and older copies keyed by the file id that are theirs.
+          // Another person's link to the same file keeps its own copy.
+          docQuery = docQuery
+            .eq('workspace_id', workspaceIdForCleanup)
+            .or(`source_ref.eq.${linkId},owner_id.eq.${user.id}`);
         } else {
           // No link named: only the caller's own indexed copies, never other people's or workspaces'.
           docQuery = docQuery.eq('owner_id', user.id);
@@ -201,10 +223,11 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    if (mode === 'delete' && fileId) {
-      const { accessToken } = await getValidDriveTokenForUser(user.id);
-      await deleteDriveFile(accessToken, fileId);
-    }
+    // Deleting the file itself from Google Drive is turned off with the Drive connection.
+    // if (mode === 'delete' && fileId) {
+    //   const { accessToken } = await getValidDriveTokenForUser(user.id);
+    //   await deleteDriveFile(accessToken, fileId);
+    // }
 
     return NextResponse.json({ ok: true, unindexedCount });
   } catch (err: any) {

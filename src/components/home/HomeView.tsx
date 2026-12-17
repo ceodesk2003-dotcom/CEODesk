@@ -5,7 +5,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { buildHome, HomeItem, HomeRole, type BriefingSource } from '../../lib/home/selectors';
+import { buildHome, HomeItem, HomeRole, type BriefingSource, type BriefingSegment } from '../../lib/home/selectors';
+import { SETUP_STEPS, newestOtherMember, type SetupStep } from '../../lib/home/setup';
 import Section from '../ui/Section';
 import Row from '../ui/Row';
 import { PersonChip } from '../ui/People';
@@ -36,6 +37,10 @@ export default function HomeView({
   teamIds,
   ledTeamIds,
   canUseGodsEye,
+  setup,
+  setupLoading = false,
+  onCreateTeam,
+  onAddTask,
   onOpenIssue,
   onOpenView,
   onOpenReport,
@@ -51,6 +56,12 @@ export default function HomeView({
   teamIds: string[];
   ledTeamIds: string[];
   canUseGodsEye: boolean;
+  /** The new workspace's next first step, for the people who run it; null once set up. */
+  setup: Exclude<SetupStep, 'done'> | null;
+  /** The workspace's first steps aren't known yet: show nothing below the greeting rather than guess. */
+  setupLoading?: boolean;
+  onCreateTeam: () => void;
+  onAddTask: () => void;
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
   /** Opens the Reports page at this report and points it out. */
@@ -108,6 +119,114 @@ export default function HomeView({
   useEffect(() => {
     if (daily.status === 'ready' && !daily.briefing) setRevealed(true);
   }, [daily.status, daily.briefing]);
+
+  // --- The guide: what to do next, written out like the briefing -------------
+  // Fixed sentences, not AI: one step at a time, with one button that appears
+  // once the sentence is written. A new workspace gets its first steps; later,
+  // on a day without a briefing, it asks for the daily report.
+  const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || 'your workspace';
+  type Guide = { key: string; segments: BriefingSegment[]; action: string; run: () => void; step?: number };
+  const guide: Guide | null = useMemo(() => {
+    const seg = (text: string, bright = false): BriefingSegment => (bright ? { text, bright } : { text });
+    const step = setup ? SETUP_STEPS.indexOf(setup) + 1 : undefined;
+    if (setup === 'invite' && onInvite) {
+      return {
+        key: 'invite',
+        step,
+        segments: [
+          seg(`Welcome to ${workspaceName}. It’s only you here for now, so I’ve kept things simple. `),
+          seg('Invite the first person', true),
+          seg(', and I’ll open the rest as your team arrives.'),
+        ],
+        action: 'Invite your team',
+        run: onInvite,
+      };
+    }
+    if (setup === 'team') {
+      const joined = newestOtherMember(members, uid);
+      const joinedName = String(joined?.firstname || joined?.name || '').trim().split(/\s+/)[0];
+      return {
+        key: joined ? 'team-joined' : 'team-waiting',
+        step,
+        segments: joined
+          ? [seg(`${joinedName || 'Someone'} has joined. Next, `), seg('create a team', true), seg(', so people and their work have a home.')]
+          : [
+              seg('Your invite is on its way. While you wait, '),
+              seg('create your first team', true),
+              seg(', so people and their work have a home when they arrive.'),
+            ],
+        action: 'Create a team',
+        run: onCreateTeam,
+      };
+    }
+    if (setup === 'task') {
+      const team = departments[0]?.name;
+      return {
+        key: 'task',
+        step,
+        segments: [
+          seg(team ? `${team} is ready. Now ` : 'Your team is ready. Now '),
+          seg('add the first task', true),
+          seg(' and give it an owner. Everyone will see what’s theirs, right here.'),
+        ],
+        action: 'Add a task',
+        run: onAddTask,
+      };
+    }
+    if (setupLoading) return null;
+    if (setup || daily.status !== 'ready' || briefing || reportStatus !== 'ready') return null;
+    // Set up, and no briefing today: the daily report is what fills this page.
+    if (role === 'manager') {
+      if (reports.length > 0) return null;
+      return {
+        key: 'report-first',
+        segments: [
+          seg('You’re set. Each evening, people send a two-minute report. The next morning, '),
+          seg('I’ll turn those reports into your briefing', true),
+          seg(', right here.'),
+        ],
+        action: 'Write today’s report',
+        run: () => onOpenView('eod'),
+      };
+    }
+    if (reports.some((r: any) => r.user_id === uid)) return null;
+    return {
+      key: 'report',
+      segments: [
+        seg('Before you finish today, '),
+        seg('send a two-minute report', true),
+        seg('. It’s how your team knows where things stand, and how I write tomorrow’s briefing.'),
+      ],
+      action: 'Write today’s report',
+      run: () => onOpenView('eod'),
+    };
+  }, [setup, setupLoading, onInvite, onCreateTeam, onAddTask, onOpenView, workspaceName, members, uid, departments, daily.status, briefing, reportStatus, role, reports]);
+
+  // Each message is written out once; after that it's simply there.
+  const guideTypedKey = guide ? `ceodesk:guide-typed:${uid || 'anon'}:${workspaceId || ''}:${guide.key}` : null;
+  const guideAnimate = useMemo(() => {
+    if (!guideTypedKey) return false;
+    try {
+      return window.localStorage.getItem(guideTypedKey) !== '1';
+    } catch {
+      return true;
+    }
+  }, [guideTypedKey]);
+  const [guideDoneKey, setGuideDoneKey] = useState<string | null>(null);
+  const guideDone = Boolean(guide && guideDoneKey === guide.key);
+  const finishGuide = () => {
+    if (!guide || !guideTypedKey) return;
+    setGuideDoneKey(guide.key);
+    try {
+      window.localStorage.setItem(guideTypedKey, '1');
+    } catch {
+      // storage blocked: it's written out again next time
+    }
+  };
+  // While there's a step to take, the rest waits for it; empty lists don't show at all.
+  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && home.planned.length === 0;
+  const showLists = !setup && !setupLoading && !(guide && listsReady && listsEmpty);
+  const shown = guide ? guideDone : revealed;
 
   // --- Panels and GodsEye ---------------------------------------------------
   const [openReport, setOpenReport] = useState<any | null>(null);
@@ -196,8 +315,42 @@ export default function HomeView({
           Hi {firstName},
         </Typography>
 
-        {daily.status === 'loading' && <BriefingSkeleton />}
-        {briefing && (
+        {!guide && !setup && !setupLoading && daily.status === 'loading' && <BriefingSkeleton />}
+        {guide && (
+          <>
+            <Briefing
+              key={guide.key}
+              text={guide.segments.map((g) => g.text).join('')}
+              segments={guide.segments}
+              animate={guideAnimate}
+              onDone={finishGuide}
+            />
+            <Box
+              aria-hidden={!guideDone}
+              inert={!guideDone || undefined}
+              sx={{
+                mt: 5,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 2.5,
+                opacity: guideDone ? 1 : 0,
+                transform: guideDone ? 'none' : 'translateY(6px)',
+                transition: guideAnimate ? 'opacity 500ms cubic-bezier(0.23, 1, 0.32, 1), transform 500ms cubic-bezier(0.23, 1, 0.32, 1)' : 'none',
+                '@media (prefers-reduced-motion: reduce)': { transform: 'none', transition: 'opacity 200ms ease' },
+              }}
+            >
+              <Button onClick={guide.run} sx={primaryButtonSx}>
+                {guide.action}
+              </Button>
+              {guide.step && (
+                <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
+                  Step {guide.step} of {SETUP_STEPS.length}
+                </Typography>
+              )}
+            </Box>
+          </>
+        )}
+        {!guide && !setupLoading && briefing && (
           <Briefing
             text={briefing.text}
             segments={briefing.segments}
@@ -210,35 +363,26 @@ export default function HomeView({
           />
         )}
 
-        {canUseGodsEye && (
-          <Box sx={fade(revealed)} aria-hidden={!revealed}>
-            <AskGodsEye workspaceId={workspaceId} ready={revealed} suggestions={askSuggestions} onContinue={() => onOpenView('godseye')} issues={issues} onOpenIssue={onOpenIssue} />
+        {canUseGodsEye && !setup && !setupLoading && (
+          <Box sx={fade(shown)} aria-hidden={!shown}>
+            <AskGodsEye workspaceId={workspaceId} ready={shown} suggestions={askSuggestions} onContinue={() => onOpenView('godseye')} issues={issues} onOpenIssue={onOpenIssue} />
           </Box>
         )}
 
-        <Box aria-hidden={!revealed} sx={{ maxWidth: 680 }}>
-          {revealed && !listsReady && <Box sx={{ mt: 6 }}><RowListSkeleton rows={3} avatar={false} /></Box>}
-          {onInvite && members.length <= 1 && (
-            <Box sx={{ mt: 6, ...fade(revealed, 0) }}>
-              <Typography sx={{ fontSize: t.typography.fontSize.body, lineHeight: 1.6, letterSpacing: t.typography.tracking.body, color: t.colors.textSecondary }}>
-                You’re the only one here. This page fills up once your team joins and starts sharing what they did.
-              </Typography>
-              <TextButton onClick={onInvite} sx={{ mt: 1, ml: -1, color: t.colors.textPrimary }}>
-                Invite your team
-              </TextButton>
-            </Box>
-          )}
-          <Box sx={{ ...fade(revealed && listsReady, 0), display: listsReady ? 'block' : 'none' }}>
+        {showLists && (
+        <Box aria-hidden={!shown} sx={{ maxWidth: 680 }}>
+          {shown && !listsReady && <Box sx={{ mt: 6 }}><RowListSkeleton rows={3} avatar={false} /></Box>}
+          <Box sx={{ ...fade(shown && listsReady, 0), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-yesterday" label={home.lastDayLabel}>
               {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
             </Section>
           </Box>
-          <Box sx={{ ...fade(revealed && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
+          <Box sx={{ ...fade(shown && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-needs" label="Needs you">
               {list(home.needs, { label: (n) => `and ${n} more waiting`, view: 'issues' }, 'Nothing needs you right now.')}
             </Section>
           </Box>
-          <Box sx={{ ...fade(revealed && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
+          <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-today" label="Today">
               {list(
                 home.planned,
@@ -257,6 +401,7 @@ export default function HomeView({
             </Box>
           )}
         </Box>
+        )}
       </Box>
 
       <SidePanel

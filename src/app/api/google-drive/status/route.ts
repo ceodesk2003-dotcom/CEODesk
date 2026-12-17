@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+// Google Drive connection is turned off (2026-12-17): this route lists and saves
+// Drive links only. It no longer reads or returns anyone's Google token.
 import {
   getAuthenticatedSupabaseUser,
-  getValidDriveTokenForUser,
+  // getValidDriveTokenForUser,
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
 import {
@@ -18,7 +20,12 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /** GodsEye keeps its own copy of a document's scope; keep it in step with the link. */
 async function syncIndexedDocumentScope(link: any) {
   if (!link?.id || !link.workspace_id) return;
-  const refs = [link.id, link.drive_file_id].filter(Boolean);
+  // GodsEye's copy is keyed by the link's id. Older copies were keyed by the
+  // Drive file id: only this link owner's copy, so changing one person's link
+  // never rescopes another person's link to the same file.
+  const match = link.drive_file_id && link.user_id
+    ? `source_ref.eq.${link.id},and(source_ref.eq.${link.drive_file_id},owner_id.eq.${link.user_id})`
+    : `source_ref.eq.${link.id}`;
   const { error } = await supabaseAdmin
     .from('ai_documents')
     .update({
@@ -27,7 +34,7 @@ async function syncIndexedDocumentScope(link: any) {
       project_id: link.project_id || null,
     })
     .eq('workspace_id', link.workspace_id)
-    .in('source_ref', refs);
+    .or(match);
   if (error) console.warn('[google-drive/status] AI scope sync warning:', error.message);
 }
 
@@ -47,18 +54,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'You are not a member of this workspace.' }, { status: 403 });
     }
 
-    let connected = false;
-    let googleEmail: string | null = null;
-    let accessToken: string | null = null;
-
-    try {
-      const valid = await getValidDriveTokenForUser(user.id);
-      connected = true;
-      googleEmail = valid.connection.google_email;
-      accessToken = valid.accessToken;
-    } catch {
-      connected = false;
-    }
+    const connected = false;
+    const googleEmail: string | null = null;
+    const accessToken: string | null = null;
+    // try {
+    //   const valid = await getValidDriveTokenForUser(user.id);
+    //   connected = true;
+    //   googleEmail = valid.connection.google_email;
+    //   accessToken = valid.accessToken;
+    // } catch {
+    //   connected = false;
+    // }
 
     const { data: links, error: linksError } = await supabaseAdmin
       .from('google_drive_links')
@@ -182,19 +188,41 @@ export async function POST(request: NextRequest) {
         uploader_name: uploaderName,
       };
 
-      const { data: existing } = await supabaseAdmin
+      // The same Drive file may already be linked here, by you or by others.
+      const { data: sameFile } = await supabaseAdmin
         .from('google_drive_links')
         .select('*')
         .eq('workspace_id', workspaceId)
-        .eq(isFolder ? 'drive_folder_id' : 'drive_file_id', item.id)
-        .maybeSingle();
+        .eq(isFolder ? 'drive_folder_id' : 'drive_file_id', item.id);
+      const rows = sameFile || [];
+      const existing = rows.find((r: any) => r.user_id === user.id);
+      // Someone else's link is never changed from here (not even by a manager;
+      // they use Access, for links they can see). If you can see it, it's
+      // already in your Docs; if you can't (their private or team link), you
+      // get your own link with your own scope, and nothing about theirs leaks.
+      const visibleOther = existing
+        ? null
+        : rows.find(
+            (r: any) =>
+              canUserAccessDocument(
+                {
+                  workspace_id: r.workspace_id,
+                  owner_id: r.user_id,
+                  visibility: r.visibility || 'company',
+                  department_id: r.department_id || null,
+                  project_id: r.project_id || null,
+                },
+                workspaceId,
+                user.id,
+                ctx
+              )
+          );
+      if (visibleOther) {
+        saved.push({ ...visibleOther, already_added: true });
+        continue;
+      }
 
       if (existing) {
-        // Someone else's link stays as they set it; only they or a manager can change it.
-        if (existing.user_id !== user.id && !ctx.isCeo) {
-          saved.push(existing);
-          continue;
-        }
         const { data: updated } = await supabaseAdmin
           .from('google_drive_links')
           .update({
@@ -286,6 +314,23 @@ export async function PATCH(request: NextRequest) {
     }
 
     const ctx = await getUserWorkspaceAccessContext(String(link.workspace_id), user.id);
+    const canSee = canUserAccessDocument(
+      {
+        workspace_id: String(link.workspace_id),
+        owner_id: link.user_id,
+        visibility: link.visibility || 'company',
+        department_id: link.department_id || null,
+        project_id: link.project_id || null,
+      },
+      String(link.workspace_id),
+      user.id,
+      ctx
+    );
+    // A link you can't see is "not found" (so someone's private link stays hidden).
+    if (!canSee) {
+      return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
+    }
+    // The owner, or a manager for a link they can see.
     if (!ctx.isMember || (link.user_id !== user.id && !ctx.isCeo)) {
       return NextResponse.json(
         { error: 'Only the person who added this document can change it.' },
@@ -335,12 +380,17 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    await supabaseAdmin
-      .from('google_drive_connections')
-      .delete()
-      .eq('user_id', user.id);
-
-    return NextResponse.json({ disconnected: true });
+    // Connecting Google Drive is turned off, so there is nothing to disconnect.
+    // await supabaseAdmin
+    //   .from('google_drive_connections')
+    //   .delete()
+    //   .eq('user_id', user.id);
+    //
+    // return NextResponse.json({ disconnected: true });
+    return NextResponse.json(
+      { error: 'Google Drive connection is turned off.' },
+      { status: 410 }
+    );
   } catch (err: any) {
     console.error('[google-drive/status DELETE] Error:', err);
     return NextResponse.json(

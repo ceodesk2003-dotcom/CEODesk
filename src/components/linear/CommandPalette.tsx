@@ -27,6 +27,8 @@ type Command = {
  *   ⌘P Projects · ⌘J Reports · ⌘D Docs
  *   (Ctrl instead of ⌘ on Windows and Linux.)
  */
+const NO_HIDDEN: string[] = [];
+
 export default function CommandPalette({
   open,
   onClose,
@@ -37,6 +39,7 @@ export default function CommandPalette({
   onAskGodsEye,
   onSwitchWorkspace,
   onOpenShortcuts,
+  hidden = NO_HIDDEN,
 }: {
   open: boolean;
   onClose: (shouldOpen?: boolean) => void;
@@ -47,17 +50,20 @@ export default function CommandPalette({
   onAskGodsEye?: () => void;
   onSwitchWorkspace?: () => void;
   onOpenShortcuts?: () => void;
+  /** Places that aren't open yet (a new workspace's first steps): not listed, and their keys do nothing. */
+  hidden?: string[];
 }) {
   const { capabilities } = useAuth();
   const [search, setSearch] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const canCreate = Boolean(capabilities?.canCreateIssue);
-  const runsTeams = Boolean(capabilities?.isManager || capabilities?.isLead);
-  const canGodsEye = Boolean(capabilities?.canUseGodsEye);
+  const canCreate = Boolean(capabilities?.canCreateIssue) && !hidden.includes('issues');
+  const runsTeams = Boolean(capabilities?.isManager || capabilities?.isLead) && !hidden.includes('projects');
+  const canGodsEye = Boolean(capabilities?.canUseGodsEye) && !hidden.includes('godseye');
 
   useEffect(() => {
     const go = (view: string) => {
+      if (hidden.includes(view)) return;
       onClose(false);
       onSelectView(view);
     };
@@ -92,6 +98,14 @@ export default function CommandPalette({
         // typing, or a dialog or panel is open, leave the keys alone: ⌘B/I/U
         // stay bold/italic/underline and no draft is thrown away.
         if (editable || isOverlayOpen()) return;
+        const key0 = e.key.toLowerCase();
+        // A place that isn't open yet: the key does nothing (not the browser's
+        // own action either, such as ⌘P print or ⌘J downloads).
+        const lockedFor: Record<string, string> = { g: 'teams', j: 'eod', e: 'godseye', i: 'issues', a: 'issues', b: 'issues', p: 'projects', u: 'notifications' };
+        if (lockedFor[key0] && hidden.includes(lockedFor[key0])) {
+          e.preventDefault();
+          return;
+        }
         if (key === 'b' && canCreate && onTriggerReportBug) {
           e.preventDefault();
           onTriggerReportBug();
@@ -129,7 +143,7 @@ export default function CommandPalette({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenShortcuts, canCreate, runsTeams, canGodsEye]);
+  }, [open, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenShortcuts, canCreate, runsTeams, canGodsEye, hidden]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -165,8 +179,8 @@ export default function CommandPalette({
       { id: 'switch', label: 'Switch workspace', run: action(onSwitchWorkspace), show: Boolean(onSwitchWorkspace) },
       { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: action(onOpenShortcuts), show: Boolean(onOpenShortcuts) },
     ];
-    return list.filter((c) => c.show !== false);
-  }, [onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, onOpenShortcuts]);
+    return list.filter((c) => c.show !== false && !hidden.includes(c.id));
+  }, [hidden, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, onOpenShortcuts]);
 
   const filtered = commands.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
 

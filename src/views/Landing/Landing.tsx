@@ -347,7 +347,10 @@ export default function Landing() {
   return (
     <div className={styles.root}>
       <nav className={styles.nav} aria-label="Main">
-        <span className={styles.brand}>CEODesk</span>
+        <span className={styles.brand}>
+          <img src="/ceodesk-logo.png" alt="" aria-hidden className={styles.brandLogo} />
+          CEODesk
+        </span>
         <button type="button" className={styles.navLink} onClick={signIn}>
           Sign in
         </button>

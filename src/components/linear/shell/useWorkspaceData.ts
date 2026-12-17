@@ -32,11 +32,14 @@ export function useWorkspaceData(workspaceId: string | undefined) {
   // False while the list still comes from the saved copy; true once the live list arrives.
   const [issuesFresh, setIssuesFresh] = useState(false);
   const [invitations, setInvitations] = useState<any[]>([]);
+  // The live invitation list has arrived (the saved copy doesn't count).
+  const [invitationsFresh, setInvitationsFresh] = useState(false);
 
   useEffect(() => {
     if (!workspaceId) return;
     let current = true;
     setIssuesFresh(false);
+    setInvitationsFresh(false);
     const cached = getWorkspaceCache(workspaceId);
 
     if (cached.departments && cached.departments.length > 0) {
@@ -104,6 +107,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
       const list = invs || [];
       setWorkspaceCacheField(workspaceId, 'invitations', list);
       setInvitations(list);
+      setInvitationsFresh(true);
     });
 
     return () => {
@@ -148,6 +152,7 @@ export function useWorkspaceData(workspaceId: string | undefined) {
     loadingIssues,
     issuesFresh,
     invitations,
+    invitationsFresh,
     removeIssue,
     refreshMembers,
   };

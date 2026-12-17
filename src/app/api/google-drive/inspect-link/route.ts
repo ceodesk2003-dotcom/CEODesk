@@ -19,8 +19,10 @@ function parseGoogleDriveUrl(rawUrl: string): ParsedDriveUrl | null {
     return null;
   }
 
+  // Only real Google addresses over https (not, say, evilgoogle.com): the
+  // pasted address may be kept as the one that opens the file.
   const host = parsed.hostname.toLowerCase();
-  if (!host.endsWith('google.com')) {
+  if (parsed.protocol !== 'https:' || (host !== 'google.com' && !host.endsWith('.google.com'))) {
     return null;
   }
 
@@ -98,6 +100,19 @@ function parseGoogleDriveUrl(rawUrl: string): ParsedDriveUrl | null {
   }
 
   return null;
+}
+
+/**
+ * The address that opens this item, from its real type. A file stored in Drive
+ * (a PDF, a .md, a .docx) only opens at drive.google.com/file/d/…; the
+ * docs.google.com address works for native Google Docs, Sheets and Slides only.
+ */
+function openUrlFor(driveId: string, isFolder: boolean, mimeType: string): string {
+  if (isFolder) return `https://drive.google.com/drive/folders/${driveId}`;
+  if (mimeType === 'application/vnd.google-apps.document') return `https://docs.google.com/document/d/${driveId}/edit`;
+  if (mimeType === 'application/vnd.google-apps.spreadsheet') return `https://docs.google.com/spreadsheets/d/${driveId}/edit`;
+  if (mimeType === 'application/vnd.google-apps.presentation') return `https://docs.google.com/presentation/d/${driveId}/edit`;
+  return `https://drive.google.com/file/d/${driveId}/view`;
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -320,7 +335,11 @@ export async function POST(request: NextRequest) {
       driveId: parsed.driveId,
       isFolder: parsed.isFolder,
       mimeType: (apiMeta && apiMeta.mimeType) || parsed.mimeType,
-      webViewLink: parsed.canonicalUrl,
+      // Google told us the real type: build the address that opens it. Otherwise
+      // keep the address that was pasted, which is known to open for its owner.
+      webViewLink: apiMeta?.mimeType
+        ? openUrlFor(parsed.driveId, parsed.isFolder, apiMeta.mimeType)
+        : rawUrl,
       isPublic: meta.isPublic,
       title: meta.title || fallbackTitle,
       reason: ('reason' in meta ? meta.reason : null) || null,

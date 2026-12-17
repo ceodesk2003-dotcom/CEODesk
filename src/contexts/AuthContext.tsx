@@ -13,6 +13,9 @@ import { resolveWorkspaceRole, getWorkspaceAccess, isWorkspaceOwner } from '../l
 import { resolveTimeZone } from '../lib/dates';
 import { clearSessionCache } from '../lib/sessionCache';
 
+/** setActiveWorkspace's error code when the workspace is gone or not the person's. */
+export const WORKSPACE_GONE = 'WORKSPACE_GONE';
+
 // Create the auth context
 const AuthContext = createContext<any>({});
 
@@ -194,6 +197,16 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
     try {
       if (!workspaceId) return;
       const workspaceDetails = await getWorkspaceDetails(workspaceId);
+      if (!workspaceDetails) {
+        // The workspace was deleted, or this person isn't in it (an old link or
+        // tab). Forget it, so the app doesn't keep trying to open it.
+        if (typeof window !== 'undefined' && window.sessionStorage.getItem('lastWorkspaceId') === String(workspaceId)) {
+          window.sessionStorage.removeItem('lastWorkspaceId');
+        }
+        const gone: any = new Error('This workspace no longer exists, or you’re not a member of it.');
+        gone.code = WORKSPACE_GONE;
+        throw gone;
+      }
       setCurrentWorkspace(workspaceDetails);
       if (typeof window !== 'undefined') {
         window.sessionStorage.setItem('lastWorkspaceId', String(workspaceId));
@@ -229,8 +242,10 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
       }
       
       return workspaceDetails;
-    } catch (error) {
-      console.error('Error setting active workspace:', error);
+    } catch (error: any) {
+      if (error?.code !== WORKSPACE_GONE) {
+        console.error('Error setting active workspace:', error?.message || error?.code || error);
+      }
       throw error;
     }
   };

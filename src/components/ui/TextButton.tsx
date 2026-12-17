@@ -26,7 +26,15 @@ type TextButtonProps = {
 
 // Joy passes `ownerState` when this is used as a slot (e.g. a MenuButton root); keep it off the DOM.
 const TextButton = React.forwardRef<HTMLElement, TextButtonProps>(function TextButton(
-  { children, onClick, href, sx, ownerState: _ownerState, ...rest }: TextButtonProps & { ownerState?: unknown },
+  {
+    children,
+    onClick,
+    href,
+    sx,
+    ownerState: _ownerState,
+    component: _component,
+    ...rest
+  }: TextButtonProps & { ownerState?: unknown; component?: unknown },
   ref
 ) {
   const r = rest as any;
@@ -52,12 +60,14 @@ const TextButton = React.forwardRef<HTMLElement, TextButtonProps>(function TextB
       };
   return (
     <Box
+      {...rest}
+      // After the spread: a wrapper (Joy's Tooltip passes component={undefined})
+      // must never turn the link or button into a plain div.
       ref={ref as any}
       component={href ? 'a' : 'button'}
-      type={href ? undefined : 'button'}
+      type={href ? undefined : r.type || 'button'}
       href={href}
       onClick={onClick}
-      {...rest}
       sx={{
         display: 'inline-flex',
         alignItems: 'center',
