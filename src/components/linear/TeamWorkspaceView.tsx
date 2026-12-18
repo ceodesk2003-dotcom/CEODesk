@@ -2,6 +2,7 @@
 
 
 import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
+import { workspacePosition } from '../../lib/people';
 import React, { useState, useMemo } from 'react';
 import { Box, Typography, Button, Modal, ModalDialog, Input } from '@mui/joy';
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
@@ -20,9 +21,10 @@ import IssuesWorkspace from './IssuesWorkspace';
 import EodReportsView from './EodReportsView';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
+import DocsTab from './DocsTab';
 
-/** A team has the same four parts as a project. */
-export type TeamTab = 'tasks' | 'channel' | 'reports' | 'people';
+/** A team has the same parts as a project. */
+export type TeamTab = 'tasks' | 'channel' | 'docs' | 'reports' | 'people';
 
 interface TeamWorkspaceViewProps {
   department: any;
@@ -251,12 +253,13 @@ export default function TeamWorkspaceView({
   const TABS: { id: TeamTab; label: string }[] = [
     { id: 'tasks', label: 'Tasks' },
     { id: 'channel', label: 'Channel' },
+    { id: 'docs', label: 'Docs' },
     { id: 'reports', label: 'Reports' },
     { id: 'people', label: 'People' },
   ];
 
   // Their place in the workspace, beside their place in this team.
-  const workspaceRole = (m: any) => (m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Admin' : null);
+  const workspaceRole = (m: any) => workspacePosition(m, currentWorkspace as any);
 
   return (
     <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -399,6 +402,8 @@ export default function TeamWorkspaceView({
               members={teamMembers.length > 0 ? teamMembers : members}
               onIssueDeleted={onIssueDeleted}
             />
+          ) : activeTab === 'docs' ? (
+            <DocsTab scope={{ teamId: department.id }} name={department.name} departments={departments} projects={projects} members={members} />
           ) : (
             /* People */
             <Box sx={{ maxWidth: 820 }}>
@@ -455,12 +460,11 @@ export default function TeamWorkspaceView({
                           {m.uid === currentUid && (
                             <Box component="span" sx={{ color: t.colors.textTertiary }}> (you)</Box>
                           )}
-                          <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: isLeadHere ? t.colors.textSecondary : t.colors.textTertiary }}>
-                            {isLeadHere ? 'Team lead' : 'Member'}
+                          <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: isLeadHere || role ? t.colors.textSecondary : t.colors.textTertiary }}>
+                            {[isLeadHere && 'Team lead', role].filter(Boolean).join(', ') || 'Member'}
                           </Box>
                         </Typography>
                         <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, lineHeight: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                          {role && <span>{role}</span>}
                           {title && ![role, 'team lead', 'member'].some((w) => w && title.trim().toLowerCase() === w.toLowerCase()) && <span>{title}</span>}
                           <span>{open === 0 ? 'No open tasks' : `${open} open ${open === 1 ? 'task' : 'tasks'}`}</span>
                         </Box>

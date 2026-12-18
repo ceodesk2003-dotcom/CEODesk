@@ -34,6 +34,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { MessageThreadSkeleton } from './ShimmerSkeleton';
 import { useLinkedDocs } from '../../lib/linkedDocs';
+import MentionedIn from './MentionedIn';
 import { getWorkspaceCache } from '../../lib/sessionCache';
 import {
   MentionAutocompletePopover,
@@ -801,6 +802,21 @@ export default function IssueDetailDrawer({
               </Box>
             </Box>
           )}
+
+          <MentionedIn
+            issueId={issue.id}
+            texts={[issue.description || '', ...comments.map((c) => c.body || '')]}
+            docs={mentionDocs}
+            members={members}
+            departments={departments}
+            projects={projects}
+            onLeave={(then) => {
+              handleClose();
+              // Another task opens once this one has finished closing (200 ms),
+              // so the close can't shut the task that replaces it.
+              if (then) setTimeout(then, 220);
+            }}
+          />
 
           {/* Discussion */}
           <Box component="section" aria-label="Discussion" sx={{ mt: 6 }}>

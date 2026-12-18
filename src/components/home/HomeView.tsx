@@ -15,6 +15,7 @@ import TextButton from '../ui/TextButton';
 import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
 import AskGodsEye from './AskGodsEye';
+import HomeSearch from './HomeSearch';
 import { askSuggestionsFor } from '../../lib/home/askSuggestions';
 import { useHomeReports } from './useHomeReports';
 import { useDailyBriefing } from './useDailyBriefing';
@@ -45,6 +46,8 @@ export default function HomeView({
   onOpenView,
   onOpenReport,
   onInvite,
+  searchOpen = false,
+  onOpenSearch,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -68,6 +71,10 @@ export default function HomeView({
   onOpenReport: (report: { id: string; date: string; userId?: string | null; departmentId?: string | null; projectIds?: string[] }) => void;
   /** Opens the invite form; given only to people who may invite. */
   onInvite?: () => void;
+  /** The search is open (the examples wait meanwhile). */
+  searchOpen?: boolean;
+  /** Opens search; without it Home shows no search line. */
+  onOpenSearch?: () => void;
 }) {
   const { currentWorkspace, currentUser, timeZone } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
@@ -314,6 +321,8 @@ export default function HomeView({
         >
           Hi {firstName},
         </Typography>
+
+        {onOpenSearch && <HomeSearch paused={searchOpen} onOpen={onOpenSearch} />}
 
         {!guide && !setup && !setupLoading && daily.status === 'loading' && <BriefingSkeleton />}
         {guide && (

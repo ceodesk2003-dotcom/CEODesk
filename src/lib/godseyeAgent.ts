@@ -18,8 +18,18 @@ import {
   HybridMemoryResult,
 } from './ai/retrieveMemory';
 import { logAiUsage } from './ai/memoryWorker';
-import { DEFAULT_TIMEZONE, formatTimestampInTimezone, getUserTimezone } from './ai/timezone';
+import { DEFAULT_TIMEZONE, formatTimestampInTimezone, getUserTimezone, resolveRelativeDateRange, type ResolvedDateRange } from './ai/timezone';
 import { dateInTimeZone, isOnLocalDate } from './dates';
+import { plainDates } from './plainDates';
+import {
+  ensurePersonWork,
+  formatPersonWorkForPrompt,
+  keepAskedPerson,
+  loadPersonWork,
+  loadWorkspacePeople,
+  personNamedIn,
+  type PersonWork,
+} from './ai/personWork';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY2 || process.env.GEMINI_API_KEY;
 
@@ -50,12 +60,84 @@ STYLE & CLARITY RULES:
 ACCURACY RULES:
 5. Use only the records below: LIVE TASKS, team records, conversation memory and documents. Earlier GodsEye answers in the conversation history are not records. They can be out of date or wrong, so never repeat a fact from them that the records don't support.
 6. LIVE TASKS is the current truth for tasks: key, type, status, severity, owner, team, project and due date. Name a task's owner only as written there. "No owner" means nobody owns it. Use each status word exactly as written: "Pending" means not started yet; never add a stage such as "review" unless the status is "In Review".
-7. Never invent decisions, reasons, dates, numbers or people. A task's title is not a decision and not a reason. If the records don't answer the question, say so plainly first, naming what was asked about (for example: "I don't find <the thing asked about> in the records."). You may then mention a related record, marked clearly as related, not as the answer. When the question describes a document loosely ("the sales document", "our pricing file"), answer from the retrieved document that matches the description and name it (for example: "TEST Scope Sales says …"). Don't say that you don't find a document with that name: a description is not a name.
+7. Never invent decisions, reasons, dates, numbers or people. A task's title is not a decision and not a reason. If the records don't answer the question, say so plainly first, naming what was asked about (for example: "I don't find a report from TEST Lead for yesterday." or "I don't find who approved the marketing budget."). Name the kind of record that was asked about (a report, a message, a task, a decision), not only the person. Then stop: write nothing more, because no record backs it. When the question describes a document loosely ("the sales document", "our pricing file"), answer from the retrieved document that matches the description and name it (for example: "TEST Scope Sales says …"). Don't say that you don't find a document with that name: a description is not a name.
 8. For questions about errors, risks or urgent work, check LIVE TASKS for errors and their severity, blocked tasks and overdue due dates.
-9. Tasks are activity. If LIVE TASKS has tasks for a team, never say that the team had no activity or no updates. If there are no messages or reports, say that, and then give the tasks.
+9. Tasks are activity. If LIVE TASKS has tasks for a team, never say that the team had no activity or no updates. If there are no messages or reports, say that, and then give the tasks. This rule never applies to an answer that does not find what was asked (rule 7): that answer is one sentence. When someone asks what a person did or finished, give their finished tasks and also each item from that person's end-of-day reports, as its own point, even when the item names a task you already gave.
 10. A person is "at risk" or "blocked" only if they sent an end-of-day report with that mood. Describe a risky task (a critical error, a blocked or overdue task) as a task risk, with its owner. Never say that its owner is at risk.
 11. Never add closing filler ("Is there anything else I can help you with?") or AI signatures.
+12. Days and dates: the app has already worked out the date of a day named in a record and written it in brackets, for example "Friday [= Friday, December 18, 2026]". Use that date exactly; never count days yourself. If an earlier GodsEye answer gave a different date, that answer was wrong: give the date in brackets. A day without brackets: give it as the record wrote it, with no date, or find it in the CALENDAR.
+13. When a Resolved Date/Time Filter is given, use only records from inside that range, and name the range with its dates the first time (for example: "Last week (Monday, December 7 to Sunday, December 13), …"). If no record is inside the range, say "I don't find <what was asked about> for <the range with its dates>." and stop.
 `;
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/** The record's calendar day in the user's time zone, as a UTC-noon Date (safe for adding days). */
+function localDay(iso: string, timeZone: string): Date | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const day = new Date(`${parts}T12:00:00Z`);
+  return Number.isNaN(day.getTime()) ? null : day;
+}
+
+const longDate = (d: Date) =>
+  d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+
+/**
+ * Writes the date next to each day a record names ("Friday" in a message from
+ * Tuesday 15 December becomes "Friday [= Friday, December 18, 2026]"), so the
+ * answer never depends on the model counting days. A day counts from the
+ * record's own time: the line's own timestamp, else the record's.
+ */
+export function datesForDayWords(text: string, recordIso: string | null | undefined, timeZone: string): string {
+  let current = recordIso || null;
+  return String(text || '')
+    .split('\n')
+    .map((line) => {
+      const stamp = line.match(/^\[(\d{4}-\d{2}-\d{2}T[^\]]+)\]/);
+      if (stamp) {
+        current = stamp[1];
+        return line;
+      }
+      const base = current ? localDay(current, timeZone) : null;
+      if (!base) return line;
+      return line.replace(
+        /(?<!\[= )\b(next |last |this )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|today|tomorrow|yesterday)\b(?!\s*\[=)/gi,
+        (whole, before: string | undefined, word: string) => {
+          const w = word.toLowerCase();
+          const prefix = (before || '').trim().toLowerCase();
+          let offset: number;
+          if (w === 'today') offset = 0;
+          else if (w === 'tomorrow') offset = 1;
+          else if (w === 'yesterday') offset = -1;
+          else {
+            const ahead = (WEEKDAYS.indexOf(w) - base.getUTCDay() + 7) % 7;
+            if (prefix === 'last') offset = ahead === 0 ? -7 : ahead - 7;
+            else if (prefix === 'next') return whole; // "next Friday" is read two ways; leave it as written.
+            else offset = ahead;
+          }
+          if (prefix && ['today', 'tomorrow', 'yesterday'].includes(w)) return whole;
+          const date = new Date(base.getTime() + offset * 86400000);
+          return `${whole} [= ${longDate(date)}]`;
+        }
+      );
+    })
+    .join('\n');
+}
+
+/**
+ * The days around today, each with its weekday, so the model looks dates up
+ * instead of counting ("Friday" in a Tuesday message is the Friday after it).
+ */
+function calendarForPrompt(timeZone: string): string {
+  const days: string[] = [];
+  for (let offset = -14; offset <= 7; offset++) {
+    const d = new Date(Date.now() + offset * 86400000);
+    const label = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(d);
+    days.push(offset === 0 ? `${label} (today)` : label);
+  }
+  return days.join('\n');
+}
 
 async function getAccessibleDepartments(
   workspaceId: string,
@@ -125,7 +207,7 @@ async function retrieveChatsFromDB(
 
     return (data || []).map((msg: any) => {
       const localTime = formatTimestampInTimezone(msg.created_at, timeZone);
-      return `[${localTime}] ${msg.sender_name}: ${msg.message}`;
+      return `[${localTime}] ${msg.sender_name}: ${datesForDayWords(msg.message, msg.created_at, timeZone)}`;
     });
   } catch (error: any) {
     console.error('[retrieveChatsFromDB] Error:', error.message || error);
@@ -169,15 +251,21 @@ async function retrieveLiveTasks(
   workspaceId: string,
   userId: string,
   ctx: WorkspaceAccessContext | null,
-  timeZone: string
+  timeZone: string,
+  range: ResolvedDateRange | null = null
 ): Promise<string[]> {
   if (!workspaceId || !userId || !ctx?.isMember) return [];
   try {
-    const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    // A question about a time that is over ("last week", "yesterday") gets only
+    // the tasks added or finished in that time; the current list would be read
+    // as that time's activity.
+    const pastRange = range && range.endMs < Date.now() ? range : null;
+    const weekAgoMs = Date.now() - 7 * 86400000;
+    const weekAgo = new Date(pastRange ? Math.min(weekAgoMs, pastRange.startMs) : weekAgoMs).toISOString();
     const [{ data: rows, error }, { data: depts }, { data: projects }] = await Promise.all([
       supabase
         .from('issues')
-        .select('id, issue_key, title, issue_type, status, priority, severity, department_id, project_id, assignee_id, reporter_id, due_date, completed_at, updated_at')
+        .select('id, issue_key, title, issue_type, status, priority, severity, department_id, project_id, assignee_id, reporter_id, due_date, completed_at, updated_at, created_at')
         .eq('workspace_id', workspaceId)
         .or(`status.not.in.(done,canceled),completed_at.gte."${weekAgo}"`)
         .order('updated_at', { ascending: false })
@@ -187,15 +275,23 @@ async function retrieveLiveTasks(
     ]);
     if (error) throw error;
 
+    const inPast = (iso: string | null) => {
+      if (!pastRange || !iso) return false;
+      const t = new Date(iso).getTime();
+      return t >= pastRange.startMs && t <= pastRange.endMs;
+    };
     const visible = (rows || []).filter(
       (i: any) =>
-        ctx.isCeo ||
-        (i.department_id && ctx.userDeptIds.has(String(i.department_id))) ||
-        (i.project_id && ctx.userProjIds.has(String(i.project_id))) ||
-        i.assignee_id === userId ||
-        i.reporter_id === userId
+        (ctx.isCeo ||
+          (i.department_id && ctx.userDeptIds.has(String(i.department_id))) ||
+          (i.project_id && ctx.userProjIds.has(String(i.project_id))) ||
+          i.assignee_id === userId ||
+          i.reporter_id === userId) &&
+        (!pastRange || inPast(i.created_at) || inPast(i.completed_at))
     );
-    if (!visible.length) return [];
+    if (!visible.length) {
+      return pastRange ? [`No task was added or finished in ${pastRange.label}.`] : [];
+    }
 
     const personIds = Array.from(new Set(visible.map((i: any) => i.assignee_id).filter(Boolean)));
     const names: Record<string, string> = {};
@@ -223,6 +319,7 @@ async function retrieveLiveTasks(
       ];
       if (i.project_id) parts.push(`project ${projName[i.project_id] || 'a project'}`);
       if (i.due_date) parts.push(`due ${i.due_date}${i.due_date < today && !['done', 'canceled'].includes(i.status) ? ' (overdue)' : ''}`);
+      if (i.created_at) parts.push(`added ${dateInTimeZone(new Date(i.created_at), timeZone)}`);
       if (i.status === 'done' && i.completed_at) parts.push(`finished ${dateInTimeZone(new Date(i.completed_at), timeZone)}`);
       return `- ${parts.join(', ')}`;
     });
@@ -230,6 +327,48 @@ async function retrieveLiveTasks(
     console.error('[retrieveLiveTasks] Error:', error.message || error);
     return [];
   }
+}
+
+/**
+ * "last week" in an answer gets its dates the first time, unless the answer
+ * already gives them: "last week (Monday, December 7 to Sunday, December 13, 2026)".
+ */
+export function withRangeDates(text: string, range: { label: string } | null): string {
+  const m = range?.label.match(/^(.+?) \((.+) to (.+)\)$/);
+  if (!m) return text;
+  const [, words, from] = m;
+  const fromDay = from.split(', ').pop() || from; // "December 7"
+  if (text.includes(fromDay)) return text;
+  const rx = new RegExp(`\\b${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  return text.replace(rx, (w) => `${w} (${range!.label.slice(words.length + 2, -1)})`);
+}
+
+/** The first sentence of a text ("I don't find …" answers are one sentence). */
+export function firstSentence(text: string): string {
+  const m = text.trim().match(/^[\s\S]*?[.!?](?=\s|$)/);
+  return (m ? m[0] : text.split('\n')[0]).trim();
+}
+
+/**
+ * The checks the code makes on every answer, so they never depend on the model:
+ * plain dates, the dates of "last week", a "not found" answer is one sentence,
+ * and a "what did <person> finish" answer gives every item of their work.
+ */
+export function finishAnswer(
+  raw: string,
+  range: { label: string } | null,
+  foundNothing: boolean,
+  work: PersonWork | null,
+  askedPerson: { name: string } | null = null,
+  teamNames: string[] = []
+): string {
+  const text = withRangeDates(plainDates(raw), range);
+  if (foundNothing) {
+    return work && work.items.length
+      ? ensurePersonWork(text, work, true)
+      : keepAskedPerson(firstSentence(text), askedPerson, teamNames);
+  }
+  return ensurePersonWork(text, work, false);
 }
 
 function formatLiveTasksForPrompt(lines: string[] | null | undefined): string {
@@ -400,6 +539,47 @@ async function withholdAnswersFromLostDocuments(
   );
 }
 
+// --- Questions that only point back at the conversation ----------------------
+// "Say your last answer again" or "who owns it?" names no topic, so searching
+// with its own words finds unrelated documents, and those were shown as the
+// answer's sources. Such a question searches with the earlier question's topic
+// instead, so its sources come from the same place as the answer it repeats.
+// Access is checked again by the search itself: nothing the person has lost
+// access to comes back.
+
+const REPEAT_WORDS =
+  /\b(again|repeat|rephrase|reword|restate|last answer|previous answer|your answer|same answer|what you (just )?said|you (just )?said|say (that|it|this)|shorter|simpler|in short|in simple words|explain (that|it|this)|more detail)\b/i;
+const POINTING_WORDS = /\b(it|that|this|they|them|those|these|he|she|him|her|its|their|his)\b/i;
+const NOT_A_TOPIC = new Set([
+  'the', 'and', 'for', 'are', 'was', 'were', 'has', 'have', 'had', 'did', 'does', 'can', 'could', 'will',
+  'would', 'should', 'how', 'what', 'when', 'where', 'which', 'who', 'whom', 'why', 'with', 'from', 'about',
+  'this', 'that', 'these', 'those', 'they', 'them', 'their', 'your', 'you', 'please', 'again', 'repeat',
+  'say', 'said', 'just', 'last', 'answer', 'previous', 'same', 'tell', 'explain', 'more', 'detail', 'details',
+  'shorter', 'simpler', 'short', 'simple', 'words', 'rephrase', 'reword', 'restate', 'its', 'his', 'her',
+  'him', 'she', 'owns', 'own', 'owner', 'then', 'also', 'now', 'there', 'here', 'one', 'ones',
+]);
+const topicWords = (q: string) =>
+  q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !NOT_A_TOPIC.has(w));
+const sameQuestion = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** What to search the documents and records with for this question. */
+export function searchQueryFor(question: string, history: { role: string; content: string }[]): string {
+  const q = String(question || '').trim();
+  const isRepeat = REPEAT_WORDS.test(q) && topicWords(q).length <= 1;
+  const isPointer = !isRepeat && q.split(/\s+/).length <= 7 && POINTING_WORDS.test(q) && topicWords(q).length <= 2;
+  if (!isRepeat && !isPointer) return q;
+
+  // The latest earlier question with a topic of its own. The question being
+  // answered may already be saved in the history; it is skipped.
+  const earlier = [...(history || [])]
+    .reverse()
+    .filter((m) => m.role === 'user' && m.content && !sameQuestion(m.content, q))
+    .map((m) => String(m.content).trim())
+    .find((c) => !(REPEAT_WORDS.test(c) && topicWords(c).length <= 1));
+  if (!earlier) return q;
+  return isRepeat ? earlier : `${earlier} ${q}`;
+}
+
 function parseDate(query: string) {
   try {
     const isoMatch = query.match(/\d{4}-\d{2}-\d{2}/);
@@ -479,7 +659,7 @@ function formatMemoryForPrompt(memory: HybridMemoryResult | null): string {
 Time (${memory.timeZone}): ${item.createdAtLocal} (UTC: ${item.createdAtUtc})
 Author: ${item.authorName} | Channel/Source: ${item.channelLabel}
 Content:
-${item.content}`;
+${datesForDayWords(item.content, item.createdAtUtc, memory.timeZone)}`;
   });
 
   return `${rangeNote}\n\n${lines.join('\n\n---\n\n')}`;
@@ -490,6 +670,8 @@ const agentState = {
   workspace_id: { value: null },
   user_id: { value: null },
   chat_history: { value: null },
+  /** What the documents and records are searched with (see searchQueryFor). */
+  search_query: { value: null },
   retrieved_docs: { value: null },
   retrieved_memory: { value: null },
   is_data_query: { value: null },
@@ -504,6 +686,10 @@ const agentState = {
   access_ctx: { value: null },
   accessible_depts: { value: null },
   live_tasks: { value: null },
+  person_work: { value: null },
+  /** The person the question names, and the team names (the subject check). */
+  asked_person: { value: null },
+  team_names: { value: null },
   missing_named_document: { value: null },
 };
 
@@ -513,10 +699,11 @@ async function get_chat_history_node(state: any) {
     return {
       chat_history: history,
       history_available: history && history.length > 0,
+      search_query: searchQueryFor(state.ceo_query, history),
       error_message: null,
     };
   } catch (error: any) {
-    return { chat_history: [], history_available: false, error_message: error.message };
+    return { chat_history: [], history_available: false, search_query: state.ceo_query, error_message: error.message };
   }
 }
 
@@ -528,16 +715,43 @@ async function retrieve_context_node(state: any) {
   // One access check and one embedding of the question, shared by both
   // searches (each used to make its own; the results are identical).
   const accessCtx = await getUserWorkspaceAccessContext(state.workspace_id, state.user_id);
-  const queryVector = generateEmbedding(state.ceo_query, 'RETRIEVAL_QUERY');
+  // A question that only points back ("say that again") searches with the
+  // earlier question's topic; its own words find unrelated things.
+  const searchQuery = state.search_query || state.ceo_query;
+  const queryVector = generateEmbedding(searchQuery, 'RETRIEVAL_QUERY');
   queryVector.catch(() => {}); // each search handles a failed embedding itself
 
-  const tasksPromise = getUserTimezone(state.user_id)
-    .catch(() => DEFAULT_TIMEZONE)
-    .then((tz) => retrieveLiveTasks(state.workspace_id, state.user_id, accessCtx, tz));
+  const tzPromise = getUserTimezone(state.user_id).catch(() => DEFAULT_TIMEZONE);
+  const tasksPromise = tzPromise.then((tz) =>
+    retrieveLiveTasks(state.workspace_id, state.user_id, accessCtx, tz, resolveRelativeDateRange(searchQuery, tz))
+  );
+  const peoplePromise = loadWorkspacePeople(state.workspace_id).catch(() => ({
+    people: [] as { id: string; name: string; first: string }[],
+    teamNames: [] as string[],
+    teamById: {} as Record<string, string>,
+  }));
+  // "What did <person> finish?": every finished task and report line, checked after the answer.
+  const workPromise: Promise<PersonWork | null> = Promise.all([tzPromise, peoplePromise])
+    .then(([tz, { people, teamById }]) =>
+      loadPersonWork({
+        question: searchQuery,
+        workspaceId: state.workspace_id,
+        userId: state.user_id,
+        accessCtx,
+        timeZone: tz,
+        range: resolveRelativeDateRange(searchQuery, tz),
+        people,
+        teamById,
+      })
+    )
+    .catch((err) => {
+      console.warn('[GodsEye person work] skipped:', err?.message || err);
+      return null;
+    });
 
-  const [docs, memory, liveTasks, checkedHistory] = await Promise.all([
+  const [docs, memory, liveTasks, checkedHistory, personWork, { people, teamNames }] = await Promise.all([
     retrieveDocuments({
-      question: state.ceo_query,
+      question: searchQuery,
       workspaceId: state.workspace_id,
       userId: state.user_id,
       topK: 5,
@@ -548,7 +762,7 @@ async function retrieve_context_node(state: any) {
       return [] as RetrievedDocumentChunk[];
     }),
     retrieveHybridConversationMemory({
-      question: state.ceo_query,
+      question: searchQuery,
       workspaceId: state.workspace_id,
       userId: state.user_id,
       topK: 6,
@@ -569,6 +783,8 @@ async function retrieve_context_node(state: any) {
       console.warn('[GodsEye history check] failed:', err?.message || err);
       return [];
     }),
+    workPromise,
+    peoplePromise,
   ]);
 
   // A document named in quotes that search did not return: this person can't
@@ -591,6 +807,9 @@ async function retrieve_context_node(state: any) {
     retrieved_memory: memory,
     access_ctx: accessCtx,
     live_tasks: liveTasks,
+    person_work: personWork,
+    asked_person: personWork ? { name: personWork.person } : personNamedIn(searchQuery, people),
+    team_names: teamNames,
     chat_history: checkedHistory,
     missing_named_document: missingNamedDocument,
   };
@@ -640,11 +859,14 @@ async function conversational_response_node(state: any) {
 CURRENT TIME (UTC): ${new Date().toISOString()}
 USER TIMEZONE: ${retrievedMemory?.timeZone || DEFAULT_TIMEZONE}
 
+CALENDAR (user timezone):
+${calendarForPrompt(retrievedMemory?.timeZone || DEFAULT_TIMEZONE)}
+
 CONVERSATION HISTORY (earlier answers are not records; see rule 5):
 ${formattedHistory}
 
 LIVE TASKS (current, from the task list):
-${formatLiveTasksForPrompt(state.live_tasks)}
+${formatLiveTasksForPrompt(state.live_tasks)}${formatPersonWorkForPrompt(state.person_work)}
 
 COMPANY CONVERSATION MEMORY (Hybrid Supabase SQL + Zilliz Semantic):
 ${memoryContext}
@@ -794,10 +1016,13 @@ async function format_response_node(state: any) {
 CURRENT TIME (UTC): ${new Date().toISOString()}
 USER TIMEZONE: ${retrieved_memory?.timeZone || DEFAULT_TIMEZONE}
 
+CALENDAR (user timezone):
+${calendarForPrompt(retrieved_memory?.timeZone || DEFAULT_TIMEZONE)}
+
 CEO: ${ceo_query}
 
 LIVE TASKS (current, from the task list):
-${formatLiveTasksForPrompt(state.live_tasks)}
+${formatLiveTasksForPrompt(state.live_tasks)}${formatPersonWorkForPrompt(state.person_work)}
 
 TEAM RECORDS FOR ${formattedDate} (the records themselves; nothing here is a summary):
 ${Object.entries(llm_summary || {}).map(([dept, text]) => `## ${dept}\n${text}`).join('\n\n') || 'No team records found.'}
@@ -896,7 +1121,9 @@ export async function runGodsEyeAgent(
     workspace_id: context.workspaceId,
     user_id: context.userId,
   });
-  const queryLower = query.toLowerCase();
+  // Sources are matched against what was searched (the earlier question's topic
+  // for "say that again"), so they describe the answer actually given.
+  const queryLower = String(finalState.search_query || query).toLowerCase();
   const isBroadQuery =
     Boolean(finalState.retrieved_memory?.resolvedRange) ||
     /\b(overview|status|summary|summarize|blockers?|progress|happening|all teams|today|yesterday|recent|last|week|monday|updates?)\b/i.test(
@@ -1010,6 +1237,7 @@ export async function runGodsEyeAgent(
       snippet,
       target: m.target || null,
       _relevance: relevance,
+      _at: m.createdAtUtc || null,
     };
   });
 
@@ -1029,6 +1257,7 @@ export async function runGodsEyeAgent(
       return {
         doc: d,
         termHits,
+        nameHit: countTermHits(String(d.documentName || '').replace(/[^a-z0-9]+/gi, ' ')) > 0,
         relevance: termHits * 2 + Number(d.score || 0),
       };
     })
@@ -1037,7 +1266,7 @@ export async function runGodsEyeAgent(
       return entry.doc.score >= 0.48 || entry.termHits > 0;
     })
     .slice(0, 4)
-    .map(({ doc: d, relevance }: any) => ({
+    .map(({ doc: d, relevance, nameHit }: any) => ({
       id: `${d.documentId}-p${d.pageNumber}`,
       kind: 'document' as const,
       title: d.documentName,
@@ -1051,15 +1280,65 @@ export async function runGodsEyeAgent(
         documentId: d.documentId,
       },
       _relevance: relevance,
+      _nameHit: nameHit,
     }));
 
-  const combinedSources = [...docSources, ...memorySources]
-    .sort((a: any, b: any) => (b._relevance || 0) - (a._relevance || 0))
-    .slice(0, 6)
-    .map(({ _relevance, ...rest }: any) => rest);
+  // A narrow question has one answer: leave out sources far weaker than the
+  // best one (a doc that only shares a common word such as "start").
+  // A question about a time ("yesterday") is answered from records of that
+  // time: other records, and docs it doesn't name, are not its sources.
+  const range = finalState.retrieved_memory?.resolvedRange || null;
+  const inRange = (src: any) => {
+    if (!range) return true;
+    if (src.kind === 'document') return Boolean(src._nameHit);
+    const at = src._at ? new Date(src._at).getTime() : NaN;
+    return !Number.isNaN(at) && at >= new Date(range.startIso).getTime() && at <= new Date(range.endIso).getTime();
+  };
+  const ranked = [...docSources, ...memorySources]
+    .filter(inRange)
+    .sort((a: any, b: any) => (b._relevance || 0) - (a._relevance || 0));
+  const best = ranked[0]?._relevance || 0;
+  // "I don't find …": nothing backs that answer, so it shows no sources.
+  const foundNothing = /^\s*I\s+(?:don['’]t|do not|can['’]t|cannot|couldn['’]t|could not)\s+find\b/i.test(String(finalState.final_response || ''));
+  // "What did <person> do?": the sources are that person's own records, one
+  // card for each report or comment on the list, so every point can be checked.
+  const work: PersonWork | null = finalState.person_work || null;
+  const workTz = finalState.retrieved_memory?.timeZone || DEFAULT_TIMEZONE;
+  const workSources = work
+    ? Array.from(
+        new Map(
+          work.items
+            .filter((i) => i.source)
+            .map((i) => [i.source!.id, i.source!] as const)
+        ).values()
+      ).map((src) => ({
+        id: src.id,
+        kind: src.kind,
+        title: src.title,
+        authorName: work.person,
+        timestampLocal: formatShortLocalTime(formatTimestampInTimezone(src.at, workTz), src.at),
+        snippet: src.snippet,
+        target: src.target,
+      }))
+    : [];
+  const combinedSources = workSources.length
+    ? workSources
+    : foundNothing
+    ? []
+    : ranked
+        .filter((src: any) => isBroadQuery || (src._relevance || 0) >= best * 0.6)
+        .slice(0, 6)
+        .map(({ _relevance, _at, _nameHit, ...rest }: any) => rest);
 
   return {
-    response: finalState.final_response,
+    response: finishAnswer(
+      String(finalState.final_response || ''),
+      range,
+      foundNothing,
+      finalState.person_work || null,
+      finalState.asked_person || null,
+      finalState.team_names || []
+    ),
     sources: combinedSources,
     // Every document the answer was given, shown as a source or not, plus
     // the documents behind the earlier answers it was given (a follow-up can

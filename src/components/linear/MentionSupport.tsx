@@ -314,7 +314,8 @@ export function MentionMessageText({
 
     const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const tokens: string[] = [
-      ...issueKeys.map((k) => `#${escapeRx(k)}`),
+      // A key ends where letters and digits end: "#CEO-1010" is not "#CEO-101" and a "0".
+      ...issueKeys.map((k) => `#${escapeRx(k)}(?![A-Za-z0-9])`),
       ...memberNames.map((n) => `@${escapeRx(n)}`),
     ];
 

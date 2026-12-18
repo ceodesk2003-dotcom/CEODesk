@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { plainDates } from '../lib/plainDates';
 import { Box, Typography } from '@mui/joy';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabaseClient';
@@ -40,14 +41,19 @@ interface GodsEyeProps {
   /** Tasks the reader can see, so task keys in answers can be opened. */
   issues?: any[];
   onOpenIssue?: (issueId: string) => void;
+  /** A question brought from search: put in the box, ready to send (not sent by itself). */
+  draftQuestion?: { text: string; nonce: number } | null;
 }
 
 
 /** An answer that just arrived settles in; history loads still. */
 const isFresh = (timestamp?: string) => Boolean(timestamp) && Date.now() - new Date(timestamp as string).getTime() < 8000;
 
-const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue }) => {
+const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue, draftQuestion }) => {
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (draftQuestion?.text) setQuery(draftQuestion.text);
+  }, [draftQuestion?.nonce, draftQuestion?.text]);
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const workspaceId: string | undefined = currentWorkspace?.id;
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
@@ -73,19 +79,43 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
   // Follow new messages only while the reader is at (or near) the bottom.
   const scrollBoxRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  // Only the reader can stop the following: scrolls the app or the browser
+  // makes (pinning, content swapping in) don't count.
+  const lastUserScrollRef = useRef(0);
+  const draggingRef = useRef(false);
+  const markUserScroll = () => {
+    lastUserScrollRef.current = Date.now();
+  };
   const handleChatScroll = () => {
     const el = scrollBoxRef.current;
     if (!el) return;
+    const byReader = draggingRef.current || Date.now() - lastUserScrollRef.current < 1000;
+    if (!byReader) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
 
-  // Scroll to the newest message, unless the reader has scrolled up to read history.
+  // Keep the newest message in view, unless the reader has scrolled up to read
+  // history. The jump is instant: a smooth scroll reports "not at the bottom"
+  // while it moves, which used to stop the following and leave the new
+  // question half under the ask line.
+  const pinToBottom = () => {
+    const el = scrollBoxRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  };
   useEffect(() => {
-    if (!stickToBottomRef.current) return;
-    const reduceMotion =
-      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    chatEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'end' });
+    // After layout, so the new question's full height counts.
+    const frame = requestAnimationFrame(pinToBottom);
+    return () => cancelAnimationFrame(frame);
   }, [messages, loading]);
+  // Answers, sources and fonts change the height after the first paint: follow them too.
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = threadRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => pinToBottom());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [chatStarted]);
 
   // The conversation, kept live and kept for a few minutes after leaving the
   // page (liveStore), so coming back shows it at once and costs no request.
@@ -236,7 +266,22 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
       <Box
         ref={scrollBoxRef}
         onScroll={handleChatScroll}
+        onWheel={markUserScroll}
+        onTouchMove={markUserScroll}
+        onKeyDown={markUserScroll}
+        onPointerDown={() => {
+          draggingRef.current = true;
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+          markUserScroll();
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
         sx={{
+          // The browser must not move the view when the "thinking" line turns into the answer.
+          overflowAnchor: 'none',
           flex: 1,
           overflowY: 'auto',
           overscrollBehavior: 'contain',
@@ -283,7 +328,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
             </Box>
           </Box>
         ) : (
-          <Box sx={{ ...column, display: 'flex', flexDirection: 'column', pb: 2 }}>
+          <Box ref={threadRef} sx={{ ...column, display: 'flex', flexDirection: 'column', pb: 2 }}>
             {messages.map((message, idx) => {
               const isUser = message.sender === 'user';
               const fresh = isFresh(message.timestamp);
@@ -337,7 +382,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
                       ...(fresh ? Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`& > *:nth-of-type(${i + 1})`, settle(i * 70)])) : {}),
                     }}
                   >
-                    {message.isError ? message.text : <LinkedAnswer text={message.text} issues={issues} onOpenIssue={onOpenIssue} />}
+                    {message.isError ? message.text : <LinkedAnswer text={plainDates(message.text)} issues={issues} onOpenIssue={onOpenIssue} />}
                   </Box>
 
                   {Array.isArray(message.sources) && message.sources.length > 0 && (() => {

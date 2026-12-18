@@ -39,6 +39,7 @@
   "exclude": [
     "node_modules",
     "Landing files",
-    "supabase/functions/daily-briefings"
+    "supabase/functions/daily-briefings",
+    "supabase/functions/search-embed"
   ]
 }

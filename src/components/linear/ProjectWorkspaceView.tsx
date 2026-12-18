@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { workspacePosition } from '../../lib/people';
 import { Box, Typography, Dropdown, Menu, MenuButton, MenuItem } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
@@ -13,12 +14,14 @@ import IssuesWorkspace from './IssuesWorkspace';
 import EodReportsView from './EodReportsView';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
+import DocsTab from './DocsTab';
 
 import type { ProjectTab } from './projectTabs';
 
 const TABS: { id: ProjectTab; label: string }[] = [
   { id: 'tasks', label: 'Tasks' },
   { id: 'channel', label: 'Channel' },
+  { id: 'docs', label: 'Docs' },
   { id: 'reports', label: 'Reports' },
   { id: 'people', label: 'People' },
 ];
@@ -321,6 +324,14 @@ export default function ProjectWorkspaceView({
               onIssueDeleted={onIssueDeleted}
               teamOfPerson={teamOfPerson}
             />
+          ) : tab === 'docs' ? (
+            <DocsTab
+              scope={{ projectId: project.id, projectTeamId: project.department_id || null }}
+              name={project.name}
+              departments={departments}
+              projects={[project]}
+              members={allMembers}
+            />
           ) : (
             <Box sx={{ maxWidth: 820 }}>
               {canEdit && (
@@ -373,7 +384,7 @@ export default function ProjectWorkspaceView({
                       const isLead = project.lead_id === m.uid;
                       // In a team's group, say if they lead that team.
                       const leadsTeam = Boolean(g.id) && (m.leadDepartmentIds || []).includes(g.id);
-                      const role = m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Admin' : null;
+                      const role = workspacePosition(m, currentWorkspace as any);
                       const name = m.name || m.email || 'This person';
                       return (
                         <Box
@@ -400,12 +411,11 @@ export default function ProjectWorkspaceView({
                               <Typography sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textPrimary }}>
                                 {name}
                                 {m.uid === currentUid && <Box component="span" sx={{ color: t.colors.textTertiary }}> (you)</Box>}
-                                <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: isLead || leadsTeam ? t.colors.textSecondary : t.colors.textTertiary }}>
-                                  {[isLead && 'Project lead', leadsTeam && 'Team lead'].filter(Boolean).join(', ') || 'Member'}
+                                <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: isLead || leadsTeam || role ? t.colors.textSecondary : t.colors.textTertiary }}>
+                                  {[isLead && 'Project lead', leadsTeam && 'Team lead', role].filter(Boolean).join(', ') || 'Member'}
                                 </Box>
                               </Typography>
                               <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, lineHeight: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                                {role && <span>{role}</span>}
                                 {title && ![role, 'project lead', 'team lead', 'member'].some((w) => w && title.trim().toLowerCase() === w.toLowerCase()) && <span>{title}</span>}
                                 <span>{open === 0 ? 'No open tasks' : `${open} open ${open === 1 ? 'task' : 'tasks'}`}</span>
                               </Box>

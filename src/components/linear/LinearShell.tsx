@@ -36,6 +36,7 @@ import { setWorkspaceCacheField } from '../../lib/sessionCache';
 import IssuesWorkspace from './IssuesWorkspace';
 import ShortcutsDialog from './ShortcutsDialog';
 import { OPEN_DOC_EVENT } from '../../lib/linkedDocs';
+import { OPEN_TARGET_EVENT } from '../../lib/openTarget';
 import CommandPalette from './CommandPalette';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
@@ -43,11 +44,13 @@ import { canReportBug, openBugReport } from '../../lib/bugReport';
 import NotificationsView from './NotificationsView';
 import type { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import AddTeammateModal from '../AddTeammateModal';
+import ProfileNameModal from './ProfileNameModal';
 import { PeopleProvider } from '../ui/People';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
+import type { SearchTarget } from './CommandPalette';
 import { PROJECT_TABS, type ProjectTab } from './projectTabs';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import QuickIssueModal from './QuickIssueModal';
@@ -108,7 +111,7 @@ const VIEW_TITLES: Record<ActiveView, string> = {
 };
 
 const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'godseye', 'documents', 'team'];
-const TEAM_TABS = ['tasks', 'channel', 'reports', 'people'] as const;
+const TEAM_TABS = ['tasks', 'channel', 'docs', 'reports', 'people'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
 /** The view, team, project and tab named in the address bar, if any. */
@@ -538,6 +541,20 @@ export default function LinearShell() {
   const [teamToRename, setTeamToRename] = useState<{ id: string; name?: string } | null>(null);
   const [renameTeamValue, setRenameTeamValue] = useState('');
   const [renamingTeam, setRenamingTeam] = useState(false);
+  const [profileNameOpen, setProfileNameOpen] = useState(false);
+
+  // After you change your name: reload the people list so it shows everywhere.
+  const reloadMembersAfterRename = async () => {
+    if (!currentWorkspace?.id) return;
+    try {
+      const memberList = (await getAllUsersInWorkspace(currentWorkspace.id)) || [];
+      setWorkspaceCacheField(currentWorkspace.id, 'members', memberList);
+      setMembers(memberList);
+    } catch (err) {
+      // The name is saved; lists catch up on the next load.
+      console.warn('Couldn’t reload people after the name change', err);
+    }
+  };
 
   const handleRenameTeam = (dept: { id: string; name?: string }) => {
     if (!currentWorkspace?.id || !dept?.id) return;
@@ -692,6 +709,67 @@ export default function LinearShell() {
     if (projectId) return openProject(projectId, 'reports');
     openView('eod');
   };
+
+  // Search: what it can match by name without the server, and where a result leads.
+  const searchData = useMemo(
+    () => ({
+      workspaceId: currentWorkspace?.id,
+      uid: currentUid,
+      issues: visibleIssues,
+      people: visibleMembers,
+      teams: visibleDepartments,
+      projects: visibleProjects,
+    }),
+    // The lists are rebuilt each render; the search window only reads them while open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentWorkspace?.id, currentUid, issues, members, departments, projects, teamScoped]
+  );
+  const [godsEyeDraft, setGodsEyeDraft] = useState<{ text: string; nonce: number } | null>(null);
+  const openSearchTarget = (target: SearchTarget) => {
+    switch (target.type) {
+      case 'team': {
+        const team = visibleDepartments.find((d: any) => d.id === target.teamId);
+        if (team) openTeam(team, target.tab);
+        return;
+      }
+      case 'project':
+        return openProject(target.projectId, target.tab);
+      case 'issue':
+        return openIssue(target.issueId);
+      case 'message':
+        if (target.snippet) setHighlightedSource({ snippet: target.snippet, nonce: Date.now() });
+        return openChannel(target.teamId || target.projectId || null);
+      case 'report':
+        return void openReport({ id: target.id, date: target.date, userId: target.userId, departmentId: target.departmentId });
+      case 'doc':
+        setHighlightedSource({ snippet: '', title: target.name, documentId: target.id, nonce: Date.now() });
+        return openView('documents');
+      case 'person': {
+        // Their team's People, where their role and work are; admins see everyone on People.
+        const person = members.find((m: any) => m.uid === target.uid);
+        const theirTeams: string[] = person?.departmentIds || (person?.departmentId ? [person.departmentId] : []);
+        const team = visibleDepartments.find((d: any) => theirTeams.includes(d.id));
+        if (team && !locked.has('teamview')) return openTeam(team, 'people');
+        if (capabilities?.canManageWorkspace) return openView('team');
+        return;
+      }
+      case 'ask':
+        setGodsEyeDraft({ text: target.question, nonce: Date.now() });
+        return openView('godseye');
+    }
+  };
+
+  // Anything in the app can open a task, message or report the way search does.
+  const openSearchTargetRef = useRef(openSearchTarget);
+  openSearchTargetRef.current = openSearchTarget;
+  useEffect(() => {
+    const onOpenTarget = (e: Event) => {
+      const target = (e as CustomEvent<SearchTarget>).detail;
+      if (target) openSearchTargetRef.current(target);
+    };
+    window.addEventListener(OPEN_TARGET_EVENT, onOpenTarget);
+    return () => window.removeEventListener(OPEN_TARGET_EVENT, onOpenTarget);
+  }, []);
 
   /** Where a notification (in the list or the live banner) leads. */
   const routeNotification = (n: any) => {
@@ -888,6 +966,7 @@ export default function LinearShell() {
           // Team leads invite members into the teams they lead (the window limits the choices).
           { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
           'divider',
+          { id: 'profile', label: 'Your name', run: () => setProfileNameOpen(true) },
           { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true), phoneOnly: true },
           { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: () => setShortcutsOpen(true) },
           { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection?choose=1') },
@@ -1007,6 +1086,8 @@ export default function LinearShell() {
               onOpenView={(view) => openView(view)}
               onOpenReport={(report) => void openReport(report)}
               onInvite={capabilities?.canManageWorkspace || capabilities?.isLead ? () => setShowTeammateModal(true) : undefined}
+              searchOpen={commandPaletteOpen}
+              onOpenSearch={() => setCommandPaletteOpen(true)}
             />
           )}
 
@@ -1184,6 +1265,7 @@ export default function LinearShell() {
             <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               <GodsEye
                 issues={visibleIssues}
+                draftQuestion={godsEyeDraft}
                 onOpenIssue={openIssue}
                 onNavigateSource={(target: GodsEyeSourceTarget, source: GodsEyeSource) => {
                   setHighlightedSource({
@@ -1412,6 +1494,8 @@ export default function LinearShell() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hidden={lockedList}
         onTriggerCreateIssue={openNewTask}
+        data={searchData}
+        onOpen={openSearchTarget}
       />
 
       <QuickIssueModal
@@ -1533,6 +1617,8 @@ export default function LinearShell() {
       >
         Are you sure you want to sign out of CEODesk?
       </ConfirmDialog>
+
+      <ProfileNameModal open={profileNameOpen} onClose={() => setProfileNameOpen(false)} onSaved={reloadMembersAfterRename} />
 
       {/* Rename Team Modal */}
       <Modal open={Boolean(teamToRename)} onClose={() => !renamingTeam && setTeamToRename(null)}>

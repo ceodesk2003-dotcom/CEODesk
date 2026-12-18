@@ -2196,3 +2196,134 @@ export async function markAllNotificationsRead(workspaceId: string, userId: stri
   if (error) throw error;
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+export type SearchRow = {
+  kind: 'task' | 'comment' | 'message' | 'report' | 'doc';
+  id: string;
+  title: string | null;
+  /** The matching passage; matched words sit between  and . */
+  snippet: string | null;
+  issue_id: string | null;
+  department_id: string | null;
+  project_id: string | null;
+  user_id: string | null;
+  status: string | null;
+  ref_at: string | null;
+  score: number;
+};
+
+/**
+ * Words inside tasks, comments, messages, reports and docs. Runs as the person
+ * searching, so it finds only what they can already open.
+ */
+export async function searchWorkspace(
+  workspaceId: string,
+  text: string,
+  filters: { kinds?: string[]; status?: string[]; issueType?: string; assignee?: string; department?: string; project?: string; since?: string } = {}
+): Promise<SearchRow[]> {
+  const { data, error } = await supabase.rpc('search_workspace', {
+    p_workspace_id: workspaceId,
+    p_query: text,
+    p_kinds: filters.kinds || null,
+    p_status: filters.status || null,
+    p_issue_type: filters.issueType || null,
+    p_assignee: filters.assignee || null,
+    p_department: filters.department || null,
+    p_project: filters.project || null,
+    p_since: filters.since || null,
+  });
+  if (error) throw error;
+  return (data || []) as SearchRow[];
+}
+
+/** A search that found nothing: only its words, not who searched. */
+export async function recordSearchMiss(workspaceId: string, query: string) {
+  const q = query.trim().slice(0, 200);
+  if (q.length < 2) return;
+  await supabase.from('search_misses').insert({ workspace_id: workspaceId, query: q });
+}
+
+/**
+ * Close in meaning ("payment problem" finds "checkout failing"). Goes through the
+ * app's server, which turns the words into a vector; the database search still
+ * runs as the person searching. Empty when it's not available.
+ */
+export async function searchWorkspaceMeaning(
+  workspaceId: string,
+  text: string,
+  filters: Record<string, unknown> = {},
+  signal?: AbortSignal
+): Promise<SearchRow[]> {
+  // The search-embed Edge Function turns the words into a gte-small vector and
+  // searches as the signed-in person, so their access rules still apply.
+  const { data, error } = await supabase.functions.invoke('search-embed', {
+    body: { mode: 'query', workspaceId, text, filters },
+    signal,
+  });
+  if (error || !data) return [];
+  return (data.rows || []) as SearchRow[];
+}
+
+/** Searches that found nothing, newest first (admins only; others get none). */
+export async function getSearchMisses(workspaceId: string, sinceDays = 30): Promise<{ query: string; created_at: string }[]> {
+  const since = new Date(Date.now() - sinceDays * 86400000).toISOString();
+  const { data, error } = await supabase
+    .from('search_misses')
+    .select('query, created_at')
+    .eq('workspace_id', workspaceId)
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  return data || [];
+}
+
+/** Where a task is mentioned by its key (#CEO-101): messages, other tasks' comments, daily reports. Newest first; only what you may see. */
+export type IssueMention = {
+  kind: 'message' | 'comment' | 'report';
+  id: string;
+  title: string | null;
+  snippet: string | null;
+  issue_id: string | null;
+  department_id: string | null;
+  project_id: string | null;
+  user_id: string | null;
+  status: string | null;
+  ref_at: string | null;
+};
+
+export async function getIssueMentions(issueId: string): Promise<IssueMention[]> {
+  const { data, error } = await supabase.rpc('issue_mentions', { p_issue_id: issueId });
+  if (error) throw error;
+  return (data || []) as IssueMention[];
+}
+
+/**
+ * Change your own name. The profile row is the source everyone else reads;
+ * a failed save throws (unlike updateProfile), so the screen never claims it
+ * worked. The sign-in record's copy is updated after, best effort.
+ */
+export async function updateMyName(userId: string, firstName: string, lastName: string) {
+  const first = firstName.trim();
+  const last = lastName.trim();
+  if (!first) throw new Error('Enter your first name.');
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ first_name: first, last_name: last, updated_at: new Date().toISOString() })
+    .eq('id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('Your profile wasn’t found. Sign out and in, then try again.');
+  const full = `${first} ${last}`.trim();
+  try {
+    await supabase.auth.updateUser({ data: { first_name: first, last_name: last, name: full, full_name: full } });
+  } catch (err) {
+    console.warn('Name saved; the sign-in record still has the old one.', err);
+  }
+  return { firstName: first, lastName: last, name: full };
+}

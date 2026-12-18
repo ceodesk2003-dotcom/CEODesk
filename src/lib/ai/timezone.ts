@@ -48,6 +48,8 @@ export function formatTimestampInTimezone(
     const safeTz = isValidIanaTimezone(timeZone) ? timeZone : DEFAULT_TIMEZONE;
     return new Intl.DateTimeFormat('en-US', {
       timeZone: safeTz,
+      // The weekday helps GodsEye place "Friday" in a message correctly.
+      weekday: 'long',
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -204,9 +206,16 @@ export function resolveRelativeDateRange(
     targetEnd = tod;
     label = 'today';
   } else if (/\blast week\b/.test(lower)) {
-    targetStart = shiftDays(-7);
-    targetEnd = shiftDays(-1);
-    label = 'last week';
+    // The calendar week before this one, Monday to Sunday. The label carries
+    // the dates so the answer can name them.
+    const sinceMonday = (zonedNow.weekday + 6) % 7;
+    targetStart = shiftDays(-sinceMonday - 7);
+    targetEnd = shiftDays(-sinceMonday - 1);
+    const fmt = (p: { y: number; m: number; d: number }) =>
+      new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' }).format(
+        new Date(Date.UTC(p.y, p.m - 1, p.d))
+      );
+    label = `last week (${fmt(targetStart)} to ${fmt(targetEnd)}, ${targetEnd.y})`;
   } else {
     // Check ISO date YYYY-MM-DD
     const isoMatch = lower.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);

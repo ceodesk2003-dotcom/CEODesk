@@ -56,7 +56,7 @@ const BENEFITS: { title: string; body: string }[] = [
   },
   {
     title: 'Find anything without asking anyone.',
-    body: 'Every task, owner and document is in one place. Ask CEODesk a question in plain words and get the answer.',
+    body: 'Every task, who it’s assigned to, and every document are in one place. Ask CEODesk a question in plain words and get the answer.',
   },
   {
     title: 'Catch problems before they grow.',
@@ -66,7 +66,7 @@ const BENEFITS: { title: string; body: string }[] = [
 
 const INCLUDED = [
   'A morning page for every person, showing what needs them',
-  'Tasks and issues, each with one clear owner',
+  'Tasks and errors, each assigned to one person',
   'Two-minute end-of-day updates: on track, at risk or blocked',
   'A space for every team, with its own tasks, projects and chat',
   'Your Google Drive documents, organised by team',

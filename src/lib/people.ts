@@ -41,3 +41,18 @@ export function personLabels(members: Person[]): Map<string, string> {
 export function labelFor(labels: Map<string, string>, uid?: string | null, fallback = 'Someone'): string {
   return (uid && labels.get(uid)) || fallback;
 }
+
+/**
+ * A person's position across the whole workspace, or null for everyone else:
+ * "Master admin", "CEO" or "Admin". Team and project pages show it next to
+ * the name, with "Team lead" or "Project lead" when that applies there.
+ */
+export function workspacePosition(
+  m: { uid?: string; role?: string | null },
+  ws?: { masterAdminUid?: string | null; CeoUid?: string | null } | null
+): string | null {
+  if (m.uid && ws?.masterAdminUid && m.uid === ws.masterAdminUid) return 'Master admin';
+  if (m.role === 'ceo' || (m.uid && ws?.CeoUid && m.uid === ws.CeoUid)) return 'CEO';
+  if (m.role === 'admin' || m.role === 'owner') return 'Admin';
+  return null;
+}

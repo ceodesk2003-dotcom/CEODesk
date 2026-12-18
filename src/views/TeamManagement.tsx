@@ -23,6 +23,7 @@ import {
   buildInviteLink,
   deleteWorkspace,
   getDepartments,
+  getSearchMisses,
   getTeamMembers,
   removeTeammateFromTeam,
   revokeInvitation,
@@ -534,6 +535,9 @@ const TeamManagement = ({
         </Box>
       )}
 
+      {/* What people searched for and didn't find: the information that's missing. */}
+      {isManager && currentWorkspace?.id && <SearchMisses workspaceId={currentWorkspace.id} />}
+
       {/* Delete workspace: master admin and CEO only */}
       {isTopLevel && (
         <Box
@@ -655,6 +659,80 @@ const TeamManagement = ({
 export default TeamManagement;
 
 // ---------------------------------------------------------------------------
+
+/**
+ * Searches that found nothing in the last 30 days, most asked first. Only the
+ * words are kept, never who searched. Each one is something people needed and
+ * couldn't find: a doc to add, a task to write down, a decision to share.
+ */
+function SearchMisses({ workspaceId }: { workspaceId: string }) {
+  const [rows, setRows] = useState<{ query: string; created_at: string }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const load = React.useCallback(() => {
+    setFailed(false);
+    getSearchMisses(workspaceId)
+      .then(setRows)
+      .catch(() => setFailed(true));
+  }, [workspaceId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, { query: string; count: number; last: string }>();
+    (rows || []).forEach((r) => {
+      const key = r.query.trim().toLowerCase().replace(/\s+/g, ' ');
+      const prev = map.get(key);
+      if (prev) prev.count += 1;
+      else map.set(key, { query: r.query.trim(), count: 1, last: r.created_at });
+    });
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || b.last.localeCompare(a.last));
+  }, [rows]);
+  const shown = showAll ? grouped : grouped.slice(0, 10);
+
+  return (
+    <Box component="section" aria-labelledby="tm-misses">
+      <SectionHeader
+        id="tm-misses"
+        title="Searches that found nothing"
+        hint="From the last 30 days, most asked first. Each is something people needed and couldn’t find. Who searched isn’t kept."
+      />
+      {failed ? (
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+          <EmptyNote>This list didn’t load.</EmptyNote>
+          <TextButton onClick={load}>Try again</TextButton>
+        </Box>
+      ) : rows === null ? (
+        <ListRowsSkeleton rows={3} />
+      ) : grouped.length === 0 ? (
+        <EmptyNote>Every search found something.</EmptyNote>
+      ) : (
+        <>
+          {shown.map((g) => (
+            <Box
+              key={g.query.toLowerCase()}
+              sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, py: 1, borderBottom: `1px solid ${t.colors.borderSubtle}` }}
+            >
+              <Typography sx={{ minWidth: 0, fontSize: t.typography.fontSize.regular, color: t.colors.textSecondary, overflowWrap: 'anywhere' }}>
+                {g.query}
+              </Typography>
+              <Typography sx={{ flexShrink: 0, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, fontVariantNumeric: 'tabular-nums' }}>
+                {g.count === 1 ? 'Once' : `${g.count} times`},{' '}
+                {new Date(g.last).toLocaleDateString([], { day: 'numeric', month: 'short' })}
+              </Typography>
+            </Box>
+          ))}
+          {grouped.length > 10 && (
+            <Box sx={{ mt: 1, ml: -1 }}>
+              <TextButton onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : `Show all ${grouped.length}`}</TextButton>
+            </Box>
+          )}
+        </>
+      )}
+    </Box>
+  );
+}
 
 function SectionHeader({ id, title, hint, action }: { id: string; title: string; hint: string; action?: React.ReactNode }) {
   return (
