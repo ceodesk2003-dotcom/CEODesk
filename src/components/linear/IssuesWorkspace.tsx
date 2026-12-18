@@ -2,19 +2,19 @@
 
 import { TaskRowsSkeleton } from './ShimmerSkeleton';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Box, Typography, Button, Select, Option, Dropdown, MenuButton, Menu, MenuItem, ListDivider, ListItemDecorator } from '@mui/joy';
+import { Box, Typography, Select, Option, Dropdown, MenuButton, Menu, MenuItem, ListDivider, ListItemDecorator } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
-import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
+import { linearTokens as t, quietFieldSx } from '../../theme/linearTheme';
 import { subscribeToWorkspaceIssues, updateIssue } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import QuickIssueModal from './QuickIssueModal';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { localDate } from '../../lib/dates';
 import { PersonChip } from '../ui/People';
-import Kbd from '../ui/Kbd';
 import TextButton from '../ui/TextButton';
+import { canChangeIssueStatus } from '../../lib/permissions';
+import StatusDot, { savingText } from '../ui/StatusDot';
 import EmptyState from '../ui/EmptyState';
 
 /** Work in the order people act on it: what's moving, what's stuck, what's next, what's over. */
@@ -33,8 +33,6 @@ interface IssuesWorkspaceProps {
   title?: string;
   /** Shown inside another page (a team): no page title, no own scrolling. */
   embedded?: boolean;
-  /** New tasks start in this team. */
-  defaultDepartmentId?: string | null;
   searchQuery?: string;
   initialTypeFilter?: 'all' | 'feature' | 'bug' | 'todo';
   initialProjectId?: string | null;
@@ -44,12 +42,14 @@ interface IssuesWorkspaceProps {
   members?: any[];
   externalIssues?: any[];
   loading?: boolean;
-  externalCreateTrigger?: { type: 'feature' | 'bug' | 'todo'; nonce: number } | null;
-  /** Called once the trigger has opened the window, so it doesn't fire again on the next visit. */
-  onExternalCreateHandled?: () => void;
   onIssueDeleted?: (issueId: string) => void;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
+  /**
+   * A project with people from several teams: each person's team (in the
+   * project's order), so the list can also be grouped by team.
+   */
+  teamOfPerson?: Record<string, { id: string; name: string; order: number }>;
 }
 
 /** A word that switches a filter on. Grey when off, bright when on. */
@@ -79,7 +79,6 @@ const dot = (color: string) => (
 export default function IssuesWorkspace({
   title = 'Tasks',
   embedded = false,
-  defaultDepartmentId = null,
   searchQuery = '',
   initialTypeFilter = 'all',
   initialProjectId = null,
@@ -89,16 +88,14 @@ export default function IssuesWorkspace({
   members = [],
   externalIssues,
   loading = false,
-  externalCreateTrigger = null,
-  onExternalCreateHandled,
   onIssueDeleted,
   highlightSnippet = null,
+  teamOfPerson,
   onHighlightShown,
 }: IssuesWorkspaceProps) {
   const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
   const toast = useToast();
   const uid = currentUser?.uid || currentUser?.id;
-  const canEditStatus = Boolean(capabilities?.canEditIssue);
 
   const [issues, setIssues] = useState<any[]>(externalIssues || []);
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
@@ -110,8 +107,13 @@ export default function IssuesWorkspace({
   const [departmentFilter, setDepartmentFilter] = useState<string>('all');
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalType, setModalType] = useState<'feature' | 'bug' | 'todo'>('feature');
+  const [groupBy, setGroupBy] = useState<'status' | 'team'>('status');
+  // Grouping by team is offered only when the tasks span more than one team.
+  const teamCount = useMemo(
+    () => new Set(Object.values(teamOfPerson || {}).map((x) => x.id)).size,
+    [teamOfPerson]
+  );
+  const byTeam = groupBy === 'team' && teamCount > 1;
   const highlightedIssueRowRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -137,16 +139,6 @@ export default function IssuesWorkspace({
   useEffect(() => {
     setProjectFilter(initialProjectId || 'all');
   }, [initialProjectId]);
-
-  useEffect(() => {
-    if (externalCreateTrigger) {
-      setModalType(externalCreateTrigger.type);
-      setModalOpen(true);
-      onExternalCreateHandled?.();
-    }
-    // Only a new trigger opens the window, not a change of callback.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalCreateTrigger]);
 
   useEffect(() => {
     if (externalIssues !== undefined) {
@@ -193,11 +185,39 @@ export default function IssuesWorkspace({
     [filteredIssues]
   );
   // A count per status under the title. It counts what the list shows, so it
-  // follows Mine / Everyone, the project and the other filters.
+  // follows Mine / Everyone, the project and the other filters. Only statuses
+  // that have tasks, the largest first; equal counts keep the list's order
+  // (in progress, blocked, in review, pending, backlog, finished, canceled).
   const statusSummary = useMemo(
-    () => STATUSES.map((s) => ({ status: s, count: filteredIssues.filter((i) => i.status === s.id).length })),
+    () =>
+      STATUSES.map((s) => ({ status: s, count: filteredIssues.filter((i) => i.status === s.id).length }))
+        .filter((entry) => entry.count > 0)
+        .sort((a, b) => b.count - a.count),
     [filteredIssues]
   );
+
+  // The same tasks, one section per team (the assignee's team), each in status order.
+  const teamSections = useMemo(() => {
+    if (!byTeam) return [];
+    const statusRank = (id: string) => STATUS_ORDER.indexOf(id as any);
+    const sections = new Map<string, { id: string; name: string; order: number; items: any[] }>();
+    filteredIssues.forEach((issue) => {
+      const team = issue.assignee_id ? teamOfPerson?.[issue.assignee_id] : null;
+      const key = team ? team.id : issue.assignee_id ? 'other' : 'none';
+      if (!sections.has(key)) {
+        sections.set(key, {
+          id: key,
+          name: team ? team.name : issue.assignee_id ? 'Not in a team' : 'Not assigned',
+          order: team ? team.order : key === 'other' ? 9998 : 9999,
+          items: [],
+        });
+      }
+      sections.get(key)!.items.push(issue);
+    });
+    return Array.from(sections.values())
+      .sort((a, b) => a.order - b.order)
+      .map((sec) => ({ ...sec, items: sec.items.sort((a, b) => statusRank(a.status) - statusRank(b.status)) }));
+  }, [byTeam, filteredIssues, teamOfPerson]);
 
   const closedCount = groups.filter((g) => CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
   const openCount = groups.filter((g) => !CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
@@ -235,24 +255,49 @@ export default function IssuesWorkspace({
     setDepartmentFilter('all');
   };
 
+  // A status change shows at once, with a breathing dot until it is saved.
+  // The row moves to its new group when the live task list has the change.
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, { value: string; saving: boolean }>>({});
+  useEffect(() => {
+    setStatusOverrides((prev) => {
+      const done = Object.keys(prev).filter((id) => {
+        const o = prev[id];
+        return !o.saving && issues.find((i) => i.id === id)?.status === o.value;
+      });
+      if (!done.length) return prev;
+      const next = { ...prev };
+      done.forEach((id) => delete next[id]);
+      return next;
+    });
+  }, [issues]);
+
   const handleStatusChange = async (issueId: string, nextStatus: string) => {
+    setStatusOverrides((prev) => ({ ...prev, [issueId]: { value: nextStatus, saving: true } }));
+    let saved = true;
     try {
       await updateIssue(issueId, { status: nextStatus });
     } catch (err) {
+      saved = false;
       toast.error(err, "Couldn't change the status.");
     }
-  };
-
-  const openCreate = (type: 'feature' | 'bug' | 'todo') => {
-    setModalType(type);
-    setModalOpen(true);
+    // A later change may have replaced this one meanwhile: only touch our own.
+    setStatusOverrides((prev) => {
+      if (prev[issueId]?.value !== nextStatus) return prev;
+      const next = { ...prev };
+      if (saved) next[issueId] = { value: nextStatus, saving: false };
+      else delete next[issueId];
+      return next;
+    });
   };
 
   const statusSelect = (issue: any, compact = false) => {
-    const token = t.colors.status[issue.status] || t.colors.status.todo;
-    if (!canEditStatus) {
+    const override = statusOverrides[issue.id];
+    const shownStatus = override?.value ?? issue.status;
+    const saving = Boolean(override?.saving);
+    const token = t.colors.status[shownStatus] || t.colors.status.todo;
+    if (!canChangeIssueStatus(issue, uid)) {
       return (
-        <Typography sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+        <Typography sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, minHeight: 32, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
           {dot(token.color)}
           {token.label}
         </Typography>
@@ -262,25 +307,33 @@ export default function IssuesWorkspace({
       <Select
         variant="plain"
         size="sm"
-        value={issue.status}
+        value={shownStatus}
         aria-label={`Status of ${issue.issue_key || issue.title}`}
+        aria-busy={saving}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
-        onChange={(e, val) => e && val && val !== issue.status && handleStatusChange(issue.id, val as string)}
+        onChange={(e, val) => e && val && val !== shownStatus && handleStatusChange(issue.id, val as string)}
         renderValue={(o) => (
           <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-            {dot(token.color)}
+            <StatusDot color={token.color} saving={saving} />
             {o?.label}
+            {saving && savingText}
           </Box>
         )}
+        // No arrow: its hidden space pushed the text left of the read-only
+        // statuses. The hover background still shows it can be changed.
+        indicator={null}
         slotProps={{ listbox: { placement: 'bottom-end' } }}
         sx={{
           ...quietFieldSx,
           ml: 0,
+          // The text ends at the same edge as a read-only status.
+          mr: -1,
           fontSize: t.typography.fontSize.small,
           color: t.colors.textTertiary,
-          minWidth: compact ? 0 : 128,
+          minWidth: 0,
           justifyContent: 'flex-end',
+          '& .MuiSelect-button': { justifyContent: 'flex-end', textAlign: 'right', flex: '0 1 auto' },
         }}
       >
         {STATUSES.map((s) => (
@@ -303,7 +356,7 @@ export default function IssuesWorkspace({
   // "Sunny Patil, assigned by Santosh Patil". Someone who gave the task to
   // themselves is named once.
   const ownerLine = (issue: any, owner: any) => {
-    if (!owner) return <span>No owner</span>;
+    if (!owner) return <span>Not assigned</span>;
     const assignerId = issue.reporter_id || issue.created_by;
     const assigner = assignerId && assignerId !== owner.uid ? memberMap[assignerId] : null;
     return (
@@ -462,21 +515,6 @@ export default function IssuesWorkspace({
     projects.forEach((p) => filterMenuItems.push(menuChoice(`proj-${p.id}`, p.name, projectFilter === p.id, () => setProjectFilter(p.id))));
   }
 
-  const newButton = capabilities?.canCreateIssue ? (
-    <Button
-      size="sm"
-      onClick={() => openCreate(typeFilter === 'bug' ? 'bug' : typeFilter === 'todo' ? 'todo' : 'feature')}
-      endDecorator={
-        <Kbd
-          id={initialTypeFilter === 'bug' ? 'reportError' : 'newTask'}
-          sx={{ ml: 0.25, '& kbd': { bgcolor: 'rgba(0,0,0,0.08)', color: 'inherit', opacity: 0.7 } }}
-        />
-      }
-      sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}
-    >
-      {initialTypeFilter === 'bug' ? 'Report an error' : 'New task'}
-    </Button>
-  ) : null;
 
   const hasIssues = filteredIssues.length > 0;
 
@@ -515,7 +553,7 @@ export default function IssuesWorkspace({
               <Box
                 aria-label="Tasks by status"
                 sx={{
-                  // Its own line under the title: seven statuses don't fit beside it.
+                  // Its own line under the title: up to seven statuses don't fit beside it.
                   order: 3,
                   flexBasis: '100%',
                   mt: 1,
@@ -540,18 +578,17 @@ export default function IssuesWorkspace({
                   <Box
                     component="span"
                     key={status.id}
-                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap', opacity: count === 0 ? 0.55 : 1 }}
+                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}
                   >
                     {dot(status.color)}
                     {status.label}
-                    <Box component="span" sx={{ color: count ? t.colors.textPrimary : undefined, fontVariantNumeric: 'tabular-nums' }}>
+                    <Box component="span" sx={{ color: t.colors.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
                       {count}
                     </Box>
                   </Box>
                 ))}
               </Box>
             )}
-            {newButton}
           </Box>
         )}
 
@@ -580,11 +617,16 @@ export default function IssuesWorkspace({
                 </Menu>
               </Dropdown>
             )}
+            {teamCount > 1 && viewMode === 'list' && (
+              <Box sx={{ display: 'flex', ml: 1.5 }} role="group" aria-label="Group by">
+                <Toggle on={!byTeam} onClick={() => setGroupBy('status')}>Status</Toggle>
+                <Toggle on={byTeam} onClick={() => setGroupBy('team')}>Team</Toggle>
+              </Box>
+            )}
             <Box sx={{ display: 'flex', ml: 1.5 }} role="group" aria-label="Show as">
               <Toggle on={viewMode === 'list'} onClick={() => setViewMode('list')}>List</Toggle>
               <Toggle on={viewMode === 'board'} onClick={() => setViewMode('board')}>Board</Toggle>
             </Box>
-            {embedded && <Box sx={{ ml: 1.5 }}>{newButton}</Box>}
           </Box>
         </Box>
 
@@ -609,13 +651,45 @@ export default function IssuesWorkspace({
                 Nothing is assigned to you.
               </EmptyState>
             ) : (
-              <EmptyState
-                actionLabel={capabilities?.canCreateIssue ? 'New task' : undefined}
-                onAction={capabilities?.canCreateIssue ? () => openCreate(initialTypeFilter === 'bug' ? 'bug' : 'feature') : undefined}
-              >
-                {initialTypeFilter === 'bug' ? 'No errors reported.' : 'No tasks yet.'}
-              </EmptyState>
+              // One place creates tasks: "New task" in the sidebar.
+              <EmptyState>{initialTypeFilter === 'bug' ? 'No errors reported.' : 'No tasks yet.'}</EmptyState>
             )
+          ) : viewMode === 'list' && byTeam ? (
+            <Box sx={{ maxWidth: 960 }}>
+              {teamSections.map((sec) => {
+                const shown = sec.items.filter((i) => closedVisible || !CLOSED.has(i.status));
+                const open = sec.items.filter((i) => !CLOSED.has(i.status)).length;
+                if (shown.length === 0) return null;
+                return (
+                  <Box component="section" key={sec.id} aria-label={sec.name} sx={{ mb: 7 }}>
+                    <Typography
+                      component="h2"
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: 1.25,
+                        mb: 1.5,
+                        fontWeight: t.typography.weights.normal,
+                        fontSize: t.typography.fontSize.small,
+                        letterSpacing: t.typography.tracking.small,
+                        color: t.colors.textTertiary,
+                      }}
+                    >
+                      {sec.name}
+                      <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {open} open
+                      </Box>
+                    </Typography>
+                    {shown.map(renderRow)}
+                  </Box>
+                );
+              })}
+              {closedCount > 0 && openCount > 0 && (
+                <TextButton onClick={() => setShowClosed((v) => !v)} aria-expanded={showClosed} sx={{ ml: -1 }}>
+                  {showClosed ? 'Hide finished and canceled' : `Show ${closedCount} finished and canceled`}
+                </TextButton>
+              )}
+            </Box>
           ) : viewMode === 'list' ? (
             <Box sx={{ maxWidth: 960 }}>
               {groups
@@ -769,16 +843,6 @@ export default function IssuesWorkspace({
         />
       )}
 
-      <QuickIssueModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        defaultType={modalType}
-        defaultProjectId={projectFilter !== 'all' ? projectFilter : null}
-        defaultDepartmentId={departmentFilter !== 'all' ? departmentFilter : defaultDepartmentId}
-        projects={projects}
-        departments={departments}
-        members={members}
-      />
     </Box>
   );
 }

@@ -16,12 +16,13 @@ import {
   createNotification,
 } from '../../lib/supabaseService';
 import Chat from '../Chat';
-import ProjectsView from './ProjectsView';
 import IssuesWorkspace from './IssuesWorkspace';
+import EodReportsView from './EodReportsView';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
 
-export type TeamTab = 'tasks' | 'projects' | 'channel' | 'people';
+/** A team has the same four parts as a project. */
+export type TeamTab = 'tasks' | 'channel' | 'reports' | 'people';
 
 interface TeamWorkspaceViewProps {
   department: any;
@@ -31,8 +32,8 @@ interface TeamWorkspaceViewProps {
   members?: any[];
   projects?: any[];
   issues?: any[];
-  onOpenProjectIssues?: (projectId: string) => void;
-  onOpenProjectChannel?: (project: any) => void;
+  onOpenProject?: (projectId: string) => void;
+  onOpenIssue?: (issueId: string) => void;
   onOpenMembers?: () => void;
   onRefreshMembers?: () => Promise<void> | void;
   onIssueDeleted?: (issueId: string) => void;
@@ -41,6 +42,12 @@ interface TeamWorkspaceViewProps {
   onDeleteTeam?: (deptId: string) => void;
   onCreateTeam?: () => void;
   loadingIssues?: boolean;
+  /** A message to point out in the channel (from a notification or a GodsEye source). */
+  highlightSnippet?: string | null;
+  onHighlightShown?: () => void;
+  /** A report to point out in Reports (from Home or a notification). */
+  highlightReportId?: string | null;
+  highlightReportDate?: string | null;
 }
 
 export default function TeamWorkspaceView({
@@ -51,8 +58,8 @@ export default function TeamWorkspaceView({
   members = [],
   projects = [],
   issues = [],
-  onOpenProjectIssues,
-  onOpenProjectChannel,
+  onOpenProject,
+  onOpenIssue,
   onOpenMembers,
   onRefreshMembers,
   onIssueDeleted,
@@ -60,6 +67,10 @@ export default function TeamWorkspaceView({
   onDeleteTeam,
   onCreateTeam,
   loadingIssues = false,
+  highlightSnippet = null,
+  onHighlightShown,
+  highlightReportId = null,
+  highlightReportDate = null,
 }: TeamWorkspaceViewProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const toast = useToast();
@@ -100,15 +111,28 @@ export default function TeamWorkspaceView({
 
   const teamMembers = useMemo(() => {
     if (!department?.id) return [];
-    return members.filter((m) =>
-      (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(department.id)
-    );
+    // Leads first, then everyone else, in the order the workspace lists them.
+    const isLeadHere = (m: any) => (m.leadDepartmentIds || []).includes(department.id);
+    return members
+      .filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(department.id))
+      .sort((a, b) => Number(isLeadHere(b)) - Number(isLeadHere(a)));
   }, [members, department?.id]);
 
   const teamProjects = useMemo(() => {
     if (!department?.id) return [];
     return projects.filter((p) => p.department_id === department.id);
   }, [projects, department?.id]);
+
+  // The projects this team works on: the ones it owns and the ones its people
+  // are on (a project can have people from several teams). Finished ones are left out.
+  const workedProjects = useMemo(() => {
+    if (!department?.id) return [];
+    const uids = new Set(teamMembers.map((m) => m.uid));
+    return projects
+      .filter((p) => p.status !== 'completed')
+      .filter((p) => p.department_id === department.id || (p.memberIds || []).some((uid: string) => uids.has(uid)))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [projects, teamMembers, department?.id]);
 
   const teamIssues = useMemo(() => {
     if (!department?.id) return [];
@@ -226,13 +250,13 @@ export default function TeamWorkspaceView({
   const blockedCount = teamIssues.filter((i) => i.status === 'blocked').length;
   const TABS: { id: TeamTab; label: string }[] = [
     { id: 'tasks', label: 'Tasks' },
-    { id: 'projects', label: 'Projects' },
     { id: 'channel', label: 'Channel' },
+    { id: 'reports', label: 'Reports' },
     { id: 'people', label: 'People' },
   ];
 
-  const roleWord = (m: any) =>
-    m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Admin' : (m.leadDepartmentIds || []).includes(department.id) ? 'Team lead' : null;
+  // Their place in the workspace, beside their place in this team.
+  const workspaceRole = (m: any) => (m.role === 'ceo' ? 'CEO' : m.role === 'admin' ? 'Admin' : null);
 
   return (
     <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -291,6 +315,35 @@ export default function TeamWorkspaceView({
           )}
           <span>{openCount} open {openCount === 1 ? 'task' : 'tasks'}</span>
           {blockedCount > 0 && <Box component="span" sx={{ color: t.colors.risk }}>{blockedCount} blocked</Box>}
+          {workedProjects.length > 0 && (
+            <span>
+              {workedProjects.length === 1 ? 'Project ' : 'Projects '}
+              {workedProjects.map((p, i) => (
+                <React.Fragment key={p.id}>
+                  {i > 0 && ', '}
+                  {onOpenProject ? (
+                    <Box
+                      component="button"
+                      type="button"
+                      onClick={() => onOpenProject(p.id)}
+                      sx={{
+                        all: 'unset',
+                        cursor: 'pointer',
+                        color: t.colors.textSecondary,
+                        borderRadius: t.radii.sm,
+                        '@media (hover: hover)': { '&:hover': { color: t.colors.textPrimary } },
+                        '&:focus-visible': { outline: `2px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+                      }}
+                    >
+                      {p.name}
+                    </Box>
+                  ) : (
+                    p.name
+                  )}
+                </React.Fragment>
+              ))}
+            </span>
+          )}
         </Box>
 
         <Box role="tablist" aria-label={`${department.name} sections`} sx={{ mt: 4, ml: -1, display: 'flex', flexWrap: 'wrap', columnGap: 0.5 }}>
@@ -317,17 +370,21 @@ export default function TeamWorkspaceView({
 
       {activeTab === 'channel' ? (
         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', mt: 2 }}>
-          <Chat department={department} workspaceId={currentWorkspace?.id} gutter={{ xs: 2.5, md: 6, lg: 10 }} />
+          <Chat department={department} workspaceId={currentWorkspace?.id} gutter={{ xs: 2.5, md: 6, lg: 10 }} highlightSnippet={highlightSnippet} onHighlightShown={onHighlightShown} />
         </Box>
-      ) : activeTab === 'projects' ? (
-        <ProjectsView
-          projects={projects}
+      ) : activeTab === 'reports' ? (
+        <EodReportsView
+          scope={{ teamId: department.id, memberUids: teamMembers.map((m) => m.uid) }}
+          highlightSnippet={highlightSnippet}
+          highlightReportId={highlightReportId}
+          highlightReportDate={highlightReportDate}
+          onHighlightShown={onHighlightShown}
           departments={departments}
           members={members}
-          externalIssues={issues}
-          initialDepartmentId={department.id}
-          onOpenProjectIssues={onOpenProjectIssues}
-          onOpenProjectChannel={onOpenProjectChannel}
+          allMembers={members}
+          issues={issues}
+          projects={projects}
+          onOpenIssue={onOpenIssue}
         />
       ) : (
         <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 3, md: 5 }, pb: 12 }}>
@@ -340,7 +397,6 @@ export default function TeamWorkspaceView({
               projects={teamProjects}
               departments={[]}
               members={teamMembers.length > 0 ? teamMembers : members}
-              defaultDepartmentId={department.id}
               onIssueDeleted={onIssueDeleted}
             />
           ) : (
@@ -369,7 +425,7 @@ export default function TeamWorkspaceView({
                   const assigned = teamIssues.filter((i) => i.assignee_id === m.uid);
                   const open = assigned.filter((i) => !['done', 'canceled'].includes(i.status)).length;
                   const isLeadHere = (m.leadDepartmentIds || []).includes(department.id);
-                  const role = roleWord(m);
+                  const role = workspaceRole(m);
                   const title = m.UsersTitle || m.jobTitle || m.job_title;
                   const canAct = canRunThisTeam && m.uid !== currentUid;
                   return (
@@ -399,10 +455,13 @@ export default function TeamWorkspaceView({
                           {m.uid === currentUid && (
                             <Box component="span" sx={{ color: t.colors.textTertiary }}> (you)</Box>
                           )}
+                          <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: isLeadHere ? t.colors.textSecondary : t.colors.textTertiary }}>
+                            {isLeadHere ? 'Team lead' : 'Member'}
+                          </Box>
                         </Typography>
                         <Box sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, lineHeight: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                           {role && <span>{role}</span>}
-                          {title && title.trim().toLowerCase() !== (role || '').toLowerCase() && <span>{title}</span>}
+                          {title && ![role, 'team lead', 'member'].some((w) => w && title.trim().toLowerCase() === w.toLowerCase()) && <span>{title}</span>}
                           <span>{open === 0 ? 'No open tasks' : `${open} open ${open === 1 ? 'task' : 'tasks'}`}</span>
                         </Box>
                         </Box>

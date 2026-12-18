@@ -34,7 +34,6 @@ export default function CommandPalette({
   onClose,
   onSelectView,
   onTriggerCreateIssue,
-  onTriggerReportBug,
   onOpenInvite,
   onAskGodsEye,
   onSwitchWorkspace,
@@ -45,7 +44,6 @@ export default function CommandPalette({
   onClose: (shouldOpen?: boolean) => void;
   onSelectView: (view: any) => void;
   onTriggerCreateIssue?: () => void;
-  onTriggerReportBug?: () => void;
   onOpenInvite?: () => void;
   onAskGodsEye?: () => void;
   onSwitchWorkspace?: () => void;
@@ -101,15 +99,12 @@ export default function CommandPalette({
         const key0 = e.key.toLowerCase();
         // A place that isn't open yet: the key does nothing (not the browser's
         // own action either, such as ⌘P print or ⌘J downloads).
-        const lockedFor: Record<string, string> = { g: 'teams', j: 'eod', e: 'godseye', i: 'issues', a: 'issues', b: 'issues', p: 'projects', u: 'notifications' };
+        const lockedFor: Record<string, string> = { g: 'teams', j: 'eod', e: 'godseye', i: 'issues', a: 'issues', p: 'projects', u: 'notifications' };
         if (lockedFor[key0] && hidden.includes(lockedFor[key0])) {
           e.preventDefault();
           return;
         }
-        if (key === 'b' && canCreate && onTriggerReportBug) {
-          e.preventDefault();
-          onTriggerReportBug();
-        } else if (key === 'e' && canGodsEye && onAskGodsEye) {
+        if (key === 'e' && canGodsEye && onAskGodsEye) {
           e.preventDefault();
           onAskGodsEye();
         } else if (key === 'a' && canCreate && onTriggerCreateIssue) {
@@ -143,7 +138,7 @@ export default function CommandPalette({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenShortcuts, canCreate, runsTeams, canGodsEye, hidden]);
+  }, [open, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenShortcuts, canCreate, runsTeams, canGodsEye, hidden]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -165,13 +160,12 @@ export default function CommandPalette({
     const list: Command[] = [
       { id: 'home', label: 'Home', shortcut: 'home', run: view('home') },
       { id: 'create_issue', label: 'New task', shortcut: 'newTask', run: action(onTriggerCreateIssue), show: canCreate },
-      { id: 'report_bug', label: 'Report an error', shortcut: 'reportError', run: action(onTriggerReportBug), show: canCreate },
       { id: 'notifications', label: 'Notifications', shortcut: 'notifications', run: view('notifications') },
       { id: 'teams', label: 'Teams', shortcut: 'teams', run: view('teams') },
       { id: 'issues', label: 'Tasks', shortcut: 'tasks', run: view('issues') },
-      { id: 'channels', label: 'Channels', run: view('channels') },
+      { id: 'company', label: 'Company channel', run: view('company') },
       { id: 'projects', label: 'Projects', shortcut: 'projects', run: view('projects'), show: runsTeams },
-      { id: 'eod', label: 'Reports', shortcut: 'reports', run: view('eod') },
+      { id: 'eod', label: 'My report', shortcut: 'reports', run: view('eod') },
       { id: 'documents', label: 'Docs', shortcut: 'docs', run: view('documents') },
       { id: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', run: action(onAskGodsEye), show: canGodsEye && Boolean(onAskGodsEye) },
       { id: 'team', label: 'People', run: view('team'), show: Boolean(capabilities?.canManageWorkspace) },
@@ -180,7 +174,7 @@ export default function CommandPalette({
       { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: action(onOpenShortcuts), show: Boolean(onOpenShortcuts) },
     ];
     return list.filter((c) => c.show !== false && !hidden.includes(c.id));
-  }, [hidden, onClose, onSelectView, onTriggerCreateIssue, onTriggerReportBug, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, onOpenShortcuts]);
+  }, [hidden, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, runsTeams, canGodsEye, capabilities?.canManageWorkspace, onOpenShortcuts]);
 
   const filtered = commands.filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()));
 

@@ -7,7 +7,7 @@ import type { NavView } from '../../components/linear/shell/AppNav';
  *
  *   invite  Nobody else is here and no invite is out.  Home, Docs, People.
  *   team    Someone is invited or has joined.           + Teams.
- *   task    There is a team.                            + Tasks, Projects, Channels,
+ *   task    There is a team.                            + Tasks, Projects, Company,
  *                                                         Reports, Notifications.
  *   done    There is a task.                            + Ask GodsEye.
  *
@@ -19,8 +19,8 @@ export type SetupStep = 'invite' | 'team' | 'task' | 'done';
 export const SETUP_STEPS: Exclude<SetupStep, 'done'>[] = ['invite', 'team', 'task'];
 
 const LOCKED: Record<SetupStep, NavView[]> = {
-  invite: ['notifications', 'issues', 'bugs', 'teams', 'teamview', 'projects', 'channels', 'eod', 'godseye'],
-  team: ['notifications', 'issues', 'bugs', 'projects', 'channels', 'eod', 'godseye'],
+  invite: ['notifications', 'issues', 'bugs', 'teams', 'teamview', 'projects', 'projectview', 'company', 'eod', 'godseye'],
+  team: ['notifications', 'issues', 'bugs', 'projects', 'projectview', 'company', 'eod', 'godseye'],
   task: ['godseye'],
   done: [],
 };

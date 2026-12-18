@@ -494,9 +494,15 @@ export async function getDepartments(workspaceId) {
 // ==============================================================================
 // CHAT MESSAGES (Department Channels & Project Channels)
 // ==============================================================================
+// A channel is a team ({ departmentId }), a project ({ projectId }) or the
+// whole company ({ company: true }: no team and no project on the message).
+const isCompanyTarget = (channelTarget: any) => typeof channelTarget === 'object' && Boolean(channelTarget?.company);
+
 export async function addChatMessage(workspaceId, channelTarget, dateKey, message) {
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
-  const departmentId = typeof channelTarget === 'object' ? (channelTarget?.departmentId || null) : channelTarget;
+  const departmentId = isCompanyTarget(channelTarget)
+    ? null
+    : typeof channelTarget === 'object' ? (channelTarget?.departmentId || null) : channelTarget;
   const projectId = isProject ? channelTarget.projectId : null;
 
   const { data, error } = await supabase
@@ -575,6 +581,7 @@ export async function getChatMessages(
       .eq('workspace_id', workspaceId)
       .order('created_at', { ascending })
       .order('id', { ascending });
+    if (isCompanyTarget(channelTarget)) return query.is('department_id', null).is('project_id', null);
     return isProject
       ? query.eq('project_id', channelTarget.projectId)
       : query.eq('department_id', departmentId);
@@ -619,7 +626,12 @@ export function subscribeToChannelChat(
 ) {
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const targetId = isProject ? channelTarget.projectId : (typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget);
-  const filterCol = isProject ? 'project_id' : 'department_id';
+  const company = isCompanyTarget(channelTarget);
+  // Live filters can't say "no team and no project", so the company channel
+  // listens to the workspace and keeps only messages with neither.
+  const filterCol = company ? 'workspace_id' : isProject ? 'project_id' : 'department_id';
+  const filterId = company ? workspaceId : targetId;
+  const isHere = (row: any) => !company || (!row?.department_id && !row?.project_id);
 
   const knownIds = new Set<string>();
   const loader = latestOnly(
@@ -636,22 +648,22 @@ export function subscribeToChannelChat(
   fetchAll();
 
   const channel = supabase
-    .channel(uniqueTopic(`chat-${filterCol}-${targetId}`))
+    .channel(uniqueTopic(`chat-${company ? 'company' : filterCol}-${filterId}`))
     .on('postgres_changes', {
       event: 'INSERT',
       schema: 'public',
       table: 'chat_messages',
-      filter: `${filterCol}=eq.${targetId}`,
-    }, () => {
-      fetchAll();
+      filter: `${filterCol}=eq.${filterId}`,
+    }, (payload: any) => {
+      if (isHere(payload?.new)) fetchAll();
     })
     .on('postgres_changes', {
       event: 'UPDATE',
       schema: 'public',
       table: 'chat_messages',
-      filter: `${filterCol}=eq.${targetId}`,
-    }, () => {
-      fetchAll();
+      filter: `${filterCol}=eq.${filterId}`,
+    }, (payload: any) => {
+      if (isHere(payload?.new)) fetchAll();
     })
     // Delete events can't be filtered by channel; reload only if it was here.
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'chat_messages' }, (payload: any) => {
@@ -666,6 +678,43 @@ export function subscribeToChannelChat(
 }
 // ==============================================================================
 
+
+/** Unread messages per channel ('company', 'team:<id>', 'project:<id>'), for the navigation. */
+export async function getChannelUnreadCounts(workspaceId: string): Promise<Record<string, number>> {
+  const { data, error } = await supabase.rpc('channel_unread_counts', { p_workspace_id: workspaceId });
+  if (error) throw error;
+  const out: Record<string, number> = {};
+  (data || []).forEach((row: any) => {
+    out[row.channel] = Number(row.unread) || 0;
+  });
+  return out;
+}
+
+/** You have seen everything in this channel up to now. */
+export async function markChannelRead(workspaceId: string, userId: string, channel: string) {
+  const { error } = await supabase
+    .from('channel_reads')
+    .upsert(
+      { workspace_id: workspaceId, user_id: userId, channel, last_read_at: new Date().toISOString() },
+      { onConflict: 'user_id,workspace_id,channel' }
+    );
+  if (error) throw error;
+}
+
+/** Calls back when a message is posted anywhere in the workspace you can see. */
+export function subscribeToWorkspaceChatInserts(workspaceId: string, onInsert: (row: any) => void) {
+  const channel = supabase
+    .channel(uniqueTopic(`chat-unread-${workspaceId}`))
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: `workspace_id=eq.${workspaceId}` },
+      (payload: any) => onInsert(payload?.new)
+    )
+    .subscribe();
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
 
 export function subscribeToDepartmentChat(workspaceId, departmentId, callback) {
   return subscribeToChannelChat(workspaceId, { departmentId }, (chatData) => callback(chatData));
@@ -1841,11 +1890,44 @@ export async function getWorkspaceEodReports(workspaceId: string) {
   return data || [];
 }
 
+/** A report row with the projects its author ticked, as `projectIds`. */
+function withProjectIds(row: any) {
+  const { eod_report_projects, ...rest } = row || {};
+  return { ...rest, projectIds: (eod_report_projects || []).map((x: any) => x.project_id) };
+}
+
+/**
+ * The projects a report was about: replaces the ticks on one report.
+ * The database lets authors tick only projects they're on (managers: any).
+ */
+export async function setEodReportProjects(workspaceId: string, reportId: string, projectIds: string[]) {
+  const wanted = Array.from(new Set(projectIds.filter(Boolean)));
+  const { data: current, error: readError } = await supabase
+    .from('eod_report_projects')
+    .select('project_id')
+    .eq('report_id', reportId);
+  if (readError) throw readError;
+  const have = new Set((current || []).map((r: any) => r.project_id));
+  const remove = Array.from(have).filter((id) => !wanted.includes(id as string));
+  const add = wanted.filter((id) => !have.has(id));
+  if (remove.length > 0) {
+    const { error } = await supabase.from('eod_report_projects').delete().eq('report_id', reportId).in('project_id', remove);
+    if (error) throw error;
+  }
+  if (add.length > 0) {
+    const { error } = await supabase
+      .from('eod_report_projects')
+      .insert(add.map((projectId) => ({ workspace_id: workspaceId, report_id: reportId, project_id: projectId })));
+    if (error) throw error;
+  }
+  return wanted;
+}
+
 /** EOD reports with report_date between `from` and `to` (YYYY-MM-DD, inclusive). */
 export async function getEodReportsBetween(workspaceId: string, from: string, to: string) {
   const { data, error } = await supabase
     .from('eod_reports')
-    .select('*')
+    .select('*, eod_report_projects(project_id)')
     .eq('workspace_id', workspaceId)
     .gte('report_date', from)
     .lte('report_date', to)
@@ -1856,16 +1938,32 @@ export async function getEodReportsBetween(workspaceId: string, from: string, to
     console.error('Error fetching EOD reports for date range:', error);
     throw error;
   }
-  return data || [];
+  return (data || []).map(withProjectIds);
 }
 
-/** The most recent report date before `beforeDate` (YYYY-MM-DD) that this person can see, or null. */
-export async function getLatestEodReportDate(workspaceId: string, beforeDate: string): Promise<string | null> {
+/** One report you can read, with its ticked projects, or null. */
+export async function getEodReportById(reportId: string) {
   const { data, error } = await supabase
+    .from('eod_reports')
+    .select('*, eod_report_projects(project_id)')
+    .eq('id', reportId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return withProjectIds(data);
+}
+
+/**
+ * The most recent report date before `beforeDate` (YYYY-MM-DD) that this person
+ * can see, or null. With `userId`, only that person's own reports count.
+ */
+export async function getLatestEodReportDate(workspaceId: string, beforeDate: string, userId?: string): Promise<string | null> {
+  let query = supabase
     .from('eod_reports')
     .select('report_date')
     .eq('workspace_id', workspaceId)
-    .lt('report_date', beforeDate)
+    .lt('report_date', beforeDate);
+  if (userId) query = query.eq('user_id', userId);
+  const { data, error } = await query
     .order('report_date', { ascending: false })
     .limit(1);
   if (error) return null;

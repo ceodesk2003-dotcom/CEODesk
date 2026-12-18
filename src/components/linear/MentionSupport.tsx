@@ -592,7 +592,7 @@ export function MentionDetailModal({
                   </Box>
                 )}
                 {facts([
-                  ['Assigned to', personLine(assignee, 'No owner')],
+                  ['Assigned to', personLine(assignee, 'No one')],
                   ['Assigned by', personLine(creator, 'Unknown')],
                   ['Project', proj?.name || 'None'],
                   ['Team', dept?.name || 'None'],

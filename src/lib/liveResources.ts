@@ -39,6 +39,14 @@ export function eodRangeStarter(workspaceId: string, from: string, to: string): 
         { event: '*', schema: 'public', table: 'eod_reports', filter: `workspace_id=eq.${workspaceId}` },
         () => loader.run()
       )
+      // The projects ticked on a report (Phase 5).
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'eod_report_projects', filter: `workspace_id=eq.${workspaceId}` },
+        () => loader.run()
+      )
+      // An unticked project: deletes can't be filtered, and they're rare, so reload.
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'eod_report_projects' }, () => loader.run())
       // Deletes can't be filtered by workspace; reload only for a report shown here.
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'eod_reports' }, (payload: any) => {
         const goneId = payload?.old?.id;

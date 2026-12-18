@@ -14,11 +14,13 @@ import {
   createNotification,
   createNotificationsForMentions,
   subscribeToChannelChat,
+  markChannelRead,
 } from '../lib/supabaseService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { linearTokens } from '../theme/linearTheme';
 import { getWorkspaceCache } from '../lib/sessionCache';
+import { CHANNEL_READ_EVENT } from '../lib/channelReads';
 import { useLinkedDocs, type LinkedDoc } from '../lib/linkedDocs';
 import { matchesHighlightSnippet } from '../lib/highlightMatch';
 import { MessageThreadSkeleton } from './linear/ShimmerSkeleton';
@@ -133,6 +135,7 @@ function flattenChat(chatData: Record<string, any[]>): ChatMessage[] {
 const Chat = ({
   department,
   project,
+  company = false,
   workspaceId,
   highlightSnippet = null,
   onHighlightShown,
@@ -140,20 +143,31 @@ const Chat = ({
 }: {
   department?: any;
   project?: any;
+  /** The whole company's channel: everyone in the workspace reads and posts. */
+  company?: boolean;
   workspaceId?: any;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
   /** Side padding, so messages line up with the page around them. */
   gutter?: Record<string, number>;
 }) => {
-  const channelTarget = project?.id
+  const channelTarget = company
+    ? { company: true }
+    : project?.id
     ? { projectId: project.id }
     : department?.id
     ? { departmentId: department.id }
     : null;
-  const channelKey = project?.id ? `project:${project.id}` : department?.id ? `dept:${department.id}` : '';
-  const channelName = project?.name || department?.name || 'channel';
-  const channelHandle = `#${channelName.toLowerCase().replace(/\s+/g, '-')}`;
+  const channelKey = company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `dept:${department.id}` : '';
+  /** The channel's name in channel_reads. */
+  const readKey = company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `team:${department.id}` : '';
+  // Says which kind of channel this is, so a message never goes to the wrong place.
+  const channelLabel = company
+    ? 'everyone (company)'
+    : project?.id
+    ? `${project.name || 'this project'} (project)`
+    : `${department?.name || 'this team'} (team)`;
+  const channelName = company ? 'Company' : channelLabel;
 
   const { currentUser, currentWorkspace } = useAuth();
   const toast = useToast();
@@ -235,6 +249,19 @@ const Chat = ({
     setLoadingEarlier(true);
     setWindowSize((n) => n + CHAT_PAGE);
   }, []);
+
+  // You've seen this channel: on opening, and whenever a message arrives while it's open.
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : '';
+  useEffect(() => {
+    if (loading || !wsId || !myUid || !readKey) return;
+    const timer = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      markChannelRead(wsId, myUid, readKey)
+        .then(() => window.dispatchEvent(new CustomEvent(CHANNEL_READ_EVENT, { detail: { channel: readKey } })))
+        .catch(console.error);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [loading, wsId, myUid, readKey, lastMessageId]);
 
   // Drop a pending message once the server's copy (matched by id) has arrived.
   useEffect(() => {
@@ -412,7 +439,7 @@ const Chat = ({
         members: mentionMembers,
         targetView: 'channels',
         targetId: project?.id || department?.id || null,
-        contextLabel: `#${channelName}`,
+        contextLabel: channelName,
       }).catch(console.error);
       // Tell the person you answered, unless it's your own message.
       const original = p.replyTo ? byId.get(p.replyTo) : null;
@@ -422,7 +449,7 @@ const Chat = ({
           userId: original.message_by_uid,
           actorId: myUid,
           type: 'reply',
-          title: `${currentUser?.name || 'Someone'} replied to you in #${channelName}`,
+          title: `${currentUser?.name || 'Someone'} replied to you in ${channelName}`,
           body: p.text,
           targetView: 'channels',
           targetId: project?.id || department?.id || null,
@@ -482,7 +509,7 @@ const Chat = ({
           ref={scrollRef}
           onScroll={handleScroll}
           role="log"
-          aria-label={`Messages in ${channelHandle}`}
+          aria-label={`Messages to ${channelLabel}`}
           sx={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain', px: gutter, pt: 2, pb: 1.5 }}
         >
           <Box sx={{ maxWidth: 760, minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
@@ -494,7 +521,7 @@ const Chat = ({
               </Box>
             )}
             {items.length === 0 ? (
-              <EmptyChannel handle={channelHandle} />
+              <EmptyChannel company={company} label={channelLabel} />
             ) : (
               items.map((item) =>
                 item.kind === 'date' ? (
@@ -551,7 +578,7 @@ const Chat = ({
       </Box>
 
       <Composer
-        placeholder={`Message ${channelHandle}. @ to mention, # for a task`}
+        placeholder={`Message ${channelLabel}. @ to mention, # for a task`}
         members={mentionMembers}
         issues={mentionIssues}
         currentUserId={myUid}
@@ -600,11 +627,11 @@ function CenteredNote({ children }: { children: React.ReactNode }) {
   );
 }
 
-function EmptyChannel({ handle }: { handle: string }) {
+function EmptyChannel({ company, label }: { company: boolean; label: string }) {
   return (
     <Box sx={{ pb: 3 }}>
       <Typography sx={{ color: t.colors.textPrimary, fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, mb: 0.5 }}>
-        This is the start of {handle}
+        {company ? 'Everyone in the workspace reads this channel.' : `This is the start of the channel for ${label}.`}
       </Typography>
       <Typography level="body-sm" sx={{ color: t.colors.textTertiary }}>
         Share an update, ask a question, or mention a teammate or doc with @ and a task with #.

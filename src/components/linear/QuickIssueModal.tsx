@@ -2,7 +2,8 @@
 
 import { PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect } from 'react';
-import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button } from '@mui/joy';
+import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button, ListDivider } from '@mui/joy';
+import ConfirmDialog from '../ConfirmDialog';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
 import { getModKeyLabel } from '../../lib/keyboardShortcuts';
@@ -47,6 +48,11 @@ export default function QuickIssueModal({
   const [severity, setSeverity] = useState<string>('high');
   const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // Assigning a task in a project to someone who isn't on it adds them to the
+  // project (the database does it, migration 43). The person assigning is told
+  // first. `joinConfirmed` remembers a yes for this person and project.
+  const [joinAsk, setJoinAsk] = useState<{ uid: string; thenSubmit: boolean } | null>(null);
+  const [joinConfirmed, setJoinConfirmed] = useState<{ uid: string; projectId: string } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -60,12 +66,20 @@ export default function QuickIssueModal({
       setPriority(defaultType === 'bug' ? 'high' : 'medium');
       setSeverity('high');
       setDueDate('');
+      setJoinAsk(null);
+      setJoinConfirmed(null);
     }
   }, [open, defaultType, defaultProjectId, defaultDepartmentId, currentUser?.uid]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = async (e?: React.FormEvent, joinAnswered = false) => {
     if (e) e.preventDefault();
     if (!title.trim() || !currentWorkspace?.id || submitting) return;
+    // Chosen before the project, or the project changed after the person:
+    // ask now, then create.
+    if (!joinAnswered && needsJoinQuestion(assigneeId)) {
+      setJoinAsk({ uid: assigneeId, thenSubmit: true });
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -109,13 +123,40 @@ export default function QuickIssueModal({
 
   const selectedProjectObj = projects.find((p) => p.id === projectId);
   const projectMemberIds: string[] = selectedProjectObj?.memberIds || [];
-  const availableOwners =
-    projectMemberIds.length > 0
-      ? members.filter((m) => projectMemberIds.includes(m.uid))
-      : departmentId
-      ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(departmentId))
-      : members;
-  const ownerOptions = availableOwners.length > 0 ? availableOwners : members;
+  // With a project: its people first, then everyone else in the workspace
+  // (choosing one of them adds them to the project). With only a team: that
+  // team's people. With neither: everyone.
+  const onProject = selectedProjectObj ? members.filter((m) => projectMemberIds.includes(m.uid)) : [];
+  const offProject = selectedProjectObj ? members.filter((m) => !projectMemberIds.includes(m.uid)) : [];
+  const availableOwners = selectedProjectObj
+    ? onProject
+    : departmentId
+    ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(departmentId))
+    : members;
+  const ownerOptions = selectedProjectObj ? onProject : availableOwners.length > 0 ? availableOwners : members;
+
+  function needsJoinQuestion(uid: string) {
+    if (!uid || !selectedProjectObj || projectMemberIds.includes(uid)) return false;
+    return !(joinConfirmed?.uid === uid && joinConfirmed.projectId === selectedProjectObj.id);
+  }
+  const chooseAssignee = (uid: string) => {
+    if (needsJoinQuestion(uid)) setJoinAsk({ uid, thenSubmit: false });
+    else setAssigneeId(uid);
+  };
+  const personOption = (m: any) => {
+    const name = m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email;
+    return (
+      <Option key={m.uid} value={m.uid} label={name}>
+        <PersonChip person={m} name={name} size={18} tooltip={false} />
+      </Option>
+    );
+  };
+  const joinAskName = (() => {
+    if (!joinAsk) return '';
+    if (joinAsk.uid === (currentUser?.uid || currentUser?.id)) return 'You';
+    const m = members.find((x) => x.uid === joinAsk.uid);
+    return m?.name || m?.email || 'This person';
+  })();
   // Labels come from the whole workspace, so two people with one name stay apart.
   const ownerLabels = personLabels(members.length ? members : ownerOptions);
 
@@ -133,6 +174,7 @@ export default function QuickIssueModal({
   const fieldSx = { ...quietFieldSx, ml: 0, width: '100%' };
 
   return (
+    <>
     <Modal open={open} onClose={() => !submitting && onClose()}>
       <ModalDialog
         aria-labelledby="quick-issue-heading"
@@ -245,31 +287,34 @@ export default function QuickIssueModal({
               alignItems: 'center',
             }}
           >
-            <Typography component="span" sx={labelSx}>Owner</Typography>
+            <Typography component="span" sx={labelSx}>Assign to</Typography>
             <Select
               variant="plain"
               size="sm"
-              aria-label="Owner"
+              aria-label="Assign to"
               value={assigneeId}
-              onChange={(_, val) => setAssigneeId((val as string) || '')}
+              onChange={(_, val) => chooseAssignee((val as string) || '')}
               startDecorator={assigneeId ? <PersonAvatar uid={assigneeId} size={18} tooltip={false} /> : undefined}
               sx={fieldSx}
             >
-              <Option value="">No owner</Option>
-              {ownerOptions.map((m) => (
-                <Option
-                  key={m.uid}
-                  value={m.uid}
-                  label={m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
-                >
-                  <PersonChip
-                    person={m}
-                    name={m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email}
-                    size={18}
-                    tooltip={false}
-                  />
-                </Option>
-              ))}
+              <Option value="">No one</Option>
+              {ownerOptions.map(personOption)}
+              {/* Joy's list marks each direct child, so these are plain items in
+                  an array, never a fragment (a fragment can't take those marks). */}
+              {offProject.length > 0
+                ? [
+                    <ListDivider key="off-divider" role="none" />,
+                    <Typography
+                      key="off-heading"
+                      component="li"
+                      role="presentation"
+                      sx={{ px: 1.5, py: 0.75, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}
+                    >
+                      Not on this project yet
+                    </Typography>,
+                    ...offProject.map(personOption),
+                  ]
+                : null}
             </Select>
 
             <Typography component="label" htmlFor="quick-issue-due" sx={labelSx}>Due</Typography>
@@ -344,5 +389,24 @@ export default function QuickIssueModal({
         </form>
       </ModalDialog>
     </Modal>
+      <ConfirmDialog
+        open={Boolean(joinAsk)}
+        title="Add to the project?"
+        confirmLabel={joinAsk?.thenSubmit ? 'Assign and create' : 'Assign'}
+        onCancel={() => setJoinAsk(null)}
+        onConfirm={() => {
+          if (!joinAsk || !selectedProjectObj) return;
+          const ask = joinAsk;
+          setAssigneeId(ask.uid);
+          setJoinConfirmed({ uid: ask.uid, projectId: selectedProjectObj.id });
+          setJoinAsk(null);
+          if (ask.thenSubmit) handleSubmit(undefined, true);
+        }}
+      >
+        {joinAskName === 'You' ? 'You aren’t' : `${joinAskName} isn’t`} on {selectedProjectObj?.name || 'this project'}.{' '}
+        Assigning this task adds {joinAskName === 'You' ? 'you' : 'them'} to the project automatically, so{' '}
+        {joinAskName === 'You' ? 'you' : 'they'} can see its other tasks too.
+      </ConfirmDialog>
+    </>
   );
 }

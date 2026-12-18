@@ -15,6 +15,8 @@ import {
 } from '@mui/joy';
 import { linearTokens, quietFieldSx, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
+import { canChangeIssueStatus } from '../../lib/permissions';
+import StatusDot, { savingText } from '../ui/StatusDot';
 import ConfirmDialog from '../ConfirmDialog';
 import InlineEdit, { EditedMark, useEditWindow } from '../ui/InlineEdit';
 import { SendKey } from '../ui/AskLine';
@@ -68,7 +70,19 @@ export default function IssueDetailDrawer({
 }: IssueDetailDrawerProps) {
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const toast = useToast();
-  const canEditStatus = capabilities?.canEditIssue ?? false;
+  // A status change shows at once. `saving` until the server confirms; the
+  // value stays until the task itself (updated live) has the new status.
+  const [optimisticStatus, setOptimisticStatus] = useState<{ value: string; saving: boolean } | null>(null);
+  useEffect(() => {
+    setOptimisticStatus(null);
+  }, [issue?.id]);
+  useEffect(() => {
+    if (optimisticStatus && !optimisticStatus.saving && issue?.status === optimisticStatus.value) {
+      setOptimisticStatus(null);
+    }
+  }, [issue?.status, optimisticStatus]);
+  // Only the task's owner (with no owner, its creator) changes the status.
+  const canEditStatus = canChangeIssueStatus(issue, currentUser?.uid || currentUser?.id);
   const creatorId = issue?.reporter_id || issue?.created_by;
   const canEditAllFields = Boolean(
     capabilities?.canManageWorkspace ||
@@ -121,6 +135,9 @@ export default function IssueDetailDrawer({
   const [description, setDescription] = useState('');
   const [isClosing, setIsClosing] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // Assigning a task in a project to someone who isn't on it adds them to the
+  // project (the database does it, migration 43). Asked first.
+  const [joinAsk, setJoinAsk] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const highlightedCommentRef = useRef<HTMLDivElement | null>(null);
 
@@ -193,7 +210,7 @@ export default function IssueDetailDrawer({
   }, [issueOpen]);
 
   const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete) return;
+    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete || joinAsk) return;
     if (e.key === 'Escape') {
       // Let Escape dismiss the mention list first.
       if (mentionTrigger && mentionSuggestions.length > 0) return;
@@ -263,16 +280,29 @@ export default function IssueDetailDrawer({
   if (!issue) return null;
 
   const typeToken = linearTokens.colors.issueType[issue.issue_type] || linearTokens.colors.issueType.feature;
-  // Same-named people stay apart in the closed Owner field too.
+  // Same-named people stay apart in the closed "Assigned to" field too.
   const ownerLabels = personLabels(members);
   // The plain name; hovering it shows the job title.
   const personLabel = (uid?: string | null) => {
     const m = uid ? members.find((x) => x.uid === uid) : null;
     return m ? m.name || m.email : null;
   };
-  const statusToken = linearTokens.colors.status[issue.status] || linearTokens.colors.status.todo;
+  const shownStatus = optimisticStatus?.value ?? issue.status;
+  const statusSaving = Boolean(optimisticStatus?.saving);
+  const statusToken = linearTokens.colors.status[shownStatus] || linearTokens.colors.status.todo;
 
-  const handleFieldChange = async (field: string, value: any) => {
+  const handleStatusChange = async (value: string) => {
+    if (value === shownStatus) return;
+    setOptimisticStatus({ value, saving: true });
+    const saved = await handleFieldChange('status', value);
+    // A later change may have replaced this one meanwhile: only touch our own.
+    setOptimisticStatus((prev) =>
+      prev?.value !== value ? prev : saved ? { value, saving: false } : null
+    );
+  };
+
+  /** Saves one field. Returns false (after showing why) if it wasn't saved. */
+  const handleFieldChange = async (field: string, value: any): Promise<boolean> => {
     try {
       await updateIssue(issue.id, { [field]: value || null });
       const actorId = currentUser?.uid || currentUser?.id || null;
@@ -307,6 +337,7 @@ export default function IssueDetailDrawer({
           }).catch(console.error);
         }
       }
+      return true;
     } catch (err) {
       const FIELD_LABELS: Record<string, string> = {
         status: 'status',
@@ -316,8 +347,19 @@ export default function IssueDetailDrawer({
         description: 'description',
       };
       toast.error(err, `Couldn't change the ${FIELD_LABELS[field] || field}.`);
+      return false;
     }
   };
+
+  const issueProject = issue.project_id ? projects.find((p: any) => p.id === issue.project_id) : null;
+  const chooseAssignee = (uid: string) => {
+    if (uid === (issue.assignee_id || '')) return;
+    if (uid && issueProject && !(issueProject.memberIds || []).includes(uid)) setJoinAsk(uid);
+    else handleFieldChange('assignee_id', uid);
+  };
+  const myUid = currentUser?.uid || currentUser?.id;
+  const joinAskIsMe = Boolean(joinAsk && joinAsk === myUid);
+  const joinAskName = joinAsk ? (joinAskIsMe ? 'You' : personLabel(joinAsk) || 'This person') : '';
 
   const handleSaveDescription = async () => {
     if (description === (issue.description || '')) return;
@@ -434,9 +476,7 @@ export default function IssueDetailDrawer({
     color: t.colors.textPrimary,
     lineHeight: '32px',
   };
-  const statusDot = (color: string) => (
-    <Box aria-hidden component="span" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: color, flexShrink: 0 }} />
-  );
+  const statusDot = (color: string, saving = false) => <StatusDot color={color} saving={saving} />;
 
   return (
     <>
@@ -554,13 +594,15 @@ export default function IssueDetailDrawer({
                 <Select
                   variant="plain"
                   size="sm"
-                  value={issue.status}
-                  onChange={(e, val) => e && val && handleFieldChange('status', val)}
+                  value={shownStatus}
+                  onChange={(e, val) => e && val && handleStatusChange(val as string)}
                   aria-label="Status"
+                  aria-busy={statusSaving}
                   renderValue={(o) => (
                     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
-                      {statusDot(statusToken.color)}
+                      {statusDot(statusToken.color, statusSaving)}
                       {o?.label}
+                      {statusSaving && savingText}
                     </Box>
                   )}
                   sx={quietFieldSx}
@@ -580,20 +622,20 @@ export default function IssueDetailDrawer({
               )}
             </Property>
 
-            <Property label="Owner">
+            <Property label="Assigned to">
               {canEditAllFields ? (
                 <Select
                   variant="plain"
                   size="sm"
                   value={issue.assignee_id || ''}
-                  onChange={(e, val) => e && handleFieldChange('assignee_id', val)}
-                  aria-label="Owner"
+                  onChange={(e, val) => e && chooseAssignee((val as string) || '')}
+                  aria-label="Assigned to"
                   startDecorator={issue.assignee_id ? <PersonAvatar uid={issue.assignee_id} size={18} tooltip={false} /> : undefined}
                   sx={quietFieldSx}
                 >
-                  <Option value="">No owner</Option>
+                  <Option value="">No one</Option>
                   {issue.assignee_id && !members.some((m) => m.uid === issue.assignee_id) ? (
-                    <Option value={issue.assignee_id} label="Current owner">Current owner</Option>
+                    <Option value={issue.assignee_id} label="Current assignee">Current assignee</Option>
                   ) : null}
                   {members.map((m) => (
                     <Option key={m.uid} value={m.uid} label={ownerLabels.get(m.uid) || m.email}>
@@ -606,7 +648,7 @@ export default function IssueDetailDrawer({
                   {issue.assignee_id && personLabel(issue.assignee_id) ? (
                     <PersonChip uid={issue.assignee_id} name={personLabel(issue.assignee_id) || undefined} size={18} />
                   ) : (
-                    'No owner'
+                    'No one'
                   )}
                 </Typography>
               )}
@@ -1017,6 +1059,21 @@ export default function IssueDetailDrawer({
           </Box>
         </Box>
       </Box>
+      <ConfirmDialog
+        open={Boolean(joinAsk)}
+        title="Add to the project?"
+        confirmLabel="Assign"
+        onCancel={() => setJoinAsk(null)}
+        onConfirm={() => {
+          const uid = joinAsk;
+          setJoinAsk(null);
+          if (uid) handleFieldChange('assignee_id', uid);
+        }}
+      >
+        {joinAskIsMe ? 'You aren’t' : `${joinAskName} isn’t`} on {issueProject?.name || 'this project'}.{' '}
+        Assigning this task adds {joinAskIsMe ? 'you' : 'them'} to the project automatically, so{' '}
+        {joinAskIsMe ? 'you' : 'they'} can see its other tasks too.
+      </ConfirmDialog>
       <ConfirmDialog
         open={Boolean(commentToDelete)}
         title="Delete comment?"

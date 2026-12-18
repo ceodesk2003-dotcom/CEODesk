@@ -8,6 +8,7 @@ import {
   Button,
 } from '@mui/joy';
 import { linearTokens, primaryButtonSx } from '../../theme/linearTheme';
+import { isMacOS, shortcutFor, shortcutText } from '../../lib/keyboardShortcuts';
 import { useAuth } from '../../contexts/AuthContext';
 import { useNavigate } from '../../utils/navigation';
 import {
@@ -23,7 +24,11 @@ import {
   subscribeToNotifications,
   markNotificationRead,
   getUnreadNotificationCount,
+  getChannelUnreadCounts,
+  subscribeToWorkspaceChatInserts,
+  getEodReportById,
 } from '../../lib/supabaseService';
+import { CHANNEL_READ_EVENT, channelKeyOf } from '../../lib/channelReads';
 import { Modal, ModalDialog, Input } from '@mui/joy';
 import { setWorkspaceCacheField } from '../../lib/sessionCache';
 
@@ -42,8 +47,10 @@ import { PeopleProvider } from '../ui/People';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspaceData } from './shell/useWorkspaceData';
-import AppNav from './shell/AppNav';
+import AppNav, { type NavView } from './shell/AppNav';
+import { PROJECT_TABS, type ProjectTab } from './projectTabs';
 import IssueDetailDrawer from './IssueDetailDrawer';
+import QuickIssueModal from './QuickIssueModal';
 import HomeView from '../home/HomeView';
 import { setupStep, lockedViews, rememberedDone, rememberDone, type SetupStep } from '../../lib/home/setup';
 import dynamic from 'next/dynamic';
@@ -52,29 +59,37 @@ import dynamic from 'next/dynamic';
 // Home and Tasks stay in the main bundle because they're the landing pages.
 const loadProjects = () => import('./ProjectsView');
 const loadTeamWorkspace = () => import('./TeamWorkspaceView');
-const loadChannels = () => import('./CompanyChannels');
+const loadTeams = () => import('./TeamsView');
+const loadProjectWorkspace = () => import('./ProjectWorkspaceView');
+const loadChat = () => import('../Chat');
 const loadReports = () => import('./EodReportsView');
 const loadGodsEye = () => import('../../views/GodsEye');
 const loadPeople = () => import('../../views/TeamManagement');
 const loadDocs = () => import('./DriveDocumentManager');
-const ProjectsView = dynamic(loadProjects);
-const TeamWorkspaceView = dynamic(loadTeamWorkspace);
-const CompanyChannels = dynamic(loadChannels);
-const EodReportsView = dynamic(loadReports);
-const GodsEye = dynamic(loadGodsEye);
-const TeamManagement = dynamic(loadPeople);
-const DriveDocumentManager = dynamic(() => loadDocs().then((m) => m.DriveDocumentManager));
+// `loading` gives each page its own Suspense boundary. Without one, a page whose
+// file hasn't arrived yet suspends up to the app's root boundary and the whole
+// screen (nav included) blanks for a moment. With it, only the page area waits.
+// Next requires the options written inline in each call (an object literal).
+const ProjectsView = dynamic(loadProjects, { loading: () => null });
+const TeamWorkspaceView = dynamic(loadTeamWorkspace, { loading: () => null });
+const TeamsView = dynamic(loadTeams, { loading: () => null });
+const ProjectWorkspaceView = dynamic(loadProjectWorkspace, { loading: () => null });
+const Chat = dynamic(loadChat, { loading: () => null });
+const EodReportsView = dynamic(loadReports, { loading: () => null });
+const GodsEye = dynamic(loadGodsEye, { loading: () => null });
+const TeamManagement = dynamic(loadPeople, { loading: () => null });
+const DriveDocumentManager = dynamic(() => loadDocs().then((m) => m.DriveDocumentManager), { loading: () => null });
 
 /** Fetch the other pages once the app is idle, so switching to them is instant. */
 function preloadPages() {
-  [loadProjects, loadTeamWorkspace, loadChannels, loadReports, loadGodsEye, loadPeople, loadDocs].forEach((load) =>
+  [loadProjects, loadTeamWorkspace, loadTeams, loadProjectWorkspace, loadChat, loadReports, loadGodsEye, loadPeople, loadDocs].forEach((load) =>
     load().catch(() => {})
   );
 }
 
 import { pressable } from '@/lib/a11y';
 
-type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'teamview' | 'channels' | 'eod' | 'godseye' | 'documents' | 'team';
+type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'projectview' | 'teamview' | 'company' | 'eod' | 'godseye' | 'documents' | 'team';
 
 const VIEW_TITLES: Record<ActiveView, string> = {
   home: 'Home',
@@ -83,31 +98,38 @@ const VIEW_TITLES: Record<ActiveView, string> = {
   issues: 'Tasks',
   bugs: 'Errors',
   projects: 'Projects',
+  projectview: 'Project',
+  company: 'Company',
   teamview: 'Team',
-  channels: 'Channels',
   eod: 'Reports',
   godseye: 'GodsEye',
   documents: 'Docs',
   team: 'People',
 };
 
-const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'teamview', 'channels', 'eod', 'godseye', 'documents', 'team'];
-const TEAM_TABS = ['tasks', 'projects', 'channel', 'people'] as const;
+const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'godseye', 'documents', 'team'];
+const TEAM_TABS = ['tasks', 'channel', 'reports', 'people'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
-/** The view, team and team tab named in the address bar, if any. */
+/** The view, team, project and tab named in the address bar, if any. */
 function readLocation() {
-  if (typeof window === 'undefined') return { view: null as ActiveView | null, team: null as string | null, tab: null as TeamTab | null };
+  if (typeof window === 'undefined')
+    return { view: null as ActiveView | null, team: null as string | null, tab: null as TeamTab | null, project: null as string | null, ptab: null as ProjectTab | null };
   const params = new URLSearchParams(window.location.search);
   const rawView = params.get('view') as ActiveView | null;
   const rawTab = params.get('tab') as TeamTab | null;
   return {
     // Google Drive connection is turned off (2026-12-17); ?drive=connected no longer opens Docs.
     // view: rawView && VALID_VIEWS.includes(rawView) ? rawView : params.get('drive') === 'connected' ? 'documents' : null,
-    view: rawView && VALID_VIEWS.includes(rawView) ? rawView : null,
+    // The Channels page is gone: its old links open the company channel.
+    // The Channels page is gone: its old links open the company channel.
+    view: (rawView as string) === 'channels' ? 'company' : rawView && VALID_VIEWS.includes(rawView) ? rawView : null,
     team: params.get('team'),
     // Old links said "overview"; that page is now the team's tasks.
-    tab: (rawTab as string) === 'overview' ? 'tasks' : rawTab && (TEAM_TABS as readonly string[]).includes(rawTab) ? rawTab : null,
+    // Old links said "overview" or "projects"; those parts are now the team's tasks and its projects line.
+    tab: ['overview', 'projects'].includes(rawTab as string) ? 'tasks' : rawTab && (TEAM_TABS as readonly string[]).includes(rawTab) ? rawTab : null,
+    project: params.get('project'),
+    ptab: (PROJECT_TABS as readonly string[]).includes(params.get('ptab') || '') ? (params.get('ptab') as ProjectTab) : null,
   };
 }
 
@@ -132,6 +154,11 @@ export default function LinearShell() {
   const [newTeamName, setNewTeamName] = useState('');
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [teamTab, setTeamTab] = useState<TeamTab>(() => readLocation().tab || 'tasks');
+  // The project page: which project, which tab, and whether it was opened in
+  // the app (then Back goes back) or from an address (then Back goes up).
+  const [projectId, setProjectId] = useState<string | null>(() => readLocation().project);
+  const [projectTab, setProjectTab] = useState<ProjectTab>(() => readLocation().ptab || 'tasks');
+  const [projectOpenedHere, setProjectOpenedHere] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [highlightedSource, setHighlightedSource] = useState<{
@@ -251,13 +278,11 @@ export default function LinearShell() {
   useLayoutEffect(() => {
     if (stepsKnown && viewBlocked) {
       setActiveView('home');
-      setCreateIssueTrigger(null);
+      setNewTask(null);
     }
   }, [stepsKnown, viewBlocked, activeView]);
   const [selectedDepartment, setSelectedDepartment] = useState<any>(null);
-  const [selectedProject, setSelectedProject] = useState<any>(null);
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
-  const [issueScope, setIssueScope] = useState<'all' | 'mine'>('all');
   // One issue panel for the whole app: open any task from anywhere.
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -274,13 +299,15 @@ export default function LinearShell() {
       setBannerClosing(false);
     }, 200);
   };
-  const [createIssueTrigger, setCreateIssueTrigger] = useState<{
-    type: 'feature' | 'bug' | 'todo';
-    nonce: number;
+  // The one "New task" window. It opens from the sidebar, ⌘K or the
+  // shortcut, on top of the page you're on, and starts from that page: a
+  // team page chooses the team, a project's tasks choose the project, the
+  // Errors page chooses "Error".
+  const [newTask, setNewTask] = useState<{
+    type: 'feature' | 'bug';
+    departmentId: string | null;
+    projectId: string | null;
   } | null>(null);
-  // Once Tasks/Errors has opened the window, forget the request; otherwise the
-  // page would open it again every time it's visited.
-  const clearCreateIssueTrigger = useCallback(() => setCreateIssueTrigger(null), []);
 
   // A deleted issue disappears from lists and its unread notifications go with it.
   const handleIssueDeleted = (deletedId: string) => {
@@ -289,6 +316,42 @@ export default function LinearShell() {
       prev.filter((n) => !(n.target_view === 'issues' && n.target_id === deletedId && !n.is_read))
     );
   };
+
+  // New messages per channel, for the counts in the navigation. One call on
+  // opening; again shortly after someone else posts or you read a channel.
+  const [channelUnread, setChannelUnread] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const wsId = currentWorkspace?.id;
+    const uid = currentUser?.uid || currentUser?.id;
+    if (!wsId || !uid) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const load = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        getChannelUnreadCounts(wsId)
+          .then((counts) => !stopped && setChannelUnread(counts))
+          .catch(console.error);
+      }, 500);
+    };
+    load();
+    const unsub = subscribeToWorkspaceChatInserts(wsId, (row) => {
+      if (row?.sender_id && row.sender_id === uid) return;
+      load();
+    });
+    const onRead = (e: Event) => {
+      const channel = (e as CustomEvent<{ channel: string }>).detail?.channel;
+      if (channel) setChannelUnread((prev) => (prev[channel] ? { ...prev, [channel]: 0 } : prev));
+      load();
+    };
+    window.addEventListener(CHANNEL_READ_EVENT, onRead);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      unsub();
+      window.removeEventListener(CHANNEL_READ_EVENT, onRead);
+    };
+  }, [currentWorkspace?.id, currentUser?.uid, currentUser?.id]);
 
   // Open the first team by default once teams are known.
   useEffect(() => {
@@ -397,6 +460,30 @@ export default function LinearShell() {
         return mDepts.some((did) => myDepartmentIds.includes(did));
       })
     : members;
+
+  // The nav's own places: your team(s) and the projects you're on.
+  const myTeams = departments.filter((d) => myDepartmentIds.includes(d.id));
+  const myProjects = projects.filter((p) => Array.isArray(p.memberIds) && p.memberIds.includes(currentUid));
+
+  const canCreateTask = Boolean(capabilities?.canCreateIssue) && !locked.has('issues');
+  // New task: go to your tasks, where it will appear, and open the form there.
+  // The form starts with the team or project you were looking at.
+  const openNewTask = () => {
+    if (!canCreateTask) return;
+    const form = {
+      type: shownView === 'bugs' ? 'bug' : 'feature',
+      departmentId: shownView === 'teamview' ? selectedDepartment?.id || null : null,
+      projectId:
+        shownView === 'projectview'
+          ? projectId
+          : shownView === 'issues' || shownView === 'bugs'
+            ? selectedProjectFilter || null
+            : null,
+    } as const;
+    setSelectedProjectFilter(null);
+    openView('issues');
+    setNewTask(form);
+  };
 
   // Keep the selected team within the teams this person can see.
   useEffect(() => {
@@ -554,11 +641,57 @@ export default function LinearShell() {
 
   const openTeam = (dept: any, tab: TeamTab = 'tasks') => openView('teamview', { team: dept, tab });
 
-  // There is no Teams page any more (teams are a list in the nav). Old links,
-  // the palette's "Teams" and G T land on your current team instead.
+  const openProject = useCallback(
+    (id: string, tab: ProjectTab = 'tasks') => {
+      setProjectId(id);
+      setProjectTab(tab);
+      setProjectOpenedHere(true);
+      openView('projectview');
+    },
+    [openView]
+  );
+  /** Opens a channel where it lives, by its team or project id; no id is the company channel. */
+  const openChannel = (id: string | null) => {
+    const team = id ? visibleDepartments.find((d: any) => d.id === id) : null;
+    if (team && !locked.has('teamview')) return openTeam(team, 'channel');
+    if (id && visibleProjects.some((p: any) => p.id === id)) return openProject(id, 'channel');
+    openView('company');
+  };
+
+  const leaveProject = () => {
+    if (projectOpenedHere) window.history.back();
+    else openView(isManager ? 'projects' : 'home');
+  };
+
+  // The Teams page is for the people who run the workspace. For everyone else,
+  // old links, the palette's "Teams" and G T land on their own team.
   useEffect(() => {
-    if (activeView === 'teams' && !viewBlocked) setActiveView('teamview');
-  }, [activeView, viewBlocked]);
+    if (activeView === 'teams' && !viewBlocked && roleKnown && !isManager) setActiveView('teamview');
+  }, [activeView, viewBlocked, roleKnown, isManager]);
+
+  /**
+   * Opens a report where it lives: your own in My report; someone else's in
+   * their team's Reports, or else in a project's Reports it was ticked for.
+   * When only its id is known, it is looked up first.
+   */
+  const openReport = async (ref: { id: string; date?: string | null; userId?: string | null; departmentId?: string | null; projectIds?: string[] }) => {
+    let report: any = ref;
+    if (!ref.userId || !ref.date) {
+      const row = await getEodReportById(ref.id).catch(() => null);
+      if (row) report = { id: row.id, date: row.report_date, userId: row.user_id, departmentId: row.department_id, projectIds: row.projectIds };
+    }
+    setHighlightedSource({ snippet: '', reportId: report.id, reportDate: report.date || undefined, nonce: Date.now() });
+    if (!report.userId || report.userId === currentUid) return openView('eod');
+    const author = members.find((m: any) => m.uid === report.userId);
+    const authorTeams: string[] = author?.departmentIds || (author?.departmentId ? [author.departmentId] : []);
+    const team =
+      visibleDepartments.find((d: any) => d.id === report.departmentId) ||
+      visibleDepartments.find((d: any) => authorTeams.includes(d.id));
+    if (team && !locked.has('teamview')) return openTeam(team, 'reports');
+    const projectId = (report.projectIds || []).find((id: string) => visibleProjects.some((p: any) => p.id === id));
+    if (projectId) return openProject(projectId, 'reports');
+    openView('eod');
+  };
 
   /** Where a notification (in the list or the live banner) leads. */
   const routeNotification = (n: any) => {
@@ -566,20 +699,18 @@ export default function LinearShell() {
       if (n.target_id) openIssue(n.target_id);
       else openView('issues');
     } else if (n.target_view === 'channels') {
-      if (n.target_id) {
-        const dept = departments.find((d) => d.id === n.target_id);
-        const proj = projects.find((p) => p.id === n.target_id);
-        if (dept) setSelectedDepartment(dept);
-        if (proj) setSelectedProject(proj);
-      }
-      openView('channels');
+      // A message: open its channel and point it out.
+      if (n.body) setHighlightedSource({ snippet: n.body, nonce: Date.now() });
+      openChannel(n.target_id || null);
     } else if (n.target_view === 'teamview') {
       const dept = n.target_id ? departments.find((d) => d.id === n.target_id) : null;
       openView('teamview', { team: dept || undefined, tab: 'tasks' });
     } else if (n.target_view === 'projects') {
-      openView('projects');
+      if (n.target_id && projects.some((p) => p.id === n.target_id)) openProject(n.target_id);
+      else openView('projects');
     } else if (n.target_view === 'eod') {
-      openView('eod');
+      if (n.target_id) void openReport({ id: n.target_id });
+      else openView('eod');
     } else {
       openView('notifications');
     }
@@ -599,12 +730,19 @@ export default function LinearShell() {
     else params.delete('team');
     if (activeView === 'teamview') params.set('tab', teamTab);
     else params.delete('tab');
+    if (activeView === 'projectview' && projectId) {
+      params.set('project', projectId);
+      params.set('ptab', projectTab);
+    } else {
+      params.delete('project');
+      params.delete('ptab');
+    }
     const next = `${window.location.pathname}?${params.toString()}`;
     const current = `${window.location.pathname}${window.location.search}`;
     if (next === current) return;
     const firstWrite = !window.location.search.includes('view=');
     window.history[firstWrite ? 'replaceState' : 'pushState'](window.history.state, '', next);
-  }, [activeView, selectedDepartment?.id, teamTab]);
+  }, [activeView, selectedDepartment?.id, teamTab, projectId, projectTab]);
 
   // Back and Forward
   useEffect(() => {
@@ -615,6 +753,8 @@ export default function LinearShell() {
         if (dept) setSelectedDepartment(dept);
       }
       if (loc.tab) setTeamTab(loc.tab);
+      if (loc.project) setProjectId(loc.project);
+      if (loc.ptab) setProjectTab(loc.ptab);
       setActiveView(loc.view || 'home');
     };
     window.addEventListener('popstate', onPop);
@@ -663,7 +803,9 @@ export default function LinearShell() {
               : capabilities.accessLabel
             : null
         }
+        groupTitles={[undefined, 'Workspace', 'Your teams', undefined]}
         groups={[
+          // Your work, every day.
           [
             { view: 'home', label: 'Home', shortcut: 'home' },
             { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount, shortcut: 'notifications', show: !locked.has('notifications') },
@@ -672,66 +814,81 @@ export default function LinearShell() {
               label: 'Tasks',
               shortcut: 'tasks',
               show: !locked.has('issues'),
-              // A project's tasks belong to Projects in the nav.
-              active: (shownView === 'issues' || shownView === 'bugs') && !(runsTeams && selectedProjectFilter),
+              // A project's tasks belong to that project in the nav.
+              active: (shownView === 'issues' || shownView === 'bugs') && !selectedProjectFilter,
+              onSelect: () => {
+                setSelectedProjectFilter(null);
+                openView('issues');
+              },
             },
+            { view: 'eod', label: 'My report', shortcut: 'reports', show: !locked.has('eod') },
           ],
+          // The company's shared places.
           [
             {
-              view: 'teams',
-              label: 'Teams',
-              shortcut: 'teams',
-              show: !locked.has('teams'),
-              match: ['teamview'],
-              // A list in the nav, not a page: pick a team and it opens.
-              items: visibleDepartments.map((d: any) => ({
-                id: d.id,
-                label: d.name,
-                active: shownView === 'teamview' && selectedDepartment?.id === d.id,
-              })),
-              onSelectItem: (id: string) => {
-                const dept = visibleDepartments.find((d: any) => d.id === id);
-                if (dept) openTeam(dept);
-              },
-              loading: loadingDepartments,
-              emptyText: isManager ? 'No teams yet.' : 'You’re not in a team yet.',
-              itemAction: isManager ? { label: 'New team', run: () => setShowCreateTeamModal(true) } : undefined,
+              view: 'company',
+              label: 'Company',
+              count: channelUnread[channelKeyOf.company] || 0,
+              show: !locked.has('company'),
             },
             {
               view: 'projects',
               label: 'Projects',
               shortcut: 'projects',
-              show: runsTeams && !locked.has('projects'),
-              active: shownView === 'projects' || (shownView === 'issues' && Boolean(selectedProjectFilter)),
-              // Like Teams: a list in the nav. A project opens its tasks.
-              // Finished projects stay on the All projects page, out of the way.
-              items: visibleProjects
-                .filter((p: any) => p.status !== 'completed' || p.id === selectedProjectFilter)
+              show: !locked.has('projects'),
+              active: shownView === 'projects' || shownView === 'projectview',
+              // The projects you're on, with their new messages. Finished ones stay out of the way.
+              items: myProjects
+                .filter((p: any) => p.status !== 'completed' || (shownView === 'projectview' && p.id === projectId))
                 .map((p: any) => ({
-                id: p.id,
-                label: p.name,
-                active: shownView === 'issues' && selectedProjectFilter === p.id,
-              })),
-              onSelectItem: (id: string) => {
-                setSelectedProjectFilter(id);
-                setActiveView('issues');
-              },
+                  id: p.id,
+                  label: p.name,
+                  active: shownView === 'projectview' && projectId === p.id,
+                  count: channelUnread[channelKeyOf.project(p.id)] || 0,
+                })),
+              onSelectItem: (id: string) => openProject(id),
               loading: loadingProjects,
-              emptyText: 'No projects yet.',
+              emptyText: 'You’re not on a project yet.',
             },
-            // Every team and project conversation in one place.
-            { view: 'channels', label: 'Channels', show: !locked.has('channels') },
-            { view: 'eod', label: 'Reports', shortcut: 'reports', show: !locked.has('eod') },
+            // Admins and up look across every team, on a page of its own.
+            {
+              view: 'teams',
+              label: 'Teams',
+              shortcut: isManager ? 'teams' : undefined,
+              show: isManager && !locked.has('teams'),
+              // A team they're not in belongs here; their own teams light up below.
+              active: shownView === 'teams' || (shownView === 'teamview' && !myTeams.some((d: any) => d.id === selectedDepartment?.id)),
+            },
             { view: 'documents', label: 'Docs', shortcut: 'docs' },
           ],
+          // Your teams: one link each. The team page has its own tabs
+          // (Tasks, Channel, Reports, People), so the nav doesn't repeat them.
+          myTeams.map((d: any, i: number) => ({
+            view: 'teamview' as const,
+            key: `team-${d.id}`,
+            label: d.name,
+            // Members and leads: the first team keeps the Teams shortcut.
+            shortcut: !isManager && i === 0 ? ('teams' as const) : undefined,
+            show: !locked.has('teamview'),
+            active: shownView === 'teamview' && selectedDepartment?.id === d.id,
+            count: channelUnread[channelKeyOf.team(d.id)] || 0,
+            onSelect: () => openTeam(d),
+          })),
           [{ view: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', show: Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye') }],
         ]}
         menu={[
-          { id: 'team', label: 'People', run: () => openView('team'), show: Boolean(capabilities?.canManageWorkspace) },
+          // One page for everyone in the workspace. The master admin and CEO also find
+          // the workspace's own controls there (roles, hand over, delete).
+          {
+            id: 'team',
+            label: capabilities?.isTopLevel ? 'People and workspace' : 'People',
+            run: () => openView('team'),
+            show: Boolean(capabilities?.canManageWorkspace),
+          },
           // Team leads invite members into the teams they lead (the window limits the choices).
           { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
           'divider',
-          { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true) },
+          { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true), phoneOnly: true },
           { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: () => setShortcutsOpen(true) },
           { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection?choose=1') },
           { id: 'bug', label: 'Report a bug', run: () => void openBugReport(), show: canReportBug() },
@@ -739,12 +896,37 @@ export default function LinearShell() {
           { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
         ]}
         onOpenPalette={() => setCommandPaletteOpen(true)}
+        onNewTask={canCreateTask ? openNewTask : undefined}
       />
 
       {/* Main Content Canvas */}
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
+        {/* New task, top right, on the same line as "CEODesk" in the sidebar (wide screens; phones have it in the top bar). */}
+        {canCreateTask && (
+          <Box
+            sx={{
+              display: { xs: 'none', md: 'flex' },
+              alignItems: 'center',
+              position: 'absolute',
+              top: 48,
+              height: 26,
+              // The pages' own side margin, so it lines up with their right edge.
+              right: { md: 48, lg: 80 },
+              zIndex: 2,
+            }}
+          >
+            <Button
+              size="sm"
+              onClick={openNewTask}
+              title={`New task (${shortcutText(shortcutFor('newTask', isMacOS()))})`}
+              sx={{ ...primaryButtonSx, minHeight: 32, px: 2 }}
+            >
+              New task
+            </Button>
+          </Box>
+        )}
         {/* Where you are, quietly. Hidden on small screens, where the top bar says it. */}
-        {!['home', 'teams', 'teamview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'channels', 'documents', 'team'].includes(shownView) && (
+        {!['home', 'teams', 'teamview', 'projectview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'company', 'documents', 'team'].includes(shownView) && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -778,6 +960,8 @@ export default function LinearShell() {
             display: 'flex',
             overflow: 'hidden',
             minHeight: 0,
+            // Room for "New task" above each page's own title row and buttons.
+            pt: canCreateTask ? { md: 3 } : 0,
             animation: 'viewFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
             '@keyframes viewFadeIn': {
               from: { opacity: 0, transform: 'translateY(4px)' },
@@ -817,14 +1001,11 @@ export default function LinearShell() {
               onAddTask={() => {
                 setSelectedProjectFilter(null);
                 setActiveView('issues');
-                setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
+                setNewTask({ type: 'feature', departmentId: null, projectId: null });
               }}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
-              onOpenReport={(report) => {
-                setHighlightedSource({ snippet: '', reportId: report.id, reportDate: report.date, nonce: Date.now() });
-                openView('eod');
-              }}
+              onOpenReport={(report) => void openReport(report)}
               onInvite={capabilities?.canManageWorkspace || capabilities?.isLead ? () => setShowTeammateModal(true) : undefined}
             />
           )}
@@ -837,13 +1018,12 @@ export default function LinearShell() {
               initialProjectId={selectedProjectFilter}
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
-              initialScope={runsTeams ? issueScope : undefined}
+              // My tasks: what's assigned to you. A project's tasks: all of them.
+              initialScope={selectedProjectFilter ? 'all' : 'mine'}
               projects={visibleProjects}
               departments={visibleDepartments}
               members={visibleMembers}
               externalIssues={visibleIssues}
-              externalCreateTrigger={createIssueTrigger}
-              onExternalCreateHandled={clearCreateIssueTrigger}
               onIssueDeleted={handleIssueDeleted}
             />
           )}
@@ -858,8 +1038,6 @@ export default function LinearShell() {
               departments={visibleDepartments}
               members={visibleMembers}
               externalIssues={visibleIssues}
-              externalCreateTrigger={createIssueTrigger}
-              onExternalCreateHandled={clearCreateIssueTrigger}
               onIssueDeleted={handleIssueDeleted}
             />
           )}
@@ -870,14 +1048,7 @@ export default function LinearShell() {
               departments={visibleDepartments}
               members={visibleMembers}
               externalIssues={visibleIssues}
-              onOpenProjectIssues={(projectId) => {
-                setSelectedProjectFilter(projectId);
-                setActiveView('issues');
-              }}
-              onOpenProjectChannel={(project) => {
-                setSelectedProject(project);
-                setActiveView('channels');
-              }}
+              onOpenProject={openProject}
               onOpenCreateTeam={() => setShowCreateTeamModal(true)}
               loading={loadingProjects}
             />
@@ -889,6 +1060,8 @@ export default function LinearShell() {
               members={visibleMembers}
               allMembers={members}
               issues={visibleIssues}
+              projects={visibleProjects}
+              myProjects={myProjects}
               onOpenIssue={openIssue}
               highlightSnippet={highlightedSource?.snippet || null}
               highlightReportId={highlightedSource?.reportId || null}
@@ -906,14 +1079,8 @@ export default function LinearShell() {
               members={visibleMembers}
               projects={visibleProjects}
               issues={visibleIssues}
-              onOpenProjectIssues={(projectId) => {
-                setSelectedProjectFilter(projectId);
-                setActiveView('issues');
-              }}
-              onOpenProjectChannel={(project) => {
-                setSelectedProject(project);
-                setActiveView('channels');
-              }}
+              onOpenProject={openProject}
+              onOpenIssue={openIssue}
               onOpenMembers={() => setActiveView('team')}
               onRenameTeam={isManager ? handleRenameTeam : undefined}
               onDeleteTeam={isManager ? handleDeleteTeam : undefined}
@@ -921,20 +1088,87 @@ export default function LinearShell() {
               loadingIssues={loadingIssues}
               onIssueDeleted={handleIssueDeleted}
               onRefreshMembers={refreshMembers}
+              highlightSnippet={highlightedSource?.snippet || null}
+              onHighlightShown={handleHighlightShown}
+              highlightReportId={highlightedSource?.reportId || null}
+              highlightReportDate={highlightedSource?.reportDate || null}
             />
           )}
 
-          {shownView === 'channels' && (
-            <CompanyChannels
+          {shownView === 'teams' && isManager && (
+            <TeamsView
               departments={visibleDepartments}
+              members={members}
               projects={visibleProjects}
-              selectedDepartment={selectedDepartment}
-              selectedProject={selectedProject}
-              onSelectDepartment={setSelectedDepartment}
-              onSelectProject={setSelectedProject}
+              issues={visibleIssues}
+              loading={loadingDepartments}
+              onOpenTeam={(team: any) => openTeam(team)}
+              onCreateTeam={() => setShowCreateTeamModal(true)}
+            />
+          )}
+
+          {shownView === 'projectview' && (
+            <ProjectWorkspaceView
+              project={visibleProjects.find((p: any) => p.id === projectId) || null}
+              loading={loadingProjects}
+              tab={projectTab}
+              onTabChange={setProjectTab}
+              onBack={leaveProject}
+              onOpenIssue={openIssue}
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
+              highlightReportId={highlightedSource?.reportId || null}
+              highlightReportDate={highlightedSource?.reportDate || null}
+              departments={departments}
+              allMembers={members}
+              assignableMembers={visibleMembers}
+              issues={visibleIssues}
+              loadingIssues={loadingIssues}
+              onIssueDeleted={handleIssueDeleted}
+              openableTeamIds={locked.has('teamview') ? [] : visibleDepartments.map((d: any) => d.id)}
+              onOpenTeam={(d: any) => {
+                const team = visibleDepartments.find((v: any) => v.id === d.id);
+                if (team) openTeam(team);
+              }}
             />
+          )}
+
+          {shownView === 'company' && (
+            // The whole company's channel: everyone reads and posts here.
+            <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+              <Box sx={{ px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, flexShrink: 0 }}>
+                <Typography
+                  component="h1"
+                  sx={{
+                    fontSize: linearTokens.typography.fontSize.title2,
+                    fontWeight: linearTokens.typography.weights.normal,
+                    letterSpacing: linearTokens.typography.tracking.title,
+                    color: linearTokens.colors.textPrimary,
+                  }}
+                >
+                  Company
+                </Typography>
+                <Typography
+                  sx={{
+                    mt: 1.75,
+                    fontSize: linearTokens.typography.fontSize.small,
+                    letterSpacing: linearTokens.typography.tracking.small,
+                    color: linearTokens.colors.textTertiary,
+                  }}
+                >
+                  Everyone in {workspaceName} reads and posts here.
+                </Typography>
+              </Box>
+              <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', mt: 3 }}>
+                <Chat
+                  company
+                  workspaceId={currentWorkspace?.id}
+                  gutter={{ xs: 2.5, md: 6, lg: 10 }}
+                  highlightSnippet={highlightedSource?.snippet || null}
+                  onHighlightShown={handleHighlightShown}
+                />
+              </Box>
+            </Box>
           )}
 
           {shownView === 'godseye' && capabilities && !capabilities.canUseGodsEye && (
@@ -959,23 +1193,11 @@ export default function LinearShell() {
                     nonce: Date.now(),
                   });
                   if (target.kind === 'project_channel' && target.projectId) {
-                    const proj = visibleProjects.find((p: any) => p.id === target.projectId);
-                    if (proj) {
-                      setSelectedDepartment(null);
-                      setSelectedProject(proj);
-                    }
-                    setActiveView('channels');
+                    openChannel(target.projectId);
                     return;
                   }
                   if (target.kind === 'channel') {
-                    const dept = target.departmentId
-                      ? visibleDepartments.find((d: any) => d.id === target.departmentId)
-                      : null;
-                    if (dept) {
-                      setSelectedProject(null);
-                      setSelectedDepartment(dept);
-                    }
-                    setActiveView('channels');
+                    openChannel(target.departmentId || null);
                     return;
                   }
                   if (target.kind === 'issue') {
@@ -1003,12 +1225,18 @@ export default function LinearShell() {
                       openIssue(resolvedIssueId);
                       return;
                     }
-                    if (target.projectId) setSelectedProjectFilter(target.projectId);
+                    if (target.projectId && visibleProjects.some((p: any) => p.id === target.projectId)) {
+                      openProject(target.projectId);
+                      return;
+                    }
                     setActiveView('issues');
                     return;
                   }
                   if (target.kind === 'eod') {
-                    setActiveView('eod');
+                    // A report: its team's Reports, where the quoted text is pointed out.
+                    const team = target.departmentId ? visibleDepartments.find((d: any) => d.id === target.departmentId) : null;
+                    if (team && !locked.has('teamview')) openTeam(team, 'reports');
+                    else setActiveView('eod');
                     return;
                   }
                   if (target.kind === 'document') {
@@ -1026,7 +1254,7 @@ export default function LinearShell() {
                 projects={visibleProjects}
                 members={visibleMembers}
                 activeDepartment={selectedDepartment}
-                activeProject={selectedProject}
+                activeProject={null}
                 highlightDocName={highlightedSource?.title || null}
                 highlightDocId={highlightedSource?.documentId || null}
                 onHighlightShown={handleHighlightShown}
@@ -1169,7 +1397,7 @@ export default function LinearShell() {
       <ShortcutsDialog
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
-        canCreate={Boolean(capabilities?.canCreateIssue) && !locked.has('issues')}
+        canCreate={canCreateTask}
         runsTeams={runsTeams && !locked.has('projects')}
         canGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
         hidden={lockedList}
@@ -1183,14 +1411,18 @@ export default function LinearShell() {
         onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hidden={lockedList}
-        onTriggerCreateIssue={() => {
-          setActiveView('issues');
-          setCreateIssueTrigger({ type: 'feature', nonce: Date.now() });
-        }}
-        onTriggerReportBug={() => {
-          setActiveView('bugs');
-          setCreateIssueTrigger({ type: 'bug', nonce: Date.now() });
-        }}
+        onTriggerCreateIssue={openNewTask}
+      />
+
+      <QuickIssueModal
+        open={Boolean(newTask)}
+        onClose={() => setNewTask(null)}
+        defaultType={newTask?.type || 'feature'}
+        defaultProjectId={newTask?.projectId || null}
+        defaultDepartmentId={newTask?.departmentId || null}
+        projects={visibleProjects}
+        departments={visibleDepartments}
+        members={visibleMembers}
       />
 
       {/* The one issue panel, opened from Home, notifications, GodsEye or anywhere else */}

@@ -42,7 +42,7 @@ export default function ShortcutsDialog({
         { id: 'tasks', label: 'Tasks', show: open_('issues') },
         { id: 'teams', label: 'Teams', show: open_('teams') },
         { id: 'projects', label: 'Projects', show: runsTeams && open_('projects') },
-        { id: 'reports', label: 'Reports', show: open_('eod') },
+        { id: 'reports', label: 'My report', show: open_('eod') },
         { id: 'docs', label: 'Docs' },
         { id: 'godseye', label: 'Ask GodsEye', show: canGodsEye && open_('godseye') },
       ],
@@ -51,7 +51,6 @@ export default function ShortcutsDialog({
       title: 'Create',
       items: [
         { id: 'newTask', label: 'New task', show: canCreate && open_('issues') },
-        { id: 'reportError', label: 'Report an error', show: canCreate && open_('issues') },
       ],
     },
   ];

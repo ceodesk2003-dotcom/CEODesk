@@ -222,7 +222,8 @@ async function fetchExactAndRecentFromSupabase(params: {
   }
 
   for (const r of eodRes.data || []) {
-    const vis = r.department_id ? 'team' : 'company';
+    // A report with no team is only its author's (the database rule, migration 46).
+    const vis = r.department_id ? 'team' : 'private';
     if (
       !canUserAccessMemory(
         {
@@ -374,7 +375,8 @@ export async function retrieveHybridConversationMemory(params: {
           !canUserAccessMemory(
             {
               workspace_id: chunk.workspace_id,
-              visibility: chunk.visibility,
+              // Reports with no team were once stored as company-wide; they are the author's only.
+              visibility: chunk.source_type === 'eod_report' && !chunk.department_id ? 'private' : chunk.visibility,
               department_id: chunk.department_id,
               project_id: chunk.project_id,
               sender_ids: chunk.sender_ids,

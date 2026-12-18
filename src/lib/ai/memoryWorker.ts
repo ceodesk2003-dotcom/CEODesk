@@ -63,8 +63,9 @@ async function fetchChannelContextRecords(params: {
 
     if (!targetMsg) return null;
 
-    let channelId = `workspace:${workspaceId}`;
-    let channelLabel = 'Workspace Chat';
+    // A message with no team and no project is in the company channel.
+    let channelId = `company:${workspaceId}:${targetMsg.date_key}`;
+    let channelLabel = 'Company';
     let visibility: 'company' | 'team' | 'project' = 'company';
 
     let query = supabaseAdmin
@@ -94,6 +95,11 @@ async function fetchChannelContextRecords(params: {
       channelLabel = dept?.name || 'Team Channel';
       visibility = 'team';
       query = query.eq('department_id', targetMsg.department_id).is('project_id', null);
+    } else {
+      // Only the company channel's own messages. Without this, a company
+      // message gathered every team and project message of that day and
+      // filed them as visible to the whole company.
+      query = query.is('department_id', null).is('project_id', null);
     }
 
     const { data: rows } = await query;
@@ -215,7 +221,8 @@ async function fetchChannelContextRecords(params: {
           projectId: null,
           senderId: r.user_id,
           senderName,
-          visibility: r.department_id ? 'team' : 'company',
+          // A report with no team is only its author's (the database rule, migration 46).
+          visibility: r.department_id ? 'team' : 'private',
           content,
           createdAt: r.created_at,
         },

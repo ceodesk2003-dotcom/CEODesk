@@ -39,8 +39,8 @@ interface ProjectsViewProps {
   members?: any[];
   externalIssues?: any[];
   initialDepartmentId?: string | null;
-  onOpenProjectIssues?: (projectId: string) => void;
-  onOpenProjectChannel?: (project: any) => void;
+  /** Opens the project's own page. */
+  onOpenProject?: (projectId: string) => void;
   onOpenCreateTeam?: () => void;
   /** Projects haven't arrived yet: show their shape, not "No projects yet". */
   loading?: boolean;
@@ -52,8 +52,7 @@ export default function ProjectsView({
   members = [],
   externalIssues,
   initialDepartmentId = null,
-  onOpenProjectIssues,
-  onOpenProjectChannel,
+  onOpenProject,
   onOpenCreateTeam,
   loading = false,
 }: ProjectsViewProps) {
@@ -130,10 +129,19 @@ export default function ProjectsView({
     }
   }, [showNewModal, newDeptId, creatableDepartments, initialDepartmentId, capabilities?.isManager]);
 
+  // A team's projects: the ones it owns, and every project its people are on
+  // (a project can have people from several teams).
   const visibleProjects = useMemo(() => {
     if (!initialDepartmentId) return projects;
-    return projects.filter((p) => p.department_id === initialDepartmentId);
-  }, [projects, initialDepartmentId]);
+    const teamUids = new Set(
+      members
+        .filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(initialDepartmentId))
+        .map((m) => m.uid)
+    );
+    return projects.filter(
+      (p) => p.department_id === initialDepartmentId || (p.memberIds || []).some((uid: string) => teamUids.has(uid))
+    );
+  }, [projects, members, initialDepartmentId]);
 
   const teamFilteredMembers = useMemo(() => {
     if (!newDeptId) return members;
@@ -326,6 +334,8 @@ export default function ProjectsView({
                     mx: -2,
                     px: 2,
                     py: 3.25,
+                    position: 'relative',
+                    cursor: onOpenProject ? 'pointer' : undefined,
                     borderRadius: t.radii.sm,
                     '@media (hover: hover)': {
                       '&:hover': { bgcolor: t.colors.subtle },
@@ -349,7 +359,25 @@ export default function ProjectsView({
                         overflowWrap: 'anywhere',
                       }}
                     >
-                      {project.name}
+                      {onOpenProject ? (
+                        <Box
+                          component="button"
+                          type="button"
+                          onClick={() => onOpenProject(project.id)}
+                          sx={{
+                            all: 'unset',
+                            cursor: 'pointer',
+                            borderRadius: t.radii.sm,
+                            // The whole row opens the project.
+                            '&::after': { content: '""', position: 'absolute', inset: 0, borderRadius: t.radii.sm },
+                            '&:focus-visible': { outline: `2px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+                          }}
+                        >
+                          {project.name}
+                        </Box>
+                      ) : (
+                        project.name
+                      )}
                       {status !== 'active' && (
                         <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                           {STATUS_WORD[status] || status}
@@ -389,13 +417,7 @@ export default function ProjectsView({
                     </Box>
                   </Box>
 
-                  <Box className="project-actions" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: { xs: -1, md: 0 }, transition: `opacity ${t.motion.fast} ease` }}>
-                    {onOpenProjectIssues && (
-                      <TextButton onClick={() => onOpenProjectIssues(project.id)}>Tasks</TextButton>
-                    )}
-                    {onOpenProjectChannel && (
-                      <TextButton onClick={() => onOpenProjectChannel(project)}>Channel</TextButton>
-                    )}
+                  <Box className="project-actions" sx={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: { xs: -1, md: 0 }, transition: `opacity ${t.motion.fast} ease` }}>
                     {canEdit && (
                       <Dropdown>
                         <MenuButton slots={{ root: TextButton }} slotProps={{ root: { 'aria-label': `People on ${project.name}` } as any }}>

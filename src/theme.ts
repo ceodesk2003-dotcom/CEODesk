@@ -144,6 +144,19 @@ const listItem = {
 const theme = extendTheme({
   defaultMode: 'dark',
   cssVarPrefix: 'joy',
+  // Dropdown lists, menus and dialogs open in their own layer at the page
+  // level. Joy's defaults (1000 and 1300) are under the side panels (task
+  // details, 1301), so a Status list or a "Delete comment?" dialog opened from
+  // a panel was hidden behind it. Dialogs 1310: above panels. Lists and menus
+  // 1350: above dialogs too. Both under toasts (1400) and tooltips (1500).
+  zIndex: {
+    badge: 1,
+    table: 10,
+    popup: 1350,
+    modal: 1310,
+    snackbar: 1400,
+    tooltip: 1500,
+  },
   colorSchemes: {
     light: { palette },
     dark: { palette },

@@ -65,7 +65,7 @@ export default function HomeView({
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
   /** Opens the Reports page at this report and points it out. */
-  onOpenReport: (report: { id: string; date: string }) => void;
+  onOpenReport: (report: { id: string; date: string; userId?: string | null; departmentId?: string | null; projectIds?: string[] }) => void;
   /** Opens the invite form; given only to people who may invite. */
   onInvite?: () => void;
 }) {
@@ -167,7 +167,7 @@ export default function HomeView({
         segments: [
           seg(team ? `${team} is ready. Now ` : 'Your team is ready. Now '),
           seg('add the first task', true),
-          seg(' and give it an owner. Everyone will see what’s theirs, right here.'),
+          seg(' and assign it to someone. Everyone will see what’s theirs, right here.'),
         ],
         action: 'Add a task',
         run: onAddTask,
@@ -450,7 +450,13 @@ export default function HomeView({
             <Button
               onClick={() => {
                 setOpenReport(null);
-                onOpenReport({ id: openReport.id, date: openReport.report_date });
+                onOpenReport({
+                  id: openReport.id,
+                  date: openReport.report_date,
+                  userId: openReport.user_id,
+                  departmentId: openReport.department_id,
+                  projectIds: openReport.projectIds,
+                });
               }}
               sx={{ ...primaryButtonSx, mt: 5 }}
             >

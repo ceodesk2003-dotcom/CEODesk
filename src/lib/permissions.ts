@@ -69,6 +69,16 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
  *  - Member.
  * Mirrors the database helpers in 20260101000022_master_admin_and_team_leads.sql.
  */
+/**
+ * Only the person a task is assigned to changes its status: they decide when it
+ * is finished. A task with no owner: the person who created it. The database
+ * enforces the same rule (migration 42, guard_issue_update).
+ */
+export function canChangeIssueStatus(issue: any, uid: string | null | undefined): boolean {
+  if (!issue || !uid) return false;
+  return uid === (issue.assignee_id || issue.reporter_id || null);
+}
+
 export function getMasterAdminId(workspace: any): string | null {
   return workspace?.masterAdminUid || workspace?.createdByUid || null;
 }

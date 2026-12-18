@@ -57,8 +57,7 @@ export type ShortcutId =
   | 'reports'
   | 'docs'
   | 'godseye'
-  | 'newTask'
-  | 'reportError';
+  | 'newTask';
 
 export type Shortcut = { keys: string[]; then?: boolean };
 
@@ -78,7 +77,6 @@ export function shortcutFor(id: ShortcutId, mac: boolean): Shortcut {
     docs: { keys: [mod, 'D'] },
     godseye: { keys: [mod, 'E'] },
     newTask: { keys: [mod, 'A'] },
-    reportError: { keys: [mod, 'B'] },
   };
   return map[id];
 }

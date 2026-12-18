@@ -3,7 +3,7 @@
 import { ReportsSkeleton } from './ShimmerSkeleton';
 import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Modal, ModalDialog, Option, Select, Textarea, Typography } from '@mui/joy';
+import { Box, Button, Modal, ModalDialog, Textarea, Typography } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -13,6 +13,7 @@ import {
   getEodReportsBetween,
   getLatestEodReportDate,
   getWorkspaceEodReports,
+  setEodReportProjects,
   submitEodReport,
 } from '../../lib/supabaseService';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
@@ -100,11 +101,17 @@ function useWeek(workspaceId: string | undefined, from: string, to: string, time
   return { reports, setReports, events: eventsRes.data || NONE, status, reload };
 }
 
+/** Reports shown inside a team page (its people's reports) or a project page (reports ticked for it). */
+export type ReportsScope = { teamId: string; memberUids: string[] } | { projectId: string };
+
 export default function EodReportsView({
   departments = [],
   members = [],
   allMembers,
   issues = [],
+  projects = [],
+  myProjects = [],
+  scope,
   onOpenIssue,
   highlightSnippet = null,
   highlightReportId = null,
@@ -120,6 +127,12 @@ export default function EodReportsView({
   allMembers?: any[];
   /** Tasks this person may see; finished ones are shown per day. */
   issues?: any[];
+  /** Projects this person can see, to name the ones a report was about. */
+  projects?: any[];
+  /** The projects this person is on: the ones they can tick in their update. */
+  myProjects?: any[];
+  /** Inside a team or project page: only its reports, and no form or page title. */
+  scope?: ReportsScope;
   onOpenIssue?: (issueId: string) => void;
   highlightSnippet?: string | null;
   /** A report to point out (from Home): open its week, scroll to it if needed, light it up. */
@@ -127,10 +140,9 @@ export default function EodReportsView({
   highlightReportDate?: string | null;
   onHighlightShown?: () => void;
 }) {
-  const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
+  const { currentWorkspace, currentUser, timeZone } = useAuth();
   const toast = useToast();
   const uid = currentUser?.uid || currentUser?.id;
-  const isManager = Boolean(capabilities?.isManager);
 
   // The person's own calendar day, not the UTC day.
   const todayStr = useMemo(() => localDate(timeZone), [timeZone]);
@@ -139,11 +151,13 @@ export default function EodReportsView({
   const from = useMemo(() => localDate(timeZone, -7 * weeksBack - 6), [timeZone, weeksBack]);
   const { reports, setReports, events, status, reload } = useWeek(currentWorkspace?.id, from, to, timeZone, issues);
 
-  const [teamFilter, setTeamFilter] = useState<string>('all');
   const [doneSummary, setDoneSummary] = useState('');
   const [nextSummary, setNextSummary] = useState('');
   const [blockers, setBlockers] = useState('');
   const [mood, setMood] = useState<Mood>('on_track');
+  const [tickedProjects, setTickedProjects] = useState<string[]>([]);
+  const scopeTeam = scope && 'teamId' in scope ? scope : null;
+  const scopeProject = scope && 'projectId' in scope ? scope : null;
   const [editingReport, setEditingReport] = useState<any | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -187,6 +201,12 @@ export default function EodReportsView({
     departments.forEach((d) => (map[d.id] = d));
     return map;
   }, [departments]);
+  const projectMap = useMemo(() => {
+    const map: Record<string, any> = {};
+    projects.forEach((p) => (map[p.id] = p));
+    myProjects.forEach((p) => (map[p.id] = map[p.id] || p));
+    return map;
+  }, [projects, myProjects]);
   const issueMap = useMemo(() => {
     const map: Record<string, any> = {};
     issues.forEach((i) => (map[i.id] = i));
@@ -196,7 +216,6 @@ export default function EodReportsView({
   // A report Home pointed to: show its week, with every team.
   useEffect(() => {
     if (!highlightReportId || !highlightReportDate) return;
-    setTeamFilter('all');
     setWeeksBack(Math.max(0, Math.floor(daysBetween(highlightReportDate, todayStr) / 7)));
   }, [highlightReportId, highlightReportDate, todayStr]);
 
@@ -240,6 +259,7 @@ export default function EodReportsView({
     setNextSummary(r?.next_summary || '');
     setBlockers(r?.blockers || '');
     setMood((r?.mood as Mood) || 'on_track');
+    setTickedProjects(r?.projectIds || []);
   };
 
   const startEdit = (report: any) => {
@@ -269,33 +289,56 @@ export default function EodReportsView({
       const saved = await submitEodReport({
         workspaceId: currentWorkspace.id,
         userId: uid,
-        departmentId: editingReport?.department_id || me?.departmentId || me?.departmentIds?.[0] || null,
+        departmentId: editingReport?.department_id || scopeTeam?.teamId || me?.departmentId || me?.departmentIds?.[0] || null,
         reportDate: targetDate,
         doneSummary,
         nextSummary,
         blockers,
         mood,
       });
-      if (saved) {
+      let shown = saved;
+      if (saved?.id) {
+        // The projects it was about. The update itself is already saved.
+        try {
+          const ids = await setEodReportProjects(currentWorkspace.id, saved.id, tickedProjects);
+          shown = { ...saved, projectIds: ids };
+        } catch (err) {
+          shown = { ...saved, projectIds: editingReport?.projectIds || [] };
+          toast.error(err, "Your update is saved, but the projects you ticked weren't. Edit it to try again.");
+        }
+      }
+      if (shown) {
         setReports((prev) => [
-          saved,
-          ...prev.filter((r) => r.id !== saved.id && !(r.user_id === saved.user_id && r.report_date === saved.report_date)),
+          shown,
+          ...prev.filter((r) => r.id !== shown.id && !(r.user_id === shown.user_id && r.report_date === shown.report_date)),
         ]);
-        if (saved.report_date === todayStr) setMyTodayReport(saved);
+        if (shown.report_date === todayStr) setMyTodayReport(shown);
       }
       if (mood === 'blocked' || mood === 'at_risk') {
         const actorName = currentUser?.name || currentUser?.email || 'Team member';
         const statusLabel = mood === 'blocked' ? 'blocked' : 'at risk';
-        const managers = (allMembers || members).filter(
-          (m) => (m.role === 'ceo' || m.role === 'admin') && m.uid !== uid
-        );
-        for (const mgr of managers) {
+        // Whoever can help, closest first: the person's team lead(s), the lead
+        // of each project they ticked, then the CEO and admins. Each person once.
+        const everyone = allMembers || members;
+        const myTeamIds: string[] = me?.departmentIds || (me?.departmentId ? [me.departmentId] : []);
+        const tickedNames = tickedProjects.map((id) => projectMap[id]?.name).filter(Boolean);
+        const recipients = new Set<string>();
+        everyone
+          .filter((m) => (m.leadDepartmentIds || []).some((id: string) => myTeamIds.includes(id)))
+          .forEach((m) => recipients.add(m.uid));
+        tickedProjects.forEach((id) => {
+          const leadId = projectMap[id]?.lead_id;
+          if (leadId) recipients.add(leadId);
+        });
+        everyone.filter((m) => m.role === 'ceo' || m.role === 'admin').forEach((m) => recipients.add(m.uid));
+        recipients.delete(uid);
+        for (const recipient of Array.from(recipients)) {
           createNotification({
             workspaceId: currentWorkspace.id,
-            userId: mgr.uid,
+            userId: recipient,
             actorId: uid,
             type: 'eod_alert',
-            title: `${actorName} is ${statusLabel}`,
+            title: `${actorName} is ${statusLabel}${tickedNames.length ? ` on ${tickedNames.join(', ')}` : ''}`,
             body: blockers.trim() || doneSummary.trim(),
             targetView: 'eod',
             targetId: saved?.id || null,
@@ -331,15 +374,17 @@ export default function EodReportsView({
   };
 
   // Everyone except managers sees reports from their own teams, and their own.
-  const visibleDeptIds = useMemo(() => new Set(departments.map((d) => d.id)), [departments]);
+  // A team page shows its people's reports (and older ones filed under the team);
+  // a project page shows the reports ticked for that project, from any team.
   const visibleReports = useMemo(
     () =>
       reports.filter((r) => {
-        if (!isManager && r.user_id !== uid && (!r.department_id || !visibleDeptIds.has(r.department_id))) return false;
-        if (teamFilter !== 'all' && r.department_id !== teamFilter) return false;
-        return true;
+        if (scopeProject) return (r.projectIds || []).includes(scopeProject.projectId);
+        if (scopeTeam) return r.department_id === scopeTeam.teamId || scopeTeam.memberUids.includes(r.user_id);
+        // My report: only your own. Others' updates are in their team's and project's Reports.
+        return r.user_id === uid;
       }),
-    [reports, isManager, uid, visibleDeptIds, teamFilter]
+    [reports, uid, scopeProject, scopeTeam]
   );
 
   // Finished tasks per day: recorded status changes, plus completion times on tasks
@@ -350,7 +395,10 @@ export default function EodReportsView({
     const add = (issueId: string, day: string) => {
       const issue = issueMap[issueId];
       if (!issue) return;
-      if (teamFilter !== 'all' && issue.department_id !== teamFilter) return;
+      if (scopeProject && issue.project_id !== scopeProject.projectId) return;
+      if (scopeTeam && issue.department_id !== scopeTeam.teamId && !scopeTeam.memberUids.includes(issue.assignee_id)) return;
+      // My report: the tasks you finished.
+      if (!scope && issue.assignee_id !== uid) return;
       const key = `${issueId}:${day}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -370,7 +418,7 @@ export default function EodReportsView({
       if (day >= from && day <= to) add(i.id, day);
     });
     return out;
-  }, [events, issues, issueMap, teamFilter, timeZone, from, to]);
+  }, [events, issues, issueMap, timeZone, from, to, scope, scopeProject, scopeTeam, uid]);
 
   const days = useMemo(() => {
     const list: string[] = [];
@@ -403,7 +451,23 @@ export default function EodReportsView({
   }, [timeZone, weeksBack, todayStr, visibleReports, finished, deptMap, uid]);
 
   // Everyone writes their own update, the CEO included, from any week of the page.
-  const showComposer = composerOpen || myTodayReport === null;
+  // A team's or project's Reports tab shows it too, to the people in it.
+  const canWriteHere = !scope || (scopeTeam ? scopeTeam.memberUids.includes(uid) : myProjects.some((p) => p.id === scopeProject?.projectId));
+  const showComposer = canWriteHere && (composerOpen || myTodayReport === null);
+  // Written from a project's tab, a new update starts ticked for that project.
+  useEffect(() => {
+    if (scopeProject && canWriteHere && myTodayReport === null && !editingReport) {
+      setTickedProjects((prev) => (prev.length ? prev : [scopeProject.projectId]));
+    }
+  }, [scopeProject?.projectId, canWriteHere, myTodayReport, editingReport]);
+  // The projects you can tick: yours, plus any already ticked on the update being edited.
+  const tickable = useMemo(() => {
+    const list = myProjects.filter((p) => p.status !== 'completed' || tickedProjects.includes(p.id));
+    tickedProjects.forEach((id) => {
+      if (!list.some((p) => p.id === id) && projectMap[id]) list.push(projectMap[id]);
+    });
+    return list;
+  }, [myProjects, tickedProjects, projectMap]);
   const labelSx = {
     display: 'block',
     mb: 1,
@@ -427,14 +491,14 @@ export default function EodReportsView({
   const [jumpedFrom, setJumpedFrom] = useState<string | null>(null);
   const triedJump = useRef(false);
   useEffect(() => {
-    if (triedJump.current || status !== 'ready' || weeksBack !== 0 || teamFilter !== 'all' || days.length > 0 || !currentWorkspace?.id) return;
+    if (scope || triedJump.current || status !== 'ready' || weeksBack !== 0 || days.length > 0 || !currentWorkspace?.id) return;
     triedJump.current = true;
-    getLatestEodReportDate(currentWorkspace.id, from).then((latest) => {
+    getLatestEodReportDate(currentWorkspace.id, from, scope ? undefined : uid).then((latest) => {
       if (!latest) return;
       setWeeksBack(Math.max(1, Math.floor(daysBetween(latest, todayStr) / 7)));
       setJumpedFrom(latest);
     });
-  }, [status, weeksBack, teamFilter, days.length, currentWorkspace?.id, from, todayStr]);
+  }, [scope, status, weeksBack, days.length, currentWorkspace?.id, from, todayStr, uid]);
 
   const weekLabel =
     weeksBack === 0
@@ -442,17 +506,19 @@ export default function EodReportsView({
       : `${new Date(`${from}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })} to ${new Date(`${to}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 
   return (
-    <Box data-eod-scroll sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 }, pb: 12 }}>
+    <Box data-eod-scroll sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.5, md: 6, lg: 10 }, pt: scope ? { xs: 3, md: 5 } : { xs: 4, md: 9 }, pb: 12 }}>
       <Box sx={{ maxWidth: 760 }}>
-        <Typography
-          component="h1"
-          sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}
-        >
-          Reports
-        </Typography>
+        {!scope && (
+          <Typography
+            component="h1"
+            sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}
+          >
+            My report
+          </Typography>
+        )}
 
         {/* Your update */}
-        {!showComposer && myTodayReport && (
+        {canWriteHere && !showComposer && myTodayReport && (
           <Box
             sx={{
               mt: 1, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1,
@@ -481,7 +547,7 @@ export default function EodReportsView({
           </Box>
         )}
         {showComposer && (
-          <Box component="form" onSubmit={handleSubmit} aria-labelledby="eod-compose-title" sx={{ mt: 4 }}>
+          <Box component="form" onSubmit={handleSubmit} aria-labelledby="eod-compose-title" sx={{ mt: scope ? 0 : 4 }}>
             <Typography id="eod-compose-title" component="h2" sx={{ fontSize: t.typography.fontSize.large, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}>
               {editingReport && editingReport.report_date !== todayStr
                 ? `Your update for ${dayLabel(editingReport.report_date, todayStr)}`
@@ -515,6 +581,46 @@ export default function EodReportsView({
               </Box>
             </Box>
 
+            {tickable.length > 0 && (
+              <Box role="group" aria-labelledby="eod-projects-label" sx={{ mt: 3 }}>
+                <Typography id="eod-projects-label" sx={labelSx}>Projects you worked on</Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', ml: -1, columnGap: 0.5 }}>
+                  {tickable.map((p) => {
+                    const on = tickedProjects.includes(p.id);
+                    return (
+                      <TextButton
+                        key={p.id}
+                        role="checkbox"
+                        aria-checked={on}
+                        onClick={() =>
+                          setTickedProjects((prev) => (on ? prev.filter((id) => id !== p.id) : [...prev, p.id]))
+                        }
+                        sx={{
+                          color: on ? t.colors.textPrimary : t.colors.textTertiary,
+                          fontWeight: on ? t.typography.weights.medium : t.typography.weights.normal,
+                        }}
+                      >
+                        <Box
+                          component="span"
+                          aria-hidden
+                          sx={{
+                            mr: 1,
+                            width: 10,
+                            height: 10,
+                            borderRadius: '3px',
+                            border: `1.25px solid currentColor`,
+                            bgcolor: on ? 'currentColor' : 'transparent',
+                            transition: `background-color ${t.motion.fast} ease`,
+                          }}
+                        />
+                        {p.name}
+                      </TextButton>
+                    );
+                  })}
+                </Box>
+              </Box>
+            )}
+
             <Box sx={{ mt: 3.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
               <Box role="radiogroup" aria-label="How it’s going" sx={{ display: 'flex', ml: -1 }}>
                 {MOODS.map((m) => {
@@ -546,34 +652,26 @@ export default function EodReportsView({
         )}
 
         {/* The week */}
-        <Box component="section" aria-labelledby="eod-week-title" sx={{ mt: { xs: 10, md: 14 } }}>
+        {/* Below the title and form on My report; at the top of a team's or project's tab. */}
+        <Box
+          component="section"
+          aria-labelledby="eod-week-title"
+          sx={{ mt: !scope ? { xs: 10, md: 14 } : canWriteHere && myTodayReport !== undefined ? { xs: 6, md: 8 } : 0 }}
+        >
           <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
             <Typography id="eod-week-title" component="h2" sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
               {weekLabel}
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', mr: -1 }}>
-              {departments.length > 1 && (
-                <Select
-                  variant="plain"
-                  size="sm"
-                  aria-label="Team"
-                  value={teamFilter}
-                  onChange={(_, val) => setTeamFilter((val as string) || 'all')}
-                  sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: teamFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
-                >
-                  <Option value="all">All teams</Option>
-                  {departments.map((d) => (
-                    <Option key={d.id} value={d.id}>{d.name}</Option>
-                  ))}
-                </Select>
-              )}
               <TextButton onClick={() => { setJumpedFrom(null); setWeeksBack((w) => w + 1); }}>Earlier</TextButton>
               {weeksBack > 0 && <TextButton onClick={() => { setJumpedFrom(null); setWeeksBack((w) => Math.max(0, w - 1)); }}>Later</TextButton>}
             </Box>
           </Box>
           {jumpedFrom && (
             <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-              Nothing was shared in the last seven days, so this is the latest week with updates.
+              {scope
+                ? 'Nothing was shared in the last seven days, so this is the latest week with updates.'
+                : 'You sent nothing in the last seven days, so this is your latest week with updates.'}
             </Typography>
           )}
 
@@ -584,7 +682,11 @@ export default function EodReportsView({
               <EmptyState actionLabel="Try again" onAction={reload}>Reports didn’t load.</EmptyState>
             ) : days.length === 0 ? (
               <EmptyState>
-                {teamFilter !== 'all' ? 'Nothing from this team in these days.' : 'No updates or finished tasks in these days.'}
+                {scopeProject
+                  ? 'No updates about this project in these days. People tick it in their daily update.'
+                  : scopeTeam
+                    ? 'Nothing from this team in these days.'
+                    : 'You haven’t sent an update or finished a task in these days.'}
               </EmptyState>
             ) : (
               days.map((d) => (
@@ -605,7 +707,7 @@ export default function EodReportsView({
 
                   {d.teams.map((team) => (
                     <Box key={team.id || 'none'} sx={{ mt: 3 }}>
-                      {(departments.length > 1 || !team.id) && (
+                      {scopeProject && (departments.length > 1 || !team.id) && (
                         <Typography component="h4" sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
                           {team.name}
                           <AvatarStack uids={team.reports.map((r) => r.user_id)} size={18} />
@@ -646,7 +748,7 @@ export default function EodReportsView({
                                 <Typography sx={{ fontSize: t.typography.fontSize.regular, letterSpacing: t.typography.tracking.regular, color: t.colors.textPrimary }}>
                                   {issue.title}
                                   <Box component="span" sx={{ ml: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                                    {owner ? <PersonChip person={owner} name={owner.name || owner.email} size={16} /> : 'No owner'}
+                                    {owner ? <PersonChip person={owner} name={owner.name || owner.email} size={16} /> : 'Not assigned'}
                                   </Box>
                                 </Typography>
                               </Box>
@@ -697,7 +799,15 @@ export default function EodReportsView({
                               {r.mood && r.mood !== 'on_track' && (
                                 <Typography sx={{ fontSize: t.typography.fontSize.small, color: m.color }}>{m.label}</Typography>
                               )}
-                              {isOwn && (
+                              {(r.projectIds || []).some((id: string) => projectMap[id]) && (
+                                <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                                  {(r.projectIds || [])
+                                    .map((id: string) => projectMap[id]?.name)
+                                    .filter(Boolean)
+                                    .join(', ')}
+                                </Typography>
+                              )}
+                              {isOwn && canWriteHere && (
                                 <Box className="eod-actions" sx={{ display: 'flex', ml: 'auto', mr: -1, transition: `opacity ${t.motion.fast} ease` }}>
                                   <TextButton onClick={() => startEdit(r)}>Edit</TextButton>
                                   <TextButton onClick={() => setReportToDelete(r)} sx={{ '@media (hover: hover)': { '&:hover': { color: t.colors.risk } } }}>

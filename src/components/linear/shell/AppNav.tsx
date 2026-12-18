@@ -15,7 +15,8 @@ export type NavView =
   | 'issues'
   | 'bugs'
   | 'projects'
-  | 'channels'
+  | 'projectview'
+  | 'company'
   | 'eod'
   | 'godseye'
   | 'documents'
@@ -24,6 +25,10 @@ export type NavView =
 export type NavLink = {
   view: NavView;
   label: string;
+  /** Needed when several links share a view (each of your teams opens 'teamview'). */
+  key?: string;
+  /** Opens this place itself, instead of going to `view` (a team, a project). */
+  onSelect?: () => void;
   /** Other views that belong to this place (a team page belongs to Teams). */
   match?: NavView[];
   /** A small number after the word, such as unread notifications. */
@@ -37,17 +42,26 @@ export type NavLink = {
    * Places inside this one (e.g. each team). The link then opens and closes
    * the list instead of going to a page of its own.
    */
-  items?: { id: string; label: string; active?: boolean }[];
+  items?: { id: string; label: string; active?: boolean; count?: number }[];
   onSelectItem?: (id: string) => void;
   /** Said in the list when there are no items. */
   emptyText?: string;
   /** The items are still on their way: show placeholders instead of emptyText. */
   loading?: boolean;
-  /** One quiet action at the end of the list, such as "New team" or "All projects". */
-  itemAction?: { label: string; run: () => void; active?: boolean };
 };
 
-type MenuEntry = { id: string; label: string; hint?: string; shortcut?: ShortcutId; run: () => void; show?: boolean } | 'divider';
+type MenuEntry =
+  | {
+      id: string;
+      label: string;
+      hint?: string;
+      shortcut?: ShortcutId;
+      run: () => void;
+      show?: boolean;
+      /** Only in the phone menu: on wide screens the sidebar already has it (Search). */
+      phoneOnly?: boolean;
+    }
+  | 'divider';
 
 const isActive = (link: NavLink, view: NavView) =>
   link.active !== undefined ? link.active : link.view === view || Boolean(link.match?.includes(view));
@@ -61,15 +75,19 @@ const countText = (n: number) => (n > 99 ? '99+' : String(n));
 export default function AppNav({
   activeView,
   groups,
+  groupTitles = [],
   onNavigate,
   userName,
   workspaceName,
   accessLabel,
   menu,
   onOpenPalette,
+  onNewTask,
 }: {
   activeView: NavView;
   groups: NavLink[][];
+  /** A quiet label above a group ("Workspace", "Your teams"), by the group's position. */
+  groupTitles?: (string | undefined)[];
   onNavigate: (view: NavView) => void;
   userName: string;
   workspaceName: string;
@@ -77,16 +95,25 @@ export default function AppNav({
   menu: MenuEntry[];
   /** Shows "Search" at the top of the nav, with its shortcut. */
   onOpenPalette?: () => void;
+  /** The one place that creates tasks, in every page. Left out for people who can't. */
+  onNewTask?: () => void;
 }) {
-  const visibleGroups = groups.map((g) => g.filter((l) => l.show !== false)).filter((g) => g.length > 0);
+  const shownGroups = groups
+    .map((g, i) => ({ title: groupTitles[i], links: g.filter((l) => l.show !== false) }))
+    .filter((g) => g.links.length > 0);
+  const visibleGroups = shownGroups.map((g) => g.links);
   const allLinks = visibleGroups.flat();
-  const unread = allLinks.reduce((n, l) => n + (l.count || 0), 0);
+  const itemsCount = (l: NavLink) => (l.items || []).reduce((n, item) => n + (item.count || 0), 0);
+  const unread = allLinks.reduce((n, l) => n + (l.count || 0) + itemsCount(l), 0);
   const menuEntries = menu.filter((e) => e === 'divider' || e.show !== false);
 
   // Lists open by themselves when you're on one of their pages; a click on the
   // link opens or closes them.
   const [openLists, setOpenLists] = useState<Record<string, boolean>>({});
-  const activeListKey = allLinks.find((l) => l.items && isActive(l, activeView))?.view;
+  // A list is known by its key: several teams share the 'teamview' view.
+  const listKey = (l: NavLink) => l.key || l.view;
+  const activeLink = allLinks.find((l) => l.items && isActive(l, activeView));
+  const activeListKey = activeLink ? listKey(activeLink) : undefined;
   useEffect(() => {
     if (activeListKey) setOpenLists((prev) => (prev[activeListKey] ? prev : { ...prev, [activeListKey]: true }));
   }, [activeListKey]);
@@ -124,16 +151,16 @@ export default function AppNav({
 
   // Joy's Menu marks its direct children (first/last), so menus get flat
   // arrays of items, never fragments.
-  const accountItems: React.ReactNode[] = [
+  const accountItemsFor = (entries: MenuEntry[]): React.ReactNode[] => [
     accessLabel ? (
       <Typography key="access" sx={{ px: 1.5, pt: 1, pb: 1, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
         {accessLabel}
       </Typography>
     ) : null,
-    ...menuEntries.map((entry, i) =>
+    ...entries.map((entry, i) =>
       entry === 'divider' ? (
         // Never start or end the menu with a line, or put two in a row.
-        i === 0 || i === menuEntries.length - 1 || menuEntries[i - 1] === 'divider' ? null : <ListDivider key={`d-${i}`} />
+        i === 0 || i === entries.length - 1 || entries[i - 1] === 'divider' ? null : <ListDivider key={`d-${i}`} />
       ) : (
         <MenuItem key={entry.id} onClick={entry.run} sx={{ justifyContent: 'space-between', gap: 3, minHeight: 36 }}>
           <span>{entry.label}</span>
@@ -147,6 +174,8 @@ export default function AppNav({
       )
     ),
   ].filter(Boolean);
+  const accountItems = accountItemsFor(menuEntries);
+  const desktopAccountItems = accountItemsFor(menuEntries.filter((e) => e === 'divider' || !e.phoneOnly));
 
   return (
     <>
@@ -187,37 +216,59 @@ export default function AppNav({
               CEODesk
             </Typography>
           </Box>
+          {/* "New task" lives at the top right of the page on wide screens (LinearShell). */}
           {onOpenPalette && (
-            <Box component="button" type="button" onClick={onOpenPalette} sx={linkSx(false)}>
-              Search
-              {navKbd('palette')}
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+              <Box component="button" type="button" onClick={onOpenPalette} sx={linkSx(false)}>
+                Search
+                {navKbd('palette')}
+              </Box>
             </Box>
           )}
           {visibleGroups.map((group, gi) => (
-            <Box component="ul" key={gi} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+            <Box key={gi}>
+            {shownGroups[gi].title && (
+              <Typography
+                component="h2"
+                sx={{ mb: 0.75, fontSize: t.typography.fontSize.mini, letterSpacing: t.typography.tracking.small, color: t.colors.textTertiary }}
+              >
+                {shownGroups[gi].title}
+              </Typography>
+            )}
+            <Box component="ul" aria-label={shownGroups[gi].title} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
               {group.map((l) => {
                 const active = isActive(l, activeView);
                 if (l.items) {
-                  const open = Boolean(openLists[l.view]);
-                  const listId = `nav-list-${l.view}`;
+                  const open = Boolean(openLists[listKey(l)]);
+                  const listId = `nav-list-${listKey(l)}`;
                   return (
-                    <li key={l.view}>
+                    <li key={l.key || l.view}>
                       <Box
                         component="button"
                         type="button"
                         aria-expanded={open}
                         aria-controls={listId}
-                        onClick={() => setOpenLists((prev) => ({ ...prev, [l.view]: !open }))}
-                        // The list holds the current page, so the word stays quiet and the team lights up.
+                        onClick={() => setOpenLists((prev) => ({ ...prev, [listKey(l)]: !open }))}
+                        // The list holds the current page, so the word stays quiet and the place lights up.
                         sx={linkSx(false)}
                       >
                         {l.label}
-                        {navKbd(l.shortcut)}
+                        {/* Closed, the heading carries its places' new messages. */}
+                        {!open && itemsCount(l) > 0 && (
+                          <Box
+                            component="span"
+                            aria-label={`${itemsCount(l)} new`}
+                            sx={{ ml: 'auto', fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.normal, color: t.colors.textSecondary, fontVariantNumeric: 'tabular-nums' }}
+                          >
+                            {countText(itemsCount(l))}
+                          </Box>
+                        )}
+                        {navKbd(l.shortcut, !open && itemsCount(l) > 0 ? 1 : 'auto')}
                         <Box
                           component="span"
                           aria-hidden
                           sx={{
-                            ml: l.shortcut ? 0.5 : 'auto',
+                            ml: l.shortcut || (!open && itemsCount(l) > 0) ? 0.5 : 'auto',
                             width: 6,
                             height: 6,
                             borderRight: `1.25px solid currentColor`,
@@ -262,22 +313,18 @@ export default function AppNav({
                                 sx={{ ...linkSx(Boolean(item.active)), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
                               >
                                 <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</Box>
+                                {Boolean(item.count) && (
+                                  <Box
+                                    component="span"
+                                    aria-label={`${item.count} new`}
+                                    sx={{ ml: 'auto', pl: 1, flexShrink: 0, color: t.colors.textSecondary, fontVariantNumeric: 'tabular-nums' }}
+                                  >
+                                    {countText(item.count!)}
+                                  </Box>
+                                )}
                               </Box>
                             </li>
                           ))}
-                          {l.itemAction && (
-                            <li>
-                              <Box
-                                component="button"
-                                type="button"
-                                aria-current={l.itemAction.active ? 'page' : undefined}
-                                onClick={l.itemAction.run}
-                                sx={{ ...linkSx(Boolean(l.itemAction.active)), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
-                              >
-                                {l.itemAction.label}
-                              </Box>
-                            </li>
-                          )}
                         </Box>
                         </Box>
                       </Box>
@@ -285,12 +332,12 @@ export default function AppNav({
                   );
                 }
                 return (
-                  <li key={l.view}>
+                  <li key={l.key || l.view}>
                     <Box
                       component="button"
                       type="button"
                       aria-current={active ? 'page' : undefined}
-                      onClick={() => onNavigate(l.view)}
+                      onClick={() => (l.onSelect ? l.onSelect() : onNavigate(l.view))}
                       sx={linkSx(active)}
                     >
                       {l.label}
@@ -308,6 +355,7 @@ export default function AppNav({
                   </li>
                 );
               })}
+            </Box>
             </Box>
           ))}
         </Box>
@@ -344,7 +392,7 @@ export default function AppNav({
               </Box>
             </MenuButton>
             <Menu placement="top-start" sx={{ minWidth: 240, zIndex: 1400 }}>
-              {accountItems}
+              {desktopAccountItems}
             </Menu>
           </Dropdown>
         </Box>
@@ -387,6 +435,17 @@ export default function AppNav({
             {workspaceName}
           </Typography>
         </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+        {onNewTask && (
+          <Box
+            component="button"
+            type="button"
+            onClick={onNewTask}
+            sx={{ ...linkSx(false), width: 'auto', mx: 0, minHeight: 44, color: t.colors.textPrimary }}
+          >
+            New task
+          </Box>
+        )}
         <Dropdown>
           <MenuButton
             variant="plain"
@@ -403,6 +462,11 @@ export default function AppNav({
           <Menu placement="bottom-end" sx={{ minWidth: 248, maxHeight: '80dvh', overflowY: 'auto', zIndex: 1400 }}>
             {visibleGroups.flatMap((group, gi) => [
               gi > 0 ? <ListDivider key={`g-${gi}`} /> : null,
+              shownGroups[gi].title ? (
+                <Typography key={`gt-${gi}`} sx={{ px: 1.5, pt: 1, pb: 0.25, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+                  {shownGroups[gi].title}
+                </Typography>
+              ) : null,
               ...group.flatMap((l) => {
                 const active = isActive(l, activeView);
                 if (l.items) {
@@ -422,32 +486,24 @@ export default function AppNav({
                         selected={Boolean(item.active)}
                         aria-current={item.active ? 'page' : undefined}
                         onClick={() => l.onSelectItem?.(item.id)}
-                        sx={{ minHeight: 44 }}
+                        sx={{ minHeight: 44, justifyContent: 'space-between' }}
                       >
-                        {item.label}
+                        <span>{item.label}</span>
+                        {Boolean(item.count) && (
+                          <Typography component="span" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>
+                            {countText(item.count!)}
+                          </Typography>
+                        )}
                       </MenuItem>
                     )),
-                    ...(l.itemAction
-                      ? [
-                          <MenuItem
-                            key={`a-${l.view}`}
-                            selected={Boolean(l.itemAction.active)}
-                            aria-current={l.itemAction.active ? 'page' : undefined}
-                            onClick={l.itemAction.run}
-                            sx={{ minHeight: 44, color: l.itemAction.active ? undefined : t.colors.textTertiary }}
-                          >
-                            {l.itemAction.label}
-                          </MenuItem>,
-                        ]
-                      : []),
                   ];
                 }
                 return [
                   <MenuItem
-                    key={l.view}
+                    key={l.key || l.view}
                     selected={active}
                     aria-current={active ? 'page' : undefined}
-                    onClick={() => onNavigate(l.view)}
+                    onClick={() => (l.onSelect ? l.onSelect() : onNavigate(l.view))}
                     sx={{ justifyContent: 'space-between', minHeight: 44 }}
                   >
                     <span>{l.label}</span>
@@ -470,6 +526,7 @@ export default function AppNav({
             {accountItems}
           </Menu>
         </Dropdown>
+        </Box>
       </Box>
     </>
   );
