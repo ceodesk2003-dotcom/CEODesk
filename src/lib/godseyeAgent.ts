@@ -252,7 +252,8 @@ async function retrieveLiveTasks(
   userId: string,
   ctx: WorkspaceAccessContext | null,
   timeZone: string,
-  range: ResolvedDateRange | null = null
+  range: ResolvedDateRange | null = null,
+  openOnly = false
 ): Promise<string[]> {
   if (!workspaceId || !userId || !ctx?.isMember) return [];
   try {
@@ -304,11 +305,14 @@ async function retrieveLiveTasks(
     (projects || []).forEach((p: any) => (projName[p.id] = p.name));
     const today = dateInTimeZone(new Date(), timeZone);
 
-    // Open work first (most urgent at the top), then recently finished.
-    const rank = (i: any) => (['done', 'canceled'].includes(i.status) ? 1 : 0);
-    visible.sort((a: any, b: any) => rank(a) - rank(b));
+    // Two groups, open and finished, under their own headings, so a finished
+    // task can't be read as open work. A question about open work gets only
+    // the open group.
+    const isClosed = (i: any) => ['done', 'canceled'].includes(i.status);
+    const open = visible.filter((i: any) => !isClosed(i));
+    const closed = openOnly ? [] : visible.filter(isClosed);
 
-    return visible.slice(0, 150).map((i: any) => {
+    const line = (i: any) => {
       const parts = [
         `${i.issue_key || 'Task'} "${i.title}"`,
         `type ${TYPE_WORDS[i.issue_type] || i.issue_type || 'task'}`,
@@ -322,7 +326,16 @@ async function retrieveLiveTasks(
       if (i.created_at) parts.push(`added ${dateInTimeZone(new Date(i.created_at), timeZone)}`);
       if (i.status === 'done' && i.completed_at) parts.push(`finished ${dateInTimeZone(new Date(i.completed_at), timeZone)}`);
       return `- ${parts.join(', ')}`;
-    });
+    };
+    const shownOpen = open.slice(0, 150);
+    const shownClosed = closed.slice(0, Math.max(0, 150 - shownOpen.length));
+    return [
+      'OPEN (not finished):',
+      ...(shownOpen.length ? shownOpen.map(line) : ['- None.']),
+      ...(openOnly
+        ? []
+        : ['FINISHED OR CANCELED (not open work):', ...(shownClosed.length ? shownClosed.map(line) : ['- None.'])]),
+    ];
   } catch (error: any) {
     console.error('[retrieveLiveTasks] Error:', error.message || error);
     return [];
@@ -341,6 +354,13 @@ export function withRangeDates(text: string, range: { label: string } | null): s
   if (text.includes(fromDay)) return text;
   const rx = new RegExp(`\\b${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
   return text.replace(rx, (w) => `${w} (${range!.label.slice(words.length + 2, -1)})`);
+}
+
+/** "What is open / pending / left?": only open tasks answer it. */
+export function asksOpenWork(question: string): boolean {
+  return /\b(open|pending|outstanding|remaining|unfinished|in progress|backlog|not (?:yet )?(?:done|finished)|still to do|left to do|what(?:'s| is) left)\b/i.test(
+    question
+  );
 }
 
 /** The first sentence of a text ("I don't find …" answers are one sentence). */
@@ -363,6 +383,11 @@ export function finishAnswer(
   teamNames: string[] = []
 ): string {
   const text = withRangeDates(plainDates(raw), range);
+  // The person did no work in that time: one sentence says so; a list would
+  // only repeat it.
+  if (work && !work.items.length) {
+    return keepAskedPerson(firstSentence(text), askedPerson, teamNames);
+  }
   if (foundNothing) {
     return work && work.items.length
       ? ensurePersonWork(text, work, true)
@@ -723,7 +748,14 @@ async function retrieve_context_node(state: any) {
 
   const tzPromise = getUserTimezone(state.user_id).catch(() => DEFAULT_TIMEZONE);
   const tasksPromise = tzPromise.then((tz) =>
-    retrieveLiveTasks(state.workspace_id, state.user_id, accessCtx, tz, resolveRelativeDateRange(searchQuery, tz))
+    retrieveLiveTasks(
+      state.workspace_id,
+      state.user_id,
+      accessCtx,
+      tz,
+      resolveRelativeDateRange(searchQuery, tz),
+      asksOpenWork(searchQuery)
+    )
   );
   const peoplePromise = loadWorkspacePeople(state.workspace_id).catch(() => ({
     people: [] as { id: string; name: string; first: string }[],
