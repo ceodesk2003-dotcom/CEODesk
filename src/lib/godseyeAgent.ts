@@ -5,6 +5,8 @@ import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { HumanMessage } from '@langchain/core/messages';
 import { generateEmbedding, getGeminiChatModel } from './ai/gemini';
 import {
+  canSeeReport,
+  canSeeTask,
   canUserAccessDocument,
   getUserWorkspaceAccessContext,
   normalizeDocumentName,
@@ -284,7 +286,7 @@ async function retrieveLiveTasks(
     const visible = (rows || []).filter(
       (i: any) =>
         (ctx.isCeo ||
-          (i.department_id && ctx.userDeptIds.has(String(i.department_id))) ||
+          (i.department_id && ctx.leadDeptIds.has(String(i.department_id))) ||
           (i.project_id && ctx.userProjIds.has(String(i.project_id))) ||
           i.assignee_id === userId ||
           i.reporter_id === userId) &&
@@ -411,9 +413,14 @@ async function retrieveTasksFromDB(
   date: string,
   workspaceId: string,
   depts: any[],
-  timeZone: string = DEFAULT_TIMEZONE
+  timeZone: string = DEFAULT_TIMEZONE,
+  access?: { ctx: WorkspaceAccessContext | null; userId: string | null }
 ) {
   if (!workspaceId) return [];
+  // Read with the service key, so apply the database's rule here: a member
+  // sees only their own and their projects' work in a team, a team lead all of it.
+  if (!access?.ctx || !access.userId) return [];
+  const { ctx, userId } = access;
   try {
     const dept: any = findDepartmentByName(departmentName, depts);
     if (!dept) return [];
@@ -428,7 +435,7 @@ async function retrieveTasksFromDB(
         .limit(300),
       supabase
         .from('eod_reports')
-        .select('*')
+        .select('*, eod_report_projects(project_id)')
         .eq('workspace_id', workspaceId)
         .eq('department_id', dept.id)
         .eq('report_date', date),
@@ -436,8 +443,10 @@ async function retrieveTasksFromDB(
     if (issuesRes.error) throw issuesRes.error;
     if (reportsRes.error) throw reportsRes.error;
 
-    const issues = issuesRes.data || [];
-    const reports = reportsRes.data || [];
+    const issues = (issuesRes.data || []).filter((i: any) => canSeeTask(ctx, userId, i));
+    const reports = (reportsRes.data || []).filter((r: any) =>
+      canSeeReport(ctx, userId, { ...r, projectIds: (r.eod_report_projects || []).map((x: any) => x.project_id) })
+    );
     const personIds = Array.from(
       new Set([...issues.map((i: any) => i.assignee_id), ...reports.map((r: any) => r.user_id)].filter(Boolean))
     );
@@ -984,7 +993,7 @@ async function retrieve_data_node(state: any) {
       parsed_departments.map(async (dept: string) => {
         const [chats, tasks] = await Promise.all([
           retrieveChatsFromDB(dept, localTarget, workspace_id, tz, depts),
-          retrieveTasksFromDB(dept, localTarget, workspace_id, depts, tz),
+          retrieveTasksFromDB(dept, localTarget, workspace_id, depts, tz, { ctx: state.access_ctx, userId: state.user_id }),
         ]);
         chatLogs[dept] = chats;
         taskData[dept] = tasks;

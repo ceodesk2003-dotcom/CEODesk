@@ -11,11 +11,19 @@ import { createIssue, createNotification } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
 import { personLabels } from '../../lib/people';
 import { useToast } from '../../contexts/ToastContext';
+import { useTaskPlacement } from './useTaskPlacement';
+
+const FIELD_ORDER = ['Assign to', 'Due', 'Team', 'Project'];
 
 interface QuickIssueModalProps {
   open: boolean;
   onClose: () => void;
-  defaultType?: 'feature' | 'bug' | 'todo';
+  /** To-dos are personal and live on their own page, not here. */
+  defaultType?: 'feature' | 'bug';
+  /** Seeds the title field (e.g. from the Home search). */
+  defaultTitle?: string;
+  /** Who it's for (e.g. "… for Ravi" in the Home search); else the person creating it. */
+  defaultAssigneeId?: string | null;
   defaultProjectId?: string | null;
   defaultDepartmentId?: string | null;
   projects?: any[];
@@ -28,6 +36,8 @@ export default function QuickIssueModal({
   open,
   onClose,
   defaultType = 'feature',
+  defaultTitle = '',
+  defaultAssigneeId = null,
   defaultProjectId = null,
   defaultDepartmentId = null,
   projects = [],
@@ -37,17 +47,41 @@ export default function QuickIssueModal({
 }: QuickIssueModalProps) {
   const { currentWorkspace, currentUser } = useAuth();
   const toast = useToast();
-  const [issueType, setIssueType] = useState<'feature' | 'bug' | 'todo'>(defaultType);
+  const [issueType, setIssueType] = useState<'feature' | 'bug'>(defaultType);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [errorSnippet, setErrorSnippet] = useState('');
-  const [projectId, setProjectId] = useState<string>(defaultProjectId || '');
-  const [departmentId, setDepartmentId] = useState<string>(defaultDepartmentId || '');
-  const [assigneeId, setAssigneeId] = useState<string>(currentUser?.uid || '');
+  // Owner, team and project: the shared rules (also used when a task is changed later).
+  const startPlacement = () => ({
+    assigneeId: defaultAssigneeId || currentUser?.uid || '',
+    departmentId: defaultDepartmentId || '',
+    projectId: defaultProjectId || '',
+  });
+  const {
+    assigneeId,
+    departmentId,
+    projectId,
+    project: selectedProjectObj,
+    projectMemberIds,
+    teamOptions,
+    projectOptions,
+    needsProject,
+    ownerOptions,
+    otherOwners: offProject,
+    otherOwnersHeading,
+    missing: placementMissing,
+    setOwner,
+    setAssigneeId,
+    chooseTeam,
+    chooseProject,
+    reset: resetPlacement,
+  } = useTaskPlacement({ members, departments, projects, initial: startPlacement() });
   const [priority, setPriority] = useState<string>('medium');
   const [severity, setSeverity] = useState<string>('high');
   const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // Pressed create with a required field empty: those fields are marked.
+  const [tried, setTried] = useState(false);
   // Assigning a task in a project to someone who isn't on it adds them to the
   // project (the database does it, migration 43). The person assigning is told
   // first. `joinConfirmed` remembers a yes for this person and project.
@@ -57,10 +91,8 @@ export default function QuickIssueModal({
   useEffect(() => {
     if (open) {
       setIssueType(defaultType);
-      setProjectId(defaultProjectId || '');
-      setDepartmentId(defaultDepartmentId || '');
-      setAssigneeId(currentUser?.uid || '');
-      setTitle('');
+      resetPlacement(startPlacement());
+      setTitle(defaultTitle || '');
       setDescription('');
       setErrorSnippet('');
       setPriority(defaultType === 'bug' ? 'high' : 'medium');
@@ -68,12 +100,17 @@ export default function QuickIssueModal({
       setDueDate('');
       setJoinAsk(null);
       setJoinConfirmed(null);
+      setTried(false);
     }
-  }, [open, defaultType, defaultProjectId, defaultDepartmentId, currentUser?.uid]);
+  }, [open, defaultType, defaultTitle, defaultAssigneeId, defaultProjectId, defaultDepartmentId, currentUser?.uid]);
 
   const handleSubmit = async (e?: React.FormEvent, joinAnswered = false) => {
     if (e) e.preventDefault();
     if (!title.trim() || !currentWorkspace?.id || submitting) return;
+    if (missing.length) {
+      setTried(true);
+      return;
+    }
     // Chosen before the project, or the project changed after the person:
     // ask now, then create.
     if (!joinAnswered && needsJoinQuestion(assigneeId)) {
@@ -100,7 +137,7 @@ export default function QuickIssueModal({
       });
       if (assigneeId && created?.id) {
         const actorName = currentUser?.name || currentUser?.email || 'Someone';
-        const label = issueType === 'bug' ? 'an error' : issueType === 'todo' ? 'a todo' : 'a task';
+        const label = issueType === 'bug' ? 'an error' : 'a task';
         createNotification({
           workspaceId: currentWorkspace.id,
           userId: assigneeId,
@@ -121,19 +158,8 @@ export default function QuickIssueModal({
     }
   };
 
-  const selectedProjectObj = projects.find((p) => p.id === projectId);
-  const projectMemberIds: string[] = selectedProjectObj?.memberIds || [];
-  // With a project: its people first, then everyone else in the workspace
-  // (choosing one of them adds them to the project). With only a team: that
-  // team's people. With neither: everyone.
-  const onProject = selectedProjectObj ? members.filter((m) => projectMemberIds.includes(m.uid)) : [];
-  const offProject = selectedProjectObj ? members.filter((m) => !projectMemberIds.includes(m.uid)) : [];
-  const availableOwners = selectedProjectObj
-    ? onProject
-    : departmentId
-    ? members.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(departmentId))
-    : members;
-  const ownerOptions = selectedProjectObj ? onProject : availableOwners.length > 0 ? availableOwners : members;
+  const missing = [...placementMissing, ...(!dueDate ? ['Due'] : [])].sort((a, b) => FIELD_ORDER.indexOf(a) - FIELD_ORDER.indexOf(b));
+  const isMissing = (field: string) => tried && missing.includes(field);
 
   function needsJoinQuestion(uid: string) {
     if (!uid || !selectedProjectObj || projectMemberIds.includes(uid)) return false;
@@ -141,7 +167,7 @@ export default function QuickIssueModal({
   }
   const chooseAssignee = (uid: string) => {
     if (needsJoinQuestion(uid)) setJoinAsk({ uid, thenSubmit: false });
-    else setAssigneeId(uid);
+    else setOwner(uid);
   };
   const personOption = (m: any) => {
     const name = m.uid === currentUser?.uid ? `${ownerLabels.get(m.uid) || m.email} (you)` : ownerLabels.get(m.uid) || m.email;
@@ -163,7 +189,6 @@ export default function QuickIssueModal({
   const KINDS = [
     { id: 'feature' as const, label: 'Task' },
     { id: 'bug' as const, label: 'Error' },
-    { id: 'todo' as const, label: 'Todo' },
   ];
   const labelSx = {
     fontSize: t.typography.fontSize.small,
@@ -171,6 +196,7 @@ export default function QuickIssueModal({
     color: t.colors.textTertiary,
     lineHeight: '32px',
   };
+  const labelFor = (field: string) => ({ ...labelSx, color: isMissing(field) ? t.colors.risk : t.colors.textTertiary });
   const fieldSx = { ...quietFieldSx, ml: 0, width: '100%' };
 
   return (
@@ -214,7 +240,7 @@ export default function QuickIssueModal({
           <Input
             autoFocus
             aria-label="Title"
-            placeholder={issueType === 'bug' ? 'What broke?' : issueType === 'todo' ? 'What needs doing?' : 'Task title'}
+            placeholder={issueType === 'bug' ? 'What broke?' : 'Task title'}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             variant="plain"
@@ -287,17 +313,17 @@ export default function QuickIssueModal({
               alignItems: 'center',
             }}
           >
-            <Typography component="span" sx={labelSx}>Assign to</Typography>
+            <Typography component="span" sx={labelFor('Assign to')}>Assign to</Typography>
             <Select
               variant="plain"
               size="sm"
               aria-label="Assign to"
-              value={assigneeId}
+              placeholder="Choose someone"
+              value={assigneeId || null}
               onChange={(_, val) => chooseAssignee((val as string) || '')}
               startDecorator={assigneeId ? <PersonAvatar uid={assigneeId} size={18} tooltip={false} /> : undefined}
               sx={fieldSx}
             >
-              <Option value="">No one</Option>
               {ownerOptions.map(personOption)}
               {/* Joy's list marks each direct child, so these are plain items in
                   an array, never a fragment (a fragment can't take those marks). */}
@@ -310,14 +336,14 @@ export default function QuickIssueModal({
                       role="presentation"
                       sx={{ px: 1.5, py: 0.75, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}
                     >
-                      Not on this project yet
+                      {otherOwnersHeading}
                     </Typography>,
                     ...offProject.map(personOption),
                   ]
                 : null}
             </Select>
 
-            <Typography component="label" htmlFor="quick-issue-due" sx={labelSx}>Due</Typography>
+            <Typography component="label" htmlFor="quick-issue-due" sx={labelFor('Due')}>Due</Typography>
             <Input
               variant="plain"
               size="sm"
@@ -328,30 +354,25 @@ export default function QuickIssueModal({
               sx={{ ...fieldSx, colorScheme: 'dark', color: dueDate ? t.colors.textPrimary : t.colors.textTertiary }}
             />
 
-            <Typography component="span" sx={labelSx}>Team</Typography>
-            <Select variant="plain" size="sm" aria-label="Team" value={departmentId} onChange={(_, val) => setDepartmentId((val as string) || '')} sx={fieldSx}>
-              <Option value="">No team</Option>
-              {departments.map((d) => (
+            <Typography component="span" sx={labelFor('Team')}>Team</Typography>
+            <Select variant="plain" size="sm" aria-label="Team" placeholder="Choose a team" value={departmentId || null} onChange={(_, val) => chooseTeam((val as string) || '')} sx={fieldSx}>
+              {teamOptions.map((d) => (
                 <Option key={d.id} value={d.id}>{d.name}</Option>
               ))}
             </Select>
 
-            <Typography component="span" sx={labelSx}>Project</Typography>
+            <Typography component="span" sx={labelFor('Project')}>Project</Typography>
             <Select
               variant="plain"
               size="sm"
               aria-label="Project"
-              value={projectId}
-              onChange={(_, val) => {
-                const next = (val as string) || '';
-                setProjectId(next);
-                const proj = projects.find((p) => p.id === next);
-                if (proj?.department_id) setDepartmentId(proj.department_id);
-              }}
+              placeholder={needsProject ? 'Choose a project' : 'No project in this team'}
+              disabled={!needsProject}
+              value={projectId || null}
+              onChange={(_, val) => chooseProject((val as string) || '')}
               sx={fieldSx}
             >
-              <Option value="">No project</Option>
-              {projects.map((p) => (
+              {projectOptions.map((p) => (
                 <Option key={p.id} value={p.id}>{p.name}</Option>
               ))}
             </Select>
@@ -376,13 +397,19 @@ export default function QuickIssueModal({
           </Box>
 
           <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-            <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-              {getModKeyLabel()} Enter to save
-            </Typography>
+            {tried && missing.length ? (
+              <Typography role="alert" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.risk }}>
+                Fill in {joinWords(missing)}.
+              </Typography>
+            ) : (
+              <Typography sx={{ display: { xs: 'none', sm: 'block' }, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                {getModKeyLabel()} Enter to save
+              </Typography>
+            )}
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
               <TextButton onClick={onClose} disabled={submitting}>Cancel</TextButton>
               <Button type="submit" size="sm" disabled={!title.trim() || submitting} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
-                {submitting ? 'Saving' : issueType === 'bug' ? 'Report error' : issueType === 'todo' ? 'Add todo' : 'Create task'}
+                {submitting ? 'Saving' : issueType === 'bug' ? 'Report error' : 'Create task'}
               </Button>
             </Box>
           </Box>
@@ -410,3 +437,5 @@ export default function QuickIssueModal({
     </>
   );
 }
+
+const joinWords = (list: string[]) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);

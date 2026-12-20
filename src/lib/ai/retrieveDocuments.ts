@@ -61,7 +61,7 @@ export async function getUserWorkspaceAccessContext(
       .eq('user_id', userId),
     supabaseAdmin
       .from('projects')
-      .select('id, department_id')
+      .select('id, department_id, lead_id')
       .eq('workspace_id', workspaceId),
     supabaseAdmin
       .from('departments')
@@ -94,11 +94,17 @@ export async function getUserWorkspaceAccessContext(
       .map((r: any) => String(r.department_id))
       .filter((id: string) => id && workspaceDeptIds.has(id))
   );
-  const userProjIds = new Set<string>(
-    (projRows || [])
+  // Projects you are on or lead, and every project of a team you lead
+  // (same rule as the database's my_project_ids). Being in a team no longer
+  // opens all of that team's projects.
+  const userProjIds = new Set<string>([
+    ...(projRows || [])
       .map((r: any) => String(r.project_id))
-      .filter((id: string) => id && workspaceProjIds.has(id))
-  );
+      .filter((id: string) => id && workspaceProjIds.has(id)),
+    ...(allProjects || [])
+      .filter((p: any) => p.lead_id === userId || (p.department_id && leadDeptIds.has(String(p.department_id))))
+      .map((p: any) => String(p.id)),
+  ]);
   const projDeptMap: Record<string, string> = {};
   (allProjects || []).forEach((p: any) => {
     if (p.id && p.department_id) projDeptMap[p.id] = p.department_id;
@@ -119,6 +125,37 @@ export async function getUserWorkspaceAccessContext(
 }
 
 export type WorkspaceAccessContext = Awaited<ReturnType<typeof getUserWorkspaceAccessContext>>;
+
+/** Who may read a task (the issues RLS rule, migration 57). */
+export function canSeeTask(
+  ctx: WorkspaceAccessContext,
+  userId: string,
+  t: { department_id?: string | null; project_id?: string | null; assignee_id?: string | null; reporter_id?: string | null }
+): boolean {
+  if (!ctx.isMember) return false;
+  return Boolean(
+    ctx.isCeo ||
+      (t.department_id && ctx.leadDeptIds.has(String(t.department_id))) ||
+      (t.project_id && ctx.userProjIds.has(String(t.project_id))) ||
+      t.assignee_id === userId ||
+      t.reporter_id === userId
+  );
+}
+
+/** Who may read a daily report (the eod_reports RLS rule, migration 57). */
+export function canSeeReport(
+  ctx: WorkspaceAccessContext,
+  userId: string,
+  r: { user_id?: string | null; department_id?: string | null; projectIds?: string[] }
+): boolean {
+  if (!ctx.isMember) return false;
+  return Boolean(
+    r.user_id === userId ||
+      ctx.isCeo ||
+      (r.department_id && ctx.leadDeptIds.has(String(r.department_id))) ||
+      (r.projectIds || []).some((id) => ctx.userProjIds.has(String(id)))
+  );
+}
 
 const VISIBILITIES = ['company', 'team', 'project', 'private'] as const;
 export type DocVisibility = (typeof VISIBILITIES)[number];
@@ -150,10 +187,7 @@ export function validateDocumentScope(
   }
   if (projectId) {
     if (!ctx.workspaceProjIds.has(projectId)) return { ok: false, error: 'That project is not in this workspace.' };
-    const visible =
-      ctx.userProjIds.has(projectId) ||
-      Boolean(ctx.projDeptMap[projectId] && ctx.userDeptIds.has(ctx.projDeptMap[projectId]));
-    if (!ctx.isCeo && !visible) return { ok: false, error: 'You can only file documents under your own projects.' };
+    if (!ctx.isCeo && !ctx.userProjIds.has(projectId)) return { ok: false, error: 'You can only file documents under your own projects.' };
   }
   if (visibility === 'team' && !departmentId) return { ok: false, error: 'Choose a team for a team-only document.' };
   if (visibility === 'project' && !projectId) return { ok: false, error: 'Choose a project for a project-only document.' };
@@ -185,11 +219,7 @@ export function canUserAccessDocument(
   }
   if (vis === 'project') {
     if (!doc.project_id) return false;
-    const isDirect = ctx.userProjIds.has(doc.project_id);
-    const isTeamInvolved =
-      doc.project_id in ctx.projDeptMap &&
-      ctx.userDeptIds.has(ctx.projDeptMap[doc.project_id]);
-    return Boolean(isDirect || isTeamInvolved);
+    return ctx.userProjIds.has(doc.project_id);
   }
   if (vis === 'private') {
     return doc.owner_id === userId;

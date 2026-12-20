@@ -205,17 +205,16 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     return departmentsList.filter((dept) => userDepartmentIds.includes(dept.id));
   }, [departmentsList, userDepartmentIds, isWorkspaceAdmin]);
 
-  // - myProjects: only projects the user is directly a member of or associated via team (unless workspace admin)
+  // - myProjects: projects the user is on or leads, or that belong to a team they lead
+  //   (the server's userProjectIds already holds that rule; unless workspace admin)
   const myProjects = useMemo(() => {
     if (isWorkspaceAdmin) return projectsList;
-    return projectsList.filter((proj) => {
-      const isDirectMember =
+    return projectsList.filter(
+      (proj) =>
         userProjectIds.includes(proj.id) ||
-        (Array.isArray(proj.memberIds) && proj.memberIds.includes(currentUserId));
-      const isTeamInvolved = proj.department_id && userDepartmentIds.includes(proj.department_id);
-      return Boolean(isDirectMember || isTeamInvolved);
-    });
-  }, [projectsList, userProjectIds, userDepartmentIds, currentUserId, isWorkspaceAdmin]);
+        (Array.isArray(proj.memberIds) && proj.memberIds.includes(currentUserId))
+    );
+  }, [projectsList, userProjectIds, currentUserId, isWorkspaceAdmin]);
 
   // Sync initial filter from props if active department or project is active
   useEffect(() => {

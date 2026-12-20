@@ -82,8 +82,9 @@ export default function TeamsView({
           >
             Teams
           </Typography>
+          {/* Wide screens have "New team" at the top right of the app; this one is for phones. */}
           {onCreateTeam && (
-            <Button size="sm" onClick={onCreateTeam} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+            <Button size="sm" onClick={onCreateTeam} sx={{ ...primaryButtonSx, minHeight: 34, px: 2, display: { xs: 'inline-flex', md: 'none' } }}>
               New team
             </Button>
           )}
@@ -93,7 +94,7 @@ export default function TeamsView({
           {loading && departments.length === 0 ? (
             <RowListSkeleton rows={4} avatar={false} />
           ) : rows.length === 0 ? (
-            <EmptyState actionLabel={onCreateTeam ? 'New team' : undefined} onAction={onCreateTeam}>
+            <EmptyState>
               No teams yet. A team gets its own tasks, channel and reports.
             </EmptyState>
           ) : (

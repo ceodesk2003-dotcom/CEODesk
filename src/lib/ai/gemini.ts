@@ -20,7 +20,7 @@ export function getGeminiEmbeddingModel(): string {
   return configured;
 }
 
-function getGeminiApiKey(): string {
+export function getGeminiApiKey(): string {
   const key = (process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY2 || '').trim();
   if (!key || key.startsWith('your_')) {
     throw new Error(

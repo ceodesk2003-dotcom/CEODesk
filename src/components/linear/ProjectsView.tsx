@@ -2,7 +2,7 @@
 
 import { RowListSkeleton } from './ShimmerSkeleton';
 import { AvatarStack, PersonAvatar, PersonChip } from '../ui/People';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -32,6 +32,7 @@ import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
+import NewProjectDialog from './NewProjectDialog';
 
 interface ProjectsViewProps {
   projects?: any[];
@@ -79,12 +80,6 @@ export default function ProjectsView({
     }
   };
   const [showNewModal, setShowNewModal] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newDesc, setNewDesc] = useState('');
-  const [newDeptId, setNewDeptId] = useState('');
-  const [newLeadId, setNewLeadId] = useState('');
-  const [newMemberIds, setNewMemberIds] = useState<string[]>([]);
-  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     if (externalIssues !== undefined) {
@@ -119,15 +114,6 @@ export default function ProjectsView({
     [departments, capabilities]
   );
 
-  useEffect(() => {
-    if (showNewModal && !newDeptId) {
-      if (initialDepartmentId) {
-        setNewDeptId(initialDepartmentId);
-      } else if (creatableDepartments.length === 1 || (!capabilities?.isManager && creatableDepartments.length > 0)) {
-        setNewDeptId(creatableDepartments[0].id);
-      }
-    }
-  }, [showNewModal, newDeptId, creatableDepartments, initialDepartmentId, capabilities?.isManager]);
 
   // A team's projects: the ones it owns, and every project its people are on
   // (a project can have people from several teams).
@@ -143,13 +129,6 @@ export default function ProjectsView({
     );
   }, [projects, members, initialDepartmentId]);
 
-  const teamFilteredMembers = useMemo(() => {
-    if (!newDeptId) return members;
-    const filtered = members.filter((m) =>
-      (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(newDeptId)
-    );
-    return filtered.length > 0 ? filtered : members;
-  }, [members, newDeptId]);
 
   const handleProjectMembersChange = async (projectId: string, memberIds: string[]) => {
     if (!currentWorkspace?.id) return;
@@ -199,36 +178,6 @@ export default function ProjectsView({
     }
   };
 
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim() || !currentWorkspace?.id || creating) return;
-    setCreating(true);
-    try {
-      const effectiveLeadId = newLeadId || currentUser?.uid || null;
-      const finalMemberIds = Array.from(
-        new Set([...(newMemberIds || []), ...(effectiveLeadId ? [effectiveLeadId] : [])])
-      );
-      await createProject({
-        workspaceId: currentWorkspace.id,
-        departmentId: initialDepartmentId || newDeptId || null,
-        name: newName.trim(),
-        description: newDesc.trim(),
-        leadId: effectiveLeadId,
-        memberIds: finalMemberIds,
-        createdBy: currentUser?.uid || null,
-      });
-      setNewName('');
-      setNewDesc('');
-      setNewDeptId('');
-      setNewLeadId('');
-      setNewMemberIds([]);
-      setShowNewModal(false);
-    } catch (err) {
-      toast.error(err, "Couldn't create the project.");
-    } finally {
-      setCreating(false);
-    }
-  };
 
   const t = linearTokens;
   const embedded = Boolean(initialDepartmentId);
@@ -272,8 +221,13 @@ export default function ProjectsView({
               Projects
             </Typography>
           )}
+          {/* On its own page, wide screens have "New project" at the top right of the app; here it's for phones and the team tab. */}
           {canCreateHere && (
-            <Button size="sm" onClick={() => setShowNewModal(true)} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
+            <Button
+              size="sm"
+              onClick={() => setShowNewModal(true)}
+              sx={{ ...primaryButtonSx, minHeight: 34, px: 2, display: embedded ? undefined : { xs: 'inline-flex', md: 'none' } }}
+            >
               New project
             </Button>
           )}
@@ -298,8 +252,8 @@ export default function ProjectsView({
             <RowListSkeleton rows={4} avatar={false} />
           ) : visibleProjects.length === 0 ? (
             <EmptyState
-              actionLabel={canCreateHere ? 'New project' : undefined}
-              onAction={canCreateHere ? () => setShowNewModal(true) : undefined}
+              actionLabel={canCreateHere && embedded ? 'New project' : undefined}
+              onAction={canCreateHere && embedded ? () => setShowNewModal(true) : undefined}
             >
               No projects yet. A project groups tasks and gets its own channel.
             </EmptyState>
@@ -487,149 +441,14 @@ export default function ProjectsView({
         </Box>
       </Box>
 
-      {/* New project */}
-      <Modal open={showNewModal} onClose={() => !creating && setShowNewModal(false)}>
-        <ModalDialog aria-labelledby="new-project-title" sx={{ width: 560, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0, overflowY: 'auto' }}>
-          <form onSubmit={handleCreateProject}>
-            <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2 }}>
-              <Typography id="new-project-title" component="h2" sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                New project
-              </Typography>
-              <TextButton onClick={() => setShowNewModal(false)} disabled={creating} sx={{ mr: -1 }}>Close</TextButton>
-            </Box>
-            <Input
-              autoFocus
-              aria-label="Project name"
-              placeholder="Project name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              variant="plain"
-              sx={{
-                mt: 1,
-                px: 0,
-                bgcolor: 'transparent',
-                fontSize: t.typography.fontSize.title3,
-                fontWeight: t.typography.weights.medium,
-                letterSpacing: t.typography.tracking.title,
-                color: t.colors.textPrimary,
-                '--Input-focusedThickness': '0px',
-                '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
-                '& input::placeholder': { color: t.colors.textTertiary, opacity: 1 },
-              }}
-            />
-            <Textarea
-              aria-label="Goal"
-              minRows={2}
-              maxRows={6}
-              placeholder="What is this project for?"
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
-              variant="plain"
-              sx={{
-                mt: 0.5,
-                px: 0,
-                bgcolor: 'transparent',
-                fontSize: t.typography.fontSize.regular,
-                lineHeight: t.typography.lineHeight.body,
-                color: t.colors.textSecondary,
-                '--Textarea-focusedThickness': '0px',
-                '&:hover, &.Mui-focused': { bgcolor: 'transparent' },
-                '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
-              }}
-            />
-
-            <Box sx={{ mt: 3, display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr)', columnGap: 2, rowGap: 0.25, alignItems: 'center' }}>
-              {!initialDepartmentId && (
-                <>
-                  <Typography component="span" sx={labelSx}>Team</Typography>
-                  <Select variant="plain" size="sm" aria-label="Team" placeholder="Choose a team" value={newDeptId || null} onChange={(_, val) => setNewDeptId((val as string) || '')} sx={{ ...quietFieldSx, ml: 0 }}>
-                    {capabilities?.isManager && <Option value="">No team</Option>}
-                    {creatableDepartments.map((d) => (
-                      <Option key={d.id} value={d.id}>{d.name}</Option>
-                    ))}
-                  </Select>
-                </>
-              )}
-              <Typography component="span" sx={labelSx}>Lead</Typography>
-              <Select
-                variant="plain"
-                size="sm"
-                aria-label="Lead"
-                value={newLeadId}
-                onChange={(_, val) => {
-                  const leadUid = (val as string) || '';
-                  setNewLeadId(leadUid);
-                  if (leadUid) setNewMemberIds((prev) => (prev.includes(leadUid) ? prev : [...prev, leadUid]));
-                }}
-                sx={{ ...quietFieldSx, ml: 0 }}
-              >
-                <Option value="">You</Option>
-                {members
-                  .filter((m) => m.uid !== currentUser?.uid)
-                  .map((m) => (
-                    <Option key={m.uid} value={m.uid} label={m.name || m.email}><PersonChip person={m} name={m.name || m.email} size={18} /></Option>
-                  ))}
-              </Select>
-              <Typography component="span" sx={labelSx}>People</Typography>
-              <Select
-                variant="plain"
-                size="sm"
-                aria-label="Add a person"
-                placeholder="Add a person"
-                value={null}
-                onChange={(_, val) => {
-                  const uid = val as string;
-                  if (uid && !newMemberIds.includes(uid)) setNewMemberIds([...newMemberIds, uid]);
-                }}
-                sx={{ ...quietFieldSx, ml: 0, color: t.colors.textTertiary }}
-              >
-                {teamFilteredMembers
-                  .filter((m) => !newMemberIds.includes(m.uid))
-                  .map((m) => (
-                    <Option key={m.uid} value={m.uid} label={m.name || m.email}><PersonChip person={m} name={m.name || m.email} size={18} /></Option>
-                  ))}
-              </Select>
-            </Box>
-            {newMemberIds.length > 0 && (
-              <Box sx={{ mt: 1, ml: { xs: 0, sm: '104px' }, display: 'flex', flexWrap: 'wrap', columnGap: 0.5 }}>
-                {newMemberIds.map((uid) => {
-                  const m = memberMap[uid];
-                  const name = m ? m.name || m.email : 'Unknown person';
-                  return (
-                    <TextButton
-                      key={uid}
-                      aria-label={`Remove ${name}`}
-                      onClick={() => setNewMemberIds(newMemberIds.filter((id) => id !== uid))}
-                      sx={{ color: t.colors.textSecondary }}
-                    >
-                      <PersonAvatar uid={uid} name={name} size={16} tooltip={false} sx={{ mr: 0.75 }} />
-                      {name}
-                      <Box component="span" aria-hidden sx={{ ml: 0.75, color: t.colors.textTertiary }}>×</Box>
-                    </TextButton>
-                  );
-                })}
-              </Box>
-            )}
-            {!initialDepartmentId && departments.length === 0 && onOpenCreateTeam && (
-              <TextButton
-                onClick={() => {
-                  setShowNewModal(false);
-                  onOpenCreateTeam();
-                }}
-                sx={{ mt: 1, ml: -1 }}
-              >
-                There are no teams yet. Create one first
-              </TextButton>
-            )}
-            <Box sx={{ mt: 4, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
-              <TextButton onClick={() => setShowNewModal(false)} disabled={creating}>Cancel</TextButton>
-              <Button size="sm" type="submit" disabled={!newName.trim() || creating} sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>
-                {creating ? 'Creating' : 'Create project'}
-              </Button>
-            </Box>
-          </form>
-        </ModalDialog>
-      </Modal>
+      <NewProjectDialog
+        open={showNewModal}
+        onClose={() => setShowNewModal(false)}
+        departments={departments}
+        members={members}
+        initialDepartmentId={initialDepartmentId}
+        onOpenCreateTeam={onOpenCreateTeam}
+      />
 
       {/* Rename */}
       <Modal open={Boolean(projectToRename)} onClose={() => !renamingProject && setProjectToRename(null)}>

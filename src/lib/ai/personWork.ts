@@ -182,7 +182,7 @@ export async function loadPersonWork(params: {
       .lt('completed_at', untilIso),
     supabase
       .from('eod_reports')
-      .select('id, user_id, department_id, report_date, done_summary, created_at')
+      .select('id, user_id, department_id, report_date, done_summary, created_at, eod_report_projects(project_id)')
       .eq('workspace_id', workspaceId)
       .eq('user_id', person.id)
       .gte('report_date', from)
@@ -206,7 +206,7 @@ export async function loadPersonWork(params: {
     // The same rule as the task list (issues RLS).
     const visible =
       ctx.isCeo ||
-      (t.department_id && ctx.userDeptIds.has(String(t.department_id))) ||
+      (t.department_id && ctx.leadDeptIds.has(String(t.department_id))) ||
       (t.project_id && ctx.userProjIds.has(String(t.project_id))) ||
       t.assignee_id === userId ||
       t.reporter_id === userId;
@@ -215,10 +215,13 @@ export async function loadPersonWork(params: {
     items.push({ kind: 'task', key: t.issue_key || undefined, text: t.title || '', date: day });
   }
   for (const r of reports || []) {
-    // A report with a team: that team and the CEO. Without a team: only its author.
+    // Same rule as the database: the author, managers, the leads of the
+    // report's team, and the people on a project the report ticks.
     const visible =
       r.user_id === userId ||
-      (r.department_id && (ctx.isCeo || ctx.userDeptIds.has(String(r.department_id))));
+      ctx.isCeo ||
+      (r.department_id && ctx.leadDeptIds.has(String(r.department_id))) ||
+      ((r as any).eod_report_projects || []).some((x: any) => ctx.userProjIds.has(String(x.project_id)));
     if (!visible) continue;
     const source: PersonWorkSource = {
       id: r.id,
@@ -238,7 +241,7 @@ export async function loadPersonWork(params: {
     if (!iss) continue;
     const visible =
       ctx.isCeo ||
-      (iss.department_id && ctx.userDeptIds.has(String(iss.department_id))) ||
+      (iss.department_id && ctx.leadDeptIds.has(String(iss.department_id))) ||
       (iss.project_id && ctx.userProjIds.has(String(iss.project_id))) ||
       iss.assignee_id === userId ||
       iss.reporter_id === userId;

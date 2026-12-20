@@ -5,7 +5,8 @@ import { Snackbar } from '@mui/joy';
 import { linearTokens } from '../theme/linearTheme';
 
 type ToastKind = 'error' | 'success';
-type Toast = { id: number; kind: ToastKind; message: string };
+type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; kind: ToastKind; message: string; action?: ToastAction };
 
 type ToastApi = {
   /**
@@ -14,8 +15,11 @@ type ToastApi = {
    * The error is also logged to the console for debugging.
    */
   error: (err: unknown, fallback: string) => void;
-  /** Show a confirmation that something worked, e.g. "Project deleted." */
-  success: (message: string) => void;
+  /**
+   * Show a confirmation that something worked, e.g. "Project deleted.".
+   * An action adds one link after it, e.g. { label: 'Open', run }.
+   */
+  success: (message: string, action?: ToastAction) => void;
   /**
    * Show a problem the user can fix themselves, word for word,
    * e.g. "Only PDF files can be shared." No error object involved.
@@ -57,8 +61,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setToast({ id: Date.now(), kind: 'error', message: describeError(err, fallback) });
   }, []);
 
-  const success = useCallback((message: string) => {
-    setToast({ id: Date.now(), kind: 'success', message });
+  const success = useCallback((message: string, action?: ToastAction) => {
+    setToast({ id: Date.now(), kind: 'success', message, action });
   }, []);
 
   const warn = useCallback((message: string) => {
@@ -78,7 +82,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           if (reason === 'clickaway') return;
           setToast(null);
         }}
-        autoHideDuration={isError ? 7000 : 3500}
+        // A message with a link stays long enough to reach it.
+        autoHideDuration={isError ? 7000 : toast?.action ? 6000 : 3500}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         variant="outlined"
         // Errors interrupt screen readers; confirmations wait their turn.
@@ -95,6 +100,28 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         }}
       >
         {toast?.message}
+        {toast?.action && (
+          <button
+            type="button"
+            onClick={() => {
+              toast.action?.run();
+              setToast(null);
+            }}
+            style={{
+              marginLeft: 'auto',
+              paddingLeft: 16,
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              font: 'inherit',
+              color: linearTokens.colors.textPrimary,
+              textDecoration: 'underline',
+              textUnderlineOffset: 3,
+            }}
+          >
+            {toast.action.label}
+          </button>
+        )}
       </Snackbar>
     </ToastContext.Provider>
   );

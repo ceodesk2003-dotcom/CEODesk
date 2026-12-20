@@ -12,6 +12,7 @@ import {
   deleteEodReport,
   getEodReportsBetween,
   getLatestEodReportDate,
+  getIssueComments,
   getWorkspaceEodReports,
   setEodReportProjects,
   submitEodReport,
@@ -19,6 +20,7 @@ import {
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { dateInTimeZone, localDate } from '../../lib/dates';
 import TextButton from '../ui/TextButton';
+import { blockedReasonOf } from './BlockedReasonDialog';
 import EmptyState from '../ui/EmptyState';
 import { useLiveResource, updateLiveResource, type LiveStatus } from '../../lib/liveStore';
 import { eodRangeKey, eodRangeStarter, finishedEventsKey, finishedEventsStarter, finishedNeedsReload } from '../../lib/liveResources';
@@ -454,6 +456,50 @@ export default function EodReportsView({
   // A team's or project's Reports tab shows it too, to the people in it.
   const canWriteHere = !scope || (scopeTeam ? scopeTeam.memberUids.includes(uid) : myProjects.some((p) => p.id === scopeProject?.projectId));
   const showComposer = canWriteHere && (composerOpen || myTodayReport === null);
+
+  // A new update starts from your own tasks: what you finished today, and what is
+  // blocked, with the reason given when it was blocked. Shown as editable text,
+  // once, and only while the fields are still empty.
+  const [prefilled, setPrefilled] = useState(false);
+  const prefillTried = useRef(false);
+  useEffect(() => {
+    if (prefillTried.current || !uid || myTodayReport !== null || editingReport) return;
+    if (doneSummary || nextSummary || blockers) return;
+    const mine = issues.filter((i) => i.assignee_id === uid);
+    const finished = mine.filter(
+      (i) => i.status === 'done' && i.completed_at && dateInTimeZone(new Date(i.completed_at), timeZone) === todayStr
+    );
+    const blocked = mine.filter((i) => i.status === 'blocked');
+    if (!finished.length && !blocked.length) return;
+    prefillTried.current = true;
+    let live = true;
+    const label = (i: any) => `${i.issue_key ? `${i.issue_key} ` : ''}${i.title || ''}`.trim();
+    Promise.all(
+      blocked.map((i) =>
+        getIssueComments(i.id)
+          .then((rows: any[]) => {
+            const reasons = (rows || []).map((c) => blockedReasonOf(c.body)).filter(Boolean) as string[];
+            return reasons[reasons.length - 1] || null;
+          })
+          .catch(() => null)
+      )
+    ).then((reasons) => {
+      if (!live) return;
+      // The person may have started typing meanwhile: their words win.
+      setDoneSummary((prev) => prev || finished.map(label).join('\n'));
+      setBlockers((prev) => prev || blocked.map((i, n) => (reasons[n] ? `${label(i)}: ${reasons[n]}` : label(i))).join('\n'));
+      if (blocked.length) setMood('blocked');
+      const projectIds = Array.from(
+        new Set([...finished, ...blocked].map((i) => i.project_id).filter((id: any) => id && projectMap[id]))
+      ) as string[];
+      if (projectIds.length) setTickedProjects((prev) => (prev.length ? prev : projectIds));
+      setPrefilled(true);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid, myTodayReport, editingReport, issues, todayStr, timeZone]);
   // Written from a project's tab, a new update starts ticked for that project.
   useEffect(() => {
     if (scopeProject && canWriteHere && myTodayReport === null && !editingReport) {
@@ -553,6 +599,11 @@ export default function EodReportsView({
                 ? `Your update for ${dayLabel(editingReport.report_date, todayStr)}`
                 : 'Your update for today'}
             </Typography>
+            {prefilled && !editingReport && (
+              <Typography sx={{ mt: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                Started from your tasks. Change anything before you send it.
+              </Typography>
+            )}
 
             <Box sx={{ mt: 3, display: 'flex', flexDirection: 'column', gap: 3 }}>
               <Box>

@@ -22,33 +22,18 @@ import ChatBubbleOutlineRounded from '@mui/icons-material/ChatBubbleOutlineRound
 import AssignmentOutlined from '@mui/icons-material/AssignmentOutlined';
 import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
 import ModeCommentOutlined from '@mui/icons-material/ModeCommentOutlined';
-import { bestScore } from '../../lib/search/match';
-import { parseSearch } from '../../lib/search/filters';
-import { driveUrlFor, useLinkedDocs } from '../../lib/linkedDocs';
 import { SEARCH_EXAMPLES } from '../../lib/search/examples';
 import { useTypedExamples } from '../../lib/search/useTypedExamples';
-import { searchWorkspace, searchWorkspaceMeaning, recordSearchMiss, type SearchRow } from '../../lib/supabaseService';
+import {
+  Snippet,
+  useWorkspaceSearch,
+  type SearchCommand,
+  type SearchData,
+  type SearchRowIcon,
+  type SearchTarget,
+} from '../../lib/search/useWorkspaceSearch';
 
-/** Where a search result leads. The app shell opens it. */
-export type SearchTarget =
-  | { type: 'team'; teamId: string; tab: 'tasks' | 'channel' | 'docs' | 'reports' | 'people' }
-  | { type: 'project'; projectId: string; tab: 'tasks' | 'channel' | 'docs' | 'reports' | 'people' }
-  | { type: 'issue'; issueId: string }
-  | { type: 'message'; teamId: string | null; projectId: string | null; snippet: string }
-  | { type: 'report'; id: string; date: string | null; userId: string | null; departmentId: string | null }
-  | { type: 'doc'; id: string; name: string }
-  | { type: 'person'; uid: string }
-  | { type: 'ask'; question: string };
-
-/** What search can look through without asking the server: already on screen elsewhere. */
-export type SearchData = {
-  workspaceId?: string | null;
-  uid?: string | null;
-  issues: any[];
-  people: any[];
-  teams: any[];
-  projects: any[];
-};
+export type { SearchTarget, SearchData } from '../../lib/search/useWorkspaceSearch';
 
 type Command = {
   id: string;
@@ -60,22 +45,8 @@ type Command = {
   show?: boolean;
 };
 
-type Row = {
-  key: string;
-  label: string;
-  /** Where it is, whose, when. */
-  meta?: string;
-  /** The matching passage, matched words marked. */
-  snippet?: string | null;
-  shortcut?: ShortcutId;
-  /** What kind of thing it is, shown as a small mark before the name. */
-  icon: RowIcon;
-  run: () => void;
-};
-type Group = { title: string; rows: Row[] };
-
 // One mark per kind, so a page, a doc and a person never look alike.
-const ICONS = {
+const ICONS: Record<SearchRowIcon, typeof WebAssetOutlined> = {
   page: WebAssetOutlined,
   newTask: AddRounded,
   invite: PersonAddAltOutlined,
@@ -92,57 +63,16 @@ const ICONS = {
   report: AssignmentOutlined,
   doc: DescriptionOutlined,
   comment: ModeCommentOutlined,
-} as const;
-type RowIcon = keyof typeof ICONS;
+};
 // Actions have their own mark; every other command opens a page.
-const COMMAND_ICON: Record<string, RowIcon> = {
+const COMMAND_ICON: Record<string, SearchRowIcon> = {
   create_issue: 'newTask',
   invite: 'invite',
   switch: 'switch',
   shortcuts: 'shortcuts',
   godseye: 'ask',
 };
-
-const MARK_ON = '\uE000';
-const MARK_OFF = '\uE001';
-const STATUS_LABEL: Record<string, string> = {
-  backlog: 'Backlog',
-  todo: 'Pending',
-  in_progress: 'In progress',
-  blocked: 'Blocked',
-  in_review: 'In review',
-  done: 'Finished',
-  canceled: 'Canceled',
-};
-const MOOD_LABEL: Record<string, string> = { on_track: 'On track', at_risk: 'At risk', blocked: 'Blocked' };
 const NO_SEARCH_DATA: SearchData = { issues: [], people: [], teams: [], projects: [] };
-const dayText = (iso?: string | null) =>
-  iso ? new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '';
-const isQuestion = (q: string) =>
-  /\?\s*$/.test(q) || /^(who|what|why|how|when|where|which|is|are|did|does|do|can|should)\b/i.test(q.trim());
-
-// Doc text read from HTML can keep its escapes ("&nbsp;"): show them as the characters.
-const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: '’', '#39': '’' };
-const plainText = (s: string) =>
-  s.replace(/&(nbsp|amp|lt|gt|quot|apos|#39);/g, (_, name: string) => ENTITIES[name]).replace(/\s+/g, ' ');
-
-/** The passage with its matched words brighter. */
-function Snippet({ text }: { text: string }) {
-  const parts = plainText(text).split(new RegExp(`(${MARK_ON}[^${MARK_OFF}]*${MARK_OFF})`));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.startsWith(MARK_ON) ? (
-          <Box key={i} component="mark" sx={{ bgcolor: 'transparent', color: t.colors.textPrimary }}>
-            {part.slice(1, -1)}
-          </Box>
-        ) : (
-          <React.Fragment key={i}>{part}</React.Fragment>
-        )
-      )}
-    </>
-  );
-}
 
 /**
  * ⌘K: search. Finds pages and actions, people, teams, projects and tasks by
@@ -278,12 +208,6 @@ export default function CommandPalette({
   }, [open, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenShortcuts, canCreate, seesProjects, canGodsEye, hidden]);
 
   const close = () => onClose(false);
-  // Doc rows open in Drive; the list of docs (and their addresses) loads once per session.
-  const linkedDocs = useLinkedDocs(open ? data.workspaceId : null);
-  const openTarget = (target: SearchTarget) => () => {
-    close();
-    onOpen?.(target);
-  };
 
   useEffect(() => {
     if (!open) setSearch('');
@@ -302,7 +226,8 @@ export default function CommandPalette({
       { id: 'home', label: 'Home', words: ['start', 'briefing', 'today', 'overview', 'dashboard'], shortcut: 'home', run: view('home') },
       { id: 'create_issue', label: 'New task', words: ['create task', 'add task', 'new issue', 'assign work'], shortcut: 'newTask', run: action(onTriggerCreateIssue), show: canCreate },
       { id: 'notifications', label: 'Notifications', words: ['alerts', 'inbox', 'mentions'], shortcut: 'notifications', run: view('notifications') },
-      { id: 'issues', label: 'Tasks', words: ['issues', 'todo', 'work', 'my tasks', 'assigned'], shortcut: 'tasks', run: view('issues') },
+      { id: 'issues', label: 'Tasks', words: ['issues', 'work', 'my tasks', 'assigned'], shortcut: 'tasks', run: view('issues') },
+      { id: 'todos', label: 'To-do', words: ['todo', 'todos', 'to-do', 'to-dos', 'my list', 'reminders'], run: view('todos') },
       { id: 'bugs', label: 'Errors', words: ['bugs', 'crash', 'problems'], run: view('bugs') },
       { id: 'eod', label: 'My report', words: ['daily report', 'end of day', 'eod', 'daily update', 'standup', 'write report'], shortcut: 'reports', run: view('eod') },
       { id: 'company', label: 'Company channel', words: ['company', 'chat', 'everyone', 'announcements', 'general', 'messages'], run: view('company') },
@@ -324,15 +249,21 @@ export default function CommandPalette({
     return list.filter((c) => c.show !== false && !hidden.includes(c.id));
   }, [hidden, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, seesProjects, canGodsEye, capabilities?.canManageWorkspace, capabilities?.isTopLevel, capabilities?.isLead, onOpenShortcuts]);
 
-  // ---- Names, as you type --------------------------------------------------
   const query = search.trim();
-  const teamName = (id?: string | null) => (id ? data.teams.find((d) => d.id === id)?.name : undefined);
-  const projectName = (id?: string | null) => (id ? data.projects.find((p) => p.id === id)?.name : undefined);
-  const personName = (uid?: string | null) => {
-    const p = uid ? data.people.find((m) => m.uid === uid) : null;
-    return p ? p.name || p.email : undefined;
-  };
-  const where = (teamId?: string | null, projectId?: string | null) => projectName(projectId) || teamName(teamId);
+  const searchCommands: SearchCommand[] = useMemo(
+    () => commands.map((c) => ({ id: c.id, label: c.label, words: c.words, shortcut: c.shortcut, icon: COMMAND_ICON[c.id] || 'page', run: c.run })),
+    [commands]
+  );
+  const { parsed, groups, rows, resultCount, searching, failed } = useWorkspaceSearch({
+    query: search,
+    enabled: open,
+    data,
+    hidden,
+    commands: searchCommands,
+    canGodsEye,
+    onOpen,
+    onDone: close,
+  });
 
   // While the box is empty, example searches type themselves into it, to show
   // what search can find. Typing anything stops them.
@@ -346,283 +277,6 @@ export default function CommandPalette({
     if (!open) setExamplesStarted(false);
   }, [open]);
 
-  const parsed = useMemo(
-    () =>
-      parseSearch(query, {
-        uid: data.uid,
-        teams: data.teams.map((d) => ({ id: d.id, name: d.name })),
-        projects: data.projects.map((p) => ({ id: p.id, name: p.name })),
-        people: data.people.filter((m) => m.name).map((m) => ({ id: m.uid, name: m.name })),
-      }),
-    [query, data.uid, data.teams, data.projects, data.people]
-  );
-
-  // ---- Words inside things, from the server ---------------------------------
-  const [server, setServer] = useState<{ key: string; rows: SearchRow[]; failed?: boolean } | null>(null);
-  const serverKey = JSON.stringify([parsed.text, parsed.filters]);
-  const wantsServer = open && Boolean(data.workspaceId) && (parsed.text.length >= 2 || Object.keys(parsed.filters).length > 0);
-  useEffect(() => {
-    if (!wantsServer || !data.workspaceId) return;
-    let live = true;
-    // Wait for a pause in typing, so each word doesn't send a request.
-    const timer = setTimeout(() => {
-      searchWorkspace(data.workspaceId as string, parsed.text, parsed.filters)
-        .then((rows) => live && setServer({ key: serverKey, rows }))
-        .catch(() => live && setServer({ key: serverKey, rows: [], failed: true }));
-    }, 200);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-    // serverKey stands for parsed.text and parsed.filters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsServer, serverKey, data.workspaceId]);
-  const wordRows = wantsServer && server?.key === serverKey ? server.rows : [];
-
-  // ---- Close in meaning ("payment problem" finds "checkout failing") ---------
-  // Not for exact searches (quotes, -word, or), and only once a word or two is typed.
-  const [meaning, setMeaning] = useState<{ key: string; rows: SearchRow[] } | null>(null);
-  // Meaning needs a phrase: one word alone ("shortcuts") pulls in unrelated rows.
-  const wantsMeaning = wantsServer && parsed.text.trim().split(/\s+/).length >= 2 && !/"|(^|\s)-\S|\sor\s/i.test(query);
-  useEffect(() => {
-    if (!wantsMeaning || !data.workspaceId) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      searchWorkspaceMeaning(data.workspaceId as string, parsed.text, parsed.filters, controller.signal)
-        .then((rows) => setMeaning({ key: serverKey, rows }))
-        .catch(() => {
-          if (!controller.signal.aborted) setMeaning({ key: serverKey, rows: [] });
-        });
-    }, 350);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-    // serverKey stands for parsed.text and parsed.filters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsMeaning, serverKey, data.workspaceId]);
-  const meaningRows = wantsMeaning && meaning?.key === serverKey ? meaning.rows : [];
-
-  // Word matches and meaning matches become one list per kind (reciprocal rank
-  // fusion): high in either list ranks high, high in both ranks highest. The
-  // word match keeps its marked passage.
-  const serverRows = useMemo(() => {
-    if (!meaningRows.length) return wordRows;
-    const fused = new Map<string, { row: SearchRow; score: number }>();
-    const addList = (list: SearchRow[]) => {
-      const rankInKind = new Map<string, number>();
-      list.forEach((row) => {
-        const rank = (rankInKind.get(row.kind) || 0) + 1;
-        rankInKind.set(row.kind, rank);
-        const key = `${row.kind}:${row.id}`;
-        const prev = fused.get(key);
-        fused.set(key, { row: prev?.row || row, score: (prev?.score || 0) + 10 / (60 + rank) });
-      });
-    };
-    addList(wordRows);
-    addList(meaningRows);
-    return Array.from(fused.values())
-      .sort((a, b) => b.score - a.score)
-      .map(({ row, score }) => ({ ...row, score }));
-  }, [wordRows, meaningRows]);
-  const searching = (wantsServer && server?.key !== serverKey) || (wantsMeaning && meaning?.key !== serverKey);
-
-  const groups: Group[] = useMemo(() => {
-    if (!query)
-      return [{ title: '', rows: commands.map((c) => ({ key: c.id, label: c.label, shortcut: c.shortcut, icon: COMMAND_ICON[c.id] || 'page', run: c.run })) }];
-    const out: Group[] = [];
-    const add = (title: string, rows: Row[]) => rows.length && out.push({ title, rows });
-    const lockedTeam = hidden.includes('teamview');
-    const lockedProject = hidden.includes('projectview');
-
-    // Pages and actions, including each team's and project's own parts.
-    const tabs = [
-      ['tasks', 'Tasks'],
-      ['channel', 'Channel'],
-      ['docs', 'Docs'],
-      ['reports', 'Reports'],
-      ['people', 'People'],
-    ] as const;
-    const places: { key: string; label: string; words?: string[]; shortcut?: ShortcutId; icon: RowIcon; run: () => void; score: number }[] = [];
-    commands.forEach((c) => places.push({ ...c, key: c.id, icon: COMMAND_ICON[c.id] || 'page', score: bestScore([c.label, ...(c.words || [])], query) }));
-    if (!lockedTeam) {
-      data.teams.forEach((d) =>
-        tabs.forEach(([tab, word]) => {
-          const label = `${d.name} ${word.toLowerCase()}`;
-          places.push({ key: `team-${d.id}-${tab}`, label, icon: 'page', run: openTarget({ type: 'team', teamId: d.id, tab }), score: bestScore([label], query) });
-        })
-      );
-    }
-    if (!lockedProject) {
-      data.projects.forEach((p) =>
-        tabs.forEach(([tab, word]) => {
-          const label = `${p.name} ${word.toLowerCase()}`;
-          places.push({ key: `project-${p.id}-${tab}`, label, icon: 'page', run: openTarget({ type: 'project', projectId: p.id, tab }), score: bestScore([label], query) });
-        })
-      );
-    }
-    // A team's or project's tab only when its word was typed ("engineering channel");
-    // the team or project itself is listed below.
-    const pageRows = places
-      .filter((p) => p.score >= 50 && (!p.key.includes('-') || p.score >= 70))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5);
-
-    // Tasks: by name here, by the words inside them from the server.
-    const taskMap = new Map<string, { issue: any; score: number; snippet?: string | null }>();
-    data.issues.forEach((i) => {
-      const score = bestScore([i.title, i.issue_key], query);
-      if (score >= 50) taskMap.set(i.id, { issue: i, score: score / 100 });
-    });
-    serverRows
-      .filter((r) => r.kind === 'task')
-      .forEach((r) => {
-        const known = taskMap.get(r.id);
-        const issue = known?.issue || data.issues.find((i) => i.id === r.id) || { id: r.id, title: r.title, status: r.status, department_id: r.department_id, project_id: r.project_id };
-        // Only show the passage when it says more than the title.
-        const snippet = r.snippet && r.snippet.replace(/[]/g, '').trim() !== (r.title || '').trim() ? r.snippet : null;
-        taskMap.set(r.id, { issue, score: (known?.score || 0) + 0.5 + r.score, snippet });
-      });
-    const taskRows = Array.from(taskMap.values())
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 6)
-      .map(({ issue: i, snippet }) => ({
-        key: `task-${i.id}`,
-        label: i.title || 'Untitled task',
-        meta: [i.issue_key, STATUS_LABEL[i.status] || '', where(i.department_id || i.departmentId, i.project_id || i.projectId), personName(i.assignee_id)]
-          .filter(Boolean)
-          .join(', '),
-        snippet,
-        icon: (i.issue_type === 'bug' ? 'error' : i.status === 'done' ? 'taskDone' : 'task') as RowIcon,
-        run: openTarget({ type: 'issue', issueId: i.id }),
-      }));
-
-    const peopleRows = data.people
-      .map((m) => ({ m, score: bestScore([m.name, m.email?.split('@')[0], m.jobTitle || m.UsersTitle || m.job_title], query) }))
-      .filter((x) => x.score >= 50)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4)
-      .map(({ m }) => ({
-        key: `person-${m.uid}`,
-        label: m.name || m.email,
-        meta: [m.jobTitle || m.UsersTitle || m.job_title, (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).map((id: string) => teamName(id)).filter(Boolean).join(', ')]
-          .filter(Boolean)
-          .join(', '),
-        icon: 'person' as const,
-        run: openTarget({ type: 'person', uid: m.uid }),
-      }));
-
-    const projectRows = lockedProject
-      ? []
-      : data.projects
-          .map((p) => ({ p, score: bestScore([p.name], query) }))
-          .filter((x) => x.score >= 50)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 4)
-          .map(({ p }) => ({
-            key: `project-${p.id}`,
-            label: p.name,
-            meta: [teamName(p.department_id), p.status === 'completed' ? 'Finished' : ''].filter(Boolean).join(', '),
-            icon: 'project' as const,
-            run: openTarget({ type: 'project', projectId: p.id, tab: 'tasks' }),
-          }));
-
-    const teamRows = lockedTeam
-      ? []
-      : data.teams
-          .map((d) => ({ d, score: bestScore([d.name], query) }))
-          .filter((x) => x.score >= 50)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 3)
-          .map(({ d }) => {
-            const n = data.people.filter((m) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).includes(d.id)).length;
-            return { key: `team-${d.id}`, label: d.name, meta: `${n} ${n === 1 ? 'person' : 'people'}`, icon: 'team' as const, run: openTarget({ type: 'team', teamId: d.id, tab: 'tasks' }) };
-          });
-
-    const byKind = (kind: SearchRow['kind']) => serverRows.filter((r) => r.kind === kind).slice(0, 5);
-    const messageRows = byKind('message').map((r) => ({
-      key: `message-${r.id}`,
-      label: r.title || 'Message',
-      meta: [where(r.department_id, r.project_id) || 'Company', dayText(r.ref_at)].filter(Boolean).join(', '),
-      snippet: r.snippet,
-      icon: 'message' as const,
-      run: openTarget({
-        type: 'message',
-        teamId: r.department_id,
-        projectId: r.project_id,
-        snippet: (r.snippet || '').replace(/[]/g, ''),
-      }),
-    }));
-    const reportRows = byKind('report').map((r) => ({
-      key: `report-${r.id}`,
-      label: `${personName(r.user_id) || 'Someone'}’s report`,
-      meta: [dayText(r.ref_at), r.status ? MOOD_LABEL[r.status] : '', teamName(r.department_id)].filter(Boolean).join(', '),
-      snippet: r.snippet,
-      icon: 'report' as const,
-      run: openTarget({ type: 'report', id: r.id, date: r.ref_at ? r.ref_at.slice(0, 10) : null, userId: r.user_id, departmentId: r.department_id }),
-    }));
-    const seenDocs = new Set<string>();
-    const docRows = byKind('doc')
-      .filter((r) => {
-        const name = (r.title || '').toLowerCase();
-        if (seenDocs.has(name)) return false;
-        seenDocs.add(name);
-        return true;
-      })
-      .map((r) => ({
-        key: `doc-${r.id}`,
-        label: r.title || 'Document',
-        meta: where(r.department_id, r.project_id) || 'Company',
-        snippet: r.snippet && r.snippet.replace(/[]/g, '') !== r.title ? r.snippet : null,
-        icon: 'doc' as const,
-        run: (() => {
-          // Like the Docs tab: the file opens in Drive. Without its address, Docs points it out.
-          const url = driveUrlFor(data.workspaceId, { id: r.id, name: r.title || '' });
-          if (!url) return openTarget({ type: 'doc', id: r.id, name: r.title || '' });
-          return () => {
-            close();
-            window.open(url, '_blank', 'noopener,noreferrer');
-          };
-        })(),
-      }));
-    const commentRows = byKind('comment').map((r) => ({
-      key: `comment-${r.id}`,
-      label: `Comment on ${r.title || 'a task'}`,
-      meta: [personName(r.user_id), dayText(r.ref_at)].filter(Boolean).join(', '),
-      snippet: r.snippet,
-      icon: 'comment' as const,
-      run: openTarget({ type: 'issue', issueId: r.issue_id as string }),
-    }));
-
-    const strongPages = pageRows.filter((p) => p.score >= 80);
-    add('Go to', strongPages);
-    add('Tasks', taskRows);
-    add('People', peopleRows);
-    add('Projects', projectRows);
-    add('Teams', teamRows);
-    add('Messages', messageRows);
-    add('Reports', reportRows);
-    add('Docs', docRows);
-    add('Comments', commentRows);
-    add(strongPages.length ? 'More places' : 'Go to', pageRows.filter((p) => p.score < 80));
-    if (canGodsEye && onOpen && query.length >= 3) {
-      add('', [
-        {
-          key: 'ask',
-          label: isQuestion(query) ? `Ask GodsEye: ${query}` : `Ask GodsEye about “${query}”`,
-          icon: 'ask',
-          run: openTarget({ type: 'ask', question: query }),
-        },
-      ]);
-    }
-    return out;
-    // openTarget, where, teamName, projectName and personName read from props in this render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, commands, data, serverRows, hidden, canGodsEye, onOpen, linkedDocs]);
-
-  const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
-  const resultCount = rows.filter((r) => r.key !== 'ask').length;
-
   useEffect(() => {
     setSelectedIndex(0);
   }, [search, open]);
@@ -630,20 +284,6 @@ export default function CommandPalette({
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
-
-  // A search that found nothing: keep its words (not who searched), once,
-  // after typing stops, so admins can see what information is missing.
-  const recorded = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!open || !data.workspaceId || query.length < 3 || searching || resultCount > 0) return;
-    const key = query.toLowerCase();
-    if (recorded.current.has(key)) return;
-    const timer = setTimeout(() => {
-      recorded.current.add(key);
-      recordSearchMiss(data.workspaceId as string, query).catch(() => {});
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [open, data.workspaceId, query, searching, resultCount]);
 
   let index = -1;
   return (
@@ -716,7 +356,7 @@ export default function CommandPalette({
         <Box ref={listRef} id="search-results" role="listbox" aria-label="Results" sx={{ overflowY: 'auto', px: 1, pt: 1, pb: 1 }}>
           {resultCount === 0 && query ? (
             <Typography sx={{ px: 1.5, py: 1.5, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
-              {searching ? 'Searching…' : server?.failed ? 'Search didn’t finish. Check your connection and type again.' : `Nothing matches “${query}”.`}
+              {searching ? 'Searching…' : failed ? 'Search didn’t finish. Check your connection and type again.' : `Nothing matches “${query}”.`}
             </Typography>
           ) : null}
           {groups.map((g, gi) => (

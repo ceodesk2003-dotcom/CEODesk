@@ -1,6 +1,6 @@
 'use client';
 
-import { TaskRowsSkeleton } from './ShimmerSkeleton';
+import { ShimmerBox, TaskRowsSkeleton } from './ShimmerSkeleton';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Box, Typography, Select, Option, Dropdown, MenuButton, Menu, MenuItem, ListDivider, ListItemDecorator } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
@@ -11,11 +11,12 @@ import { useToast } from '../../contexts/ToastContext';
 import IssueDetailDrawer from './IssueDetailDrawer';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { localDate } from '../../lib/dates';
-import { PersonChip } from '../ui/People';
+import { PersonChip, usePeople } from '../ui/People';
 import TextButton from '../ui/TextButton';
 import { canChangeIssueStatus } from '../../lib/permissions';
 import StatusDot, { savingText } from '../ui/StatusDot';
 import EmptyState from '../ui/EmptyState';
+import BlockedReasonDialog, { saveBlockedReason } from './BlockedReasonDialog';
 
 /** Work in the order people act on it: what's moving, what's stuck, what's next, what's over. */
 const STATUS_ORDER = ['in_progress', 'blocked', 'in_review', 'todo', 'backlog', 'done', 'canceled'] as const;
@@ -26,17 +27,20 @@ const TYPE_FILTERS = [
   { id: 'all', label: 'Every kind', word: '' },
   { id: 'feature', label: 'Tasks', word: 'tasks' },
   { id: 'bug', label: 'Errors', word: 'errors' },
-  { id: 'todo', label: 'Todos', word: 'todos' },
 ];
 
 interface IssuesWorkspaceProps {
   title?: string;
   /** Shown inside another page (a team): no page title, no own scrolling. */
   embedded?: boolean;
+  /** Only the rows (Home): the filters live outside, so no toolbar and no filter line. */
+  bare?: boolean;
   searchQuery?: string;
-  initialTypeFilter?: 'all' | 'feature' | 'bug' | 'todo';
+  initialTypeFilter?: 'all' | 'feature' | 'bug';
   initialProjectId?: string | null;
   initialScope?: 'all' | 'mine';
+  /** Called when the person switches between Mine and Everyone. */
+  onScopeChange?: (scope: 'all' | 'mine') => void;
   projects?: any[];
   departments?: any[];
   members?: any[];
@@ -79,6 +83,7 @@ const dot = (color: string) => (
 export default function IssuesWorkspace({
   title = 'Tasks',
   embedded = false,
+  bare = false,
   searchQuery = '',
   initialTypeFilter = 'all',
   initialProjectId = null,
@@ -92,6 +97,7 @@ export default function IssuesWorkspace({
   highlightSnippet = null,
   teamOfPerson,
   onHighlightShown,
+  onScopeChange,
 }: IssuesWorkspaceProps) {
   const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
   const toast = useToast();
@@ -115,6 +121,11 @@ export default function IssuesWorkspace({
   );
   const byTeam = groupBy === 'team' && teamCount > 1;
   const highlightedIssueRowRef = useRef<HTMLDivElement | null>(null);
+
+  const chooseScope = (scope: 'all' | 'mine') => {
+    setScopeFilter(scope);
+    onScopeChange?.(scope);
+  };
 
   useEffect(() => {
     if (initialScope) setScopeFilter(initialScope);
@@ -158,6 +169,10 @@ export default function IssuesWorkspace({
     members.forEach((m) => (map[m.uid] = m));
     return map;
   }, [members]);
+  // Someone outside your teams (the CEO who gave you a task, say) is not in
+  // `members`; the workspace-wide list still knows their name.
+  const people = usePeople();
+  const personOf = (uid?: string | null) => (uid ? memberMap[uid] || people.get(uid) || null : null);
 
   const projectMap = useMemo(() => {
     const map: Record<string, any> = {};
@@ -177,11 +192,18 @@ export default function IssuesWorkspace({
     });
   }, [issues, searchQuery, scopeFilter, typeFilter, projectFilter, departmentFilter, uid]);
 
+  // In each status: the earliest due date first (no date last); finished and
+  // canceled work, the most recent first.
+  const byDue = (a: any, b: any) => {
+    if (CLOSED.has(a.status)) return String(b.completed_at || b.updated_at || '').localeCompare(String(a.completed_at || a.updated_at || ''));
+    return String(a.due_date || '9999-12-31').localeCompare(String(b.due_date || '9999-12-31'));
+  };
   const groups = useMemo(
     () =>
-      STATUSES.map((s) => ({ status: s, items: filteredIssues.filter((i) => i.status === s.id) })).filter(
+      STATUSES.map((s) => ({ status: s, items: filteredIssues.filter((i) => i.status === s.id).sort(byDue) })).filter(
         (g) => g.items.length > 0
       ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [filteredIssues]
   );
   // A count per status under the title. It counts what the list shows, so it
@@ -216,10 +238,15 @@ export default function IssuesWorkspace({
     });
     return Array.from(sections.values())
       .sort((a, b) => a.order - b.order)
-      .map((sec) => ({ ...sec, items: sec.items.sort((a, b) => statusRank(a.status) - statusRank(b.status)) }));
+      .map((sec) => ({ ...sec, items: sec.items.sort((a, b) => statusRank(a.status) - statusRank(b.status) || byDue(a, b)) }));
   }, [byTeam, filteredIssues, teamOfPerson]);
 
   const closedCount = groups.filter((g) => CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
+  // "Show 1 finished", "Show 2 canceled", "Show 1 finished and 2 canceled": only what is there.
+  const finishedCount = groups.find((g) => g.status.id === 'done')?.items.length || 0;
+  const canceledCount = closedCount - finishedCount;
+  const closedWords = [finishedCount ? 'finished' : '', canceledCount ? 'canceled' : ''].filter(Boolean).join(' and ');
+  const closedToggleLabel = showClosedLabel(finishedCount, canceledCount);
   const openCount = groups.filter((g) => !CLOSED.has(g.status.id)).reduce((n, g) => n + g.items.length, 0);
   // Finished work folds away only when there's open work to look at first.
   // With nothing open, it's all there is, so it shows without a click.
@@ -271,7 +298,13 @@ export default function IssuesWorkspace({
     });
   }, [issues]);
 
-  const handleStatusChange = async (issueId: string, nextStatus: string) => {
+  // "Blocked" asks for the reason first (BlockedReasonDialog), then saves both.
+  const [blockAsk, setBlockAsk] = useState<any | null>(null);
+  const handleStatusChange = async (issueId: string, nextStatus: string, reason?: string) => {
+    if (nextStatus === 'blocked' && reason === undefined) {
+      setBlockAsk(issues.find((i) => i.id === issueId) || { id: issueId });
+      return;
+    }
     setStatusOverrides((prev) => ({ ...prev, [issueId]: { value: nextStatus, saving: true } }));
     let saved = true;
     try {
@@ -279,6 +312,11 @@ export default function IssuesWorkspace({
     } catch (err) {
       saved = false;
       toast.error(err, "Couldn't change the status.");
+    }
+    if (saved && reason && currentWorkspace?.id) {
+      saveBlockedReason({ workspaceId: currentWorkspace.id, issueId, user: currentUser, reason }).catch((err) =>
+        toast.error(err, "The task is blocked, but the reason wasn't saved.")
+      );
     }
     // A later change may have replaced this one meanwhile: only touch our own.
     setStatusOverrides((prev) => {
@@ -356,9 +394,10 @@ export default function IssuesWorkspace({
   // "Sunny Patil, assigned by Santosh Patil". Someone who gave the task to
   // themselves is named once.
   const ownerLine = (issue: any, owner: any) => {
-    if (!owner) return <span>Not assigned</span>;
+    // Assigned, but the names haven't loaded yet: a placeholder, not "Not assigned".
+    if (!owner) return issue.assignee_id ? <ShimmerBox width={96} height={10} sx={{ display: 'inline-block', verticalAlign: 'middle' }} /> : <span>Not assigned</span>;
     const assignerId = issue.reporter_id || issue.created_by;
-    const assigner = assignerId && assignerId !== owner.uid ? memberMap[assignerId] : null;
+    const assigner = assignerId && assignerId !== issue.assignee_id ? personOf(assignerId) : null;
     return (
       <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 0.75, rowGap: 0.5, minWidth: 0 }}>
         <PersonChip person={owner} name={`${owner.name || owner.email}${assigner ? ',' : ''}`} size={16} />
@@ -373,7 +412,7 @@ export default function IssuesWorkspace({
   };
 
   const renderRow = (issue: any) => {
-    const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
+    const owner = personOf(issue.assignee_id);
     const project = issue.project_id ? projectMap[issue.project_id] : null;
     const due = dueText(issue.due_date, issue.status);
     const highlighted = isHighlighted(issue);
@@ -593,14 +632,15 @@ export default function IssuesWorkspace({
         )}
 
         {/* Whose work on the left; how to narrow and show it on the right */}
+        {!bare && (
         <Box
           role="toolbar"
           aria-label="Filters"
           sx={{ mt: embedded ? 0 : 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}
         >
           <Box sx={{ display: 'flex', ml: -1 }} role="group" aria-label="Whose tasks">
-            <Toggle on={scopeFilter === 'mine'} onClick={() => setScopeFilter('mine')}>Mine</Toggle>
-            <Toggle on={scopeFilter === 'all'} onClick={() => setScopeFilter('all')}>Everyone</Toggle>
+            <Toggle on={scopeFilter === 'mine'} onClick={() => chooseScope('mine')}>Mine</Toggle>
+            <Toggle on={scopeFilter === 'all'} onClick={() => chooseScope('all')}>Everyone</Toggle>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: embedded ? 0 : -1 }}>
             {hasFilterMenu && (
@@ -629,9 +669,10 @@ export default function IssuesWorkspace({
             </Box>
           </Box>
         </Box>
+        )}
 
         {/* What the filters are showing, in words */}
-        {filterSentence && (
+        {!bare && filterSentence && (
           <Box sx={{ mt: 1.5, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
             <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textSecondary }}>{filterSentence}</Typography>
             <TextButton onClick={clearFilters} sx={{ minHeight: 'auto', px: 0.5, fontSize: t.typography.fontSize.small }}>
@@ -640,14 +681,14 @@ export default function IssuesWorkspace({
           </Box>
         )}
 
-        <Box sx={{ mt: { xs: 4, md: 6 } }}>
+        <Box sx={{ mt: bare ? 0 : { xs: 4, md: 6 } }}>
           {loading && issues.length === 0 ? (
             <TaskRowsSkeleton />
           ) : !hasIssues ? (
             filtersActive ? (
               <EmptyState actionLabel="Clear filters" onAction={clearFilters}>No tasks match these filters.</EmptyState>
             ) : scopeFilter === 'mine' ? (
-              <EmptyState actionLabel="See everyone’s tasks" onAction={() => setScopeFilter('all')}>
+              <EmptyState actionLabel="See everyone’s tasks" onAction={() => chooseScope('all')}>
                 Nothing is assigned to you.
               </EmptyState>
             ) : (
@@ -686,7 +727,7 @@ export default function IssuesWorkspace({
               })}
               {closedCount > 0 && openCount > 0 && (
                 <TextButton onClick={() => setShowClosed((v) => !v)} aria-expanded={showClosed} sx={{ ml: -1 }}>
-                  {showClosed ? 'Hide finished and canceled' : `Show ${closedCount} finished and canceled`}
+                  {showClosed ? `Hide ${closedWords}` : closedToggleLabel}
                 </TextButton>
               )}
             </Box>
@@ -718,7 +759,7 @@ export default function IssuesWorkspace({
                 ))}
               {closedCount > 0 && openCount > 0 && (
                 <TextButton onClick={() => setShowClosed((v) => !v)} aria-expanded={showClosed} sx={{ ml: -1 }}>
-                  {showClosed ? 'Hide finished and canceled' : `Show ${closedCount} finished and canceled`}
+                  {showClosed ? `Hide ${closedWords}` : closedToggleLabel}
                 </TextButton>
               )}
             </Box>
@@ -751,7 +792,7 @@ export default function IssuesWorkspace({
                     </Typography>
                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                       {colIssues.map((issue) => {
-                        const owner = issue.assignee_id ? memberMap[issue.assignee_id] : null;
+                        const owner = personOf(issue.assignee_id);
                         const due = dueText(issue.due_date, issue.status);
                         return (
                           <Box
@@ -810,7 +851,7 @@ export default function IssuesWorkspace({
             {/* Finished work folds away, as in the list, so the board stays about what's moving. */}
             {closedCount > 0 && openCount > 0 && (
               <TextButton onClick={() => setShowClosed((v) => !v)} aria-expanded={showClosed} sx={{ mt: 6, ml: -1 }}>
-                {showClosed ? 'Hide finished and canceled' : `Show ${closedCount} finished and canceled`}
+                {showClosed ? `Hide ${closedWords}` : closedToggleLabel}
               </TextButton>
             )}
             {(() => {
@@ -843,6 +884,21 @@ export default function IssuesWorkspace({
         />
       )}
 
+      <BlockedReasonDialog
+        open={Boolean(blockAsk)}
+        taskLabel={[blockAsk?.issue_key, blockAsk?.title].filter(Boolean).join(' ')}
+        onCancel={() => setBlockAsk(null)}
+        onBlock={(reason) => {
+          const id = blockAsk?.id;
+          setBlockAsk(null);
+          if (id) handleStatusChange(id, 'blocked', reason);
+        }}
+      />
     </Box>
   );
+}
+
+function showClosedLabel(finished: number, canceled: number): string {
+  const parts = [finished ? `${finished} finished` : '', canceled ? `${canceled} canceled` : ''].filter(Boolean);
+  return `Show ${parts.join(' and ')}`;
 }

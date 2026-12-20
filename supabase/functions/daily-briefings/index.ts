@@ -162,7 +162,7 @@ async function loadWorkspace(db: SupabaseClient, workspaceId: string, sinceDate:
     all((a, b) => db.from('workspace_members').select('user_id, role, department_id').eq('workspace_id', workspaceId).range(a, b)),
     all((a, b) => db.from('departments').select('id, name').eq('workspace_id', workspaceId).range(a, b)),
     all((a, b) => db.from('department_members').select('department_id, user_id, is_lead').eq('workspace_id', workspaceId).range(a, b)),
-    all((a, b) => db.from('projects').select('id, department_id').eq('workspace_id', workspaceId).range(a, b)),
+    all((a, b) => db.from('projects').select('id, department_id, lead_id').eq('workspace_id', workspaceId).range(a, b)),
     all((a, b) => db.from('project_members').select('project_id, user_id').eq('workspace_id', workspaceId).range(a, b)),
     // Open work, plus work finished in the last week: all Home can mention.
     all((a, b) =>
@@ -177,7 +177,7 @@ async function loadWorkspace(db: SupabaseClient, workspaceId: string, sinceDate:
     all((a, b) =>
       db
         .from('eod_reports')
-        .select('id, user_id, department_id, report_date, done_summary, next_summary, blockers, mood')
+        .select('id, user_id, department_id, report_date, done_summary, next_summary, blockers, mood, eod_report_projects(project_id)')
         .eq('workspace_id', workspaceId)
         .gte('report_date', sinceDate)
         .order('id')
@@ -186,7 +186,7 @@ async function loadWorkspace(db: SupabaseClient, workspaceId: string, sinceDate:
   ]);
   const ids = (members as any[]).map((m) => m.user_id);
   const { data: profiles } = await db.from('profiles').select('id, first_name, last_name, email, timezone').in('id', ids);
-  return { workspace, members: members as any[], departments: departments as any[], deptMembers: deptMembers as any[], projects: projects as any[], projectMembers: projectMembers as any[], issues: issues as any[], reports: reports as any[], profiles: (profiles || []) as any[] };
+  return { workspace, members: members as any[], departments: departments as any[], deptMembers: deptMembers as any[], projects: projects as any[], projectMembers: projectMembers as any[], issues: issues as any[], reports: (reports as any[]).map(({ eod_report_projects, ...r }) => ({ ...r, projectIds: (eod_report_projects || []).map((x: any) => x.project_id) })), profiles: (profiles || []) as any[] };
 }
 
 /** What this person sees, by the same rules as the app (LinearShell, lib/permissions). */
@@ -199,21 +199,24 @@ function viewFor(uid: string, ws: Awaited<ReturnType<typeof loadWorkspace>>) {
   const ledTeamIds = mine.filter((d) => d.is_lead).map((d) => d.department_id);
   const role: HomeRole = isManager ? 'manager' : ledTeamIds.length ? 'lead' : 'member';
 
+  // Same rule as the database: members follow their own work and the projects
+  // they are on or lead; team leads also follow the teams they lead.
+  const myProjects = new Set(ws.projectMembers.filter((p) => p.user_id === uid).map((p) => p.project_id));
+  const projectIds = ws.projects
+    .filter((p) => myProjects.has(p.id) || p.lead_id === uid || (p.department_id && ledTeamIds.includes(p.department_id)))
+    .map((p) => p.id);
   let issues = ws.issues;
   if (!isManager) {
-    const myProjects = new Set(ws.projectMembers.filter((p) => p.user_id === uid).map((p) => p.project_id));
-    const visibleProjects = new Set(
-      ws.projects.filter((p) => (p.department_id && teamIds.includes(p.department_id)) || myProjects.has(p.id)).map((p) => p.id)
-    );
+    const visibleProjects = new Set(projectIds);
     issues = ws.issues.filter(
       (i) =>
-        (i.department_id && teamIds.includes(i.department_id)) ||
+        (i.department_id && ledTeamIds.includes(i.department_id)) ||
         (i.project_id && visibleProjects.has(i.project_id)) ||
         i.assignee_id === uid ||
         i.reporter_id === uid
     );
   }
-  return { role, teamIds, ledTeamIds, issues };
+  return { role, teamIds, ledTeamIds, projectIds, issues };
 }
 
 // --- The run ---------------------------------------------------------------------------
@@ -298,7 +301,8 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
   const memberList = ws.members.map((m) => {
     const p = ws.profiles.find((x) => x.id === m.user_id);
     const name = [p?.first_name, p?.last_name].filter(Boolean).join(' ').trim();
-    return { uid: m.user_id, name, email: p?.email || '' };
+    const departmentIds = ws.deptMembers.filter((d) => d.user_id === m.user_id).map((d) => d.department_id);
+    return { uid: m.user_id, name, email: p?.email || '', departmentIds };
   });
 
   // Each person's last real briefing, to reuse when nothing has changed.
@@ -331,6 +335,7 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
       role: view.role,
       teamIds: view.teamIds,
       ledTeamIds: view.ledTeamIds,
+      projectIds: view.projectIds,
       now,
     });
     const { facts, sources } = briefingInput(home);

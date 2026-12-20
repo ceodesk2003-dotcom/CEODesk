@@ -31,6 +31,7 @@ import {
   createNotificationsForMentions,
 } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
+import TodoList from '../todos/TodoList';
 import { useToast } from '../../contexts/ToastContext';
 import { MessageThreadSkeleton } from './ShimmerSkeleton';
 import { useLinkedDocs } from '../../lib/linkedDocs';
@@ -47,6 +48,8 @@ import {
 } from './MentionSupport';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { personLabels } from '../../lib/people';
+import BlockedReasonDialog, { saveBlockedReason } from './BlockedReasonDialog';
+import TaskPlacementDialog from './TaskPlacementDialog';
 
 interface IssueDetailDrawerProps {
   issue: any | null;
@@ -69,11 +72,13 @@ export default function IssueDetailDrawer({
   highlightSnippet = null,
   onHighlightShown,
 }: IssueDetailDrawerProps) {
-  const { currentWorkspace, currentUser, capabilities } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, timeZone } = useAuth();
   const toast = useToast();
   // A status change shows at once. `saving` until the server confirms; the
   // value stays until the task itself (updated live) has the new status.
   const [optimisticStatus, setOptimisticStatus] = useState<{ value: string; saving: boolean } | null>(null);
+  // "Blocked" asks for the reason first (BlockedReasonDialog).
+  const [askBlockReason, setAskBlockReason] = useState(false);
   useEffect(() => {
     setOptimisticStatus(null);
   }, [issue?.id]);
@@ -138,7 +143,7 @@ export default function IssueDetailDrawer({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   // Assigning a task in a project to someone who isn't on it adds them to the
   // project (the database does it, migration 43). Asked first.
-  const [joinAsk, setJoinAsk] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const highlightedCommentRef = useRef<HTMLDivElement | null>(null);
 
@@ -211,7 +216,7 @@ export default function IssueDetailDrawer({
   }, [issueOpen]);
 
   const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete || joinAsk) return;
+    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete || placing) return;
     if (e.key === 'Escape') {
       // Let Escape dismiss the mention list first.
       if (mentionTrigger && mentionSuggestions.length > 0) return;
@@ -278,6 +283,18 @@ export default function IssueDetailDrawer({
     commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [comments.length]);
 
+  // What was just saved shows at once; the live update then catches up and replaces it.
+  const [placed, setPlaced] = useState<{ id: string; assignee_id: string; department_id: string; project_id: string | null } | null>(null);
+  const savedPlace = { assignee_id: issue?.assignee_id || '', department_id: issue?.department_id || '', project_id: issue?.project_id || null };
+  const place = placed && placed.id === issue?.id ? placed : savedPlace;
+  useEffect(() => {
+    if (!placed) return;
+    if (
+      placed.id !== issue?.id ||
+      (placed.assignee_id === savedPlace.assignee_id && placed.department_id === savedPlace.department_id && placed.project_id === savedPlace.project_id)
+    )
+      setPlaced(null);
+  }, [placed, issue?.id, savedPlace.assignee_id, savedPlace.department_id, savedPlace.project_id]);
   if (!issue) return null;
 
   const typeToken = linearTokens.colors.issueType[issue.issue_type] || linearTokens.colors.issueType.feature;
@@ -292,10 +309,19 @@ export default function IssueDetailDrawer({
   const statusSaving = Boolean(optimisticStatus?.saving);
   const statusToken = linearTokens.colors.status[shownStatus] || linearTokens.colors.status.todo;
 
-  const handleStatusChange = async (value: string) => {
+  const handleStatusChange = async (value: string, reason?: string) => {
     if (value === shownStatus) return;
+    if (value === 'blocked' && reason === undefined) {
+      setAskBlockReason(true);
+      return;
+    }
     setOptimisticStatus({ value, saving: true });
     const saved = await handleFieldChange('status', value);
+    if (saved && reason && currentWorkspace?.id) {
+      saveBlockedReason({ workspaceId: currentWorkspace.id, issueId: issue.id, user: currentUser, reason }).catch((err) =>
+        toast.error(err, "The task is blocked, but the reason wasn't saved.")
+      );
+    }
     // A later change may have replaced this one meanwhile: only touch our own.
     setOptimisticStatus((prev) =>
       prev?.value !== value ? prev : saved ? { value, saving: false } : null
@@ -352,15 +378,38 @@ export default function IssueDetailDrawer({
     }
   };
 
-  const issueProject = issue.project_id ? projects.find((p: any) => p.id === issue.project_id) : null;
-  const chooseAssignee = (uid: string) => {
-    if (uid === (issue.assignee_id || '')) return;
-    if (uid && issueProject && !(issueProject.memberIds || []).includes(uid)) setJoinAsk(uid);
-    else handleFieldChange('assignee_id', uid);
-  };
+  const issueProject = place.project_id ? projects.find((p: any) => p.id === place.project_id) : null;
   const myUid = currentUser?.uid || currentUser?.id;
-  const joinAskIsMe = Boolean(joinAsk && joinAsk === myUid);
-  const joinAskName = joinAsk ? (joinAskIsMe ? 'You' : personLabel(joinAsk) || 'This person') : '';
+  const teamName = place.department_id ? departments.find((d: any) => d.id === place.department_id)?.name || 'Current team' : '';
+  const projectName = issueProject?.name || (place.project_id ? 'Current project' : '');
+  // A team with projects needs one, as in the "New task" window.
+  const projectMissing = !place.project_id && Boolean(place.department_id) && projects.some((p: any) => p.department_id === place.department_id);
+
+  /** Owner, team and project change together, so they never disagree. */
+  const savePlacement = async (patch: { assignee_id: string; department_id: string; project_id: string | null }) => {
+    try {
+      await updateIssue(issue.id, patch);
+    } catch (err) {
+      toast.error(err, "Couldn't change the owner, team and project.");
+      return false;
+    }
+    const before = place.assignee_id;
+    setPlaced({ id: issue.id, ...patch });
+    if (patch.assignee_id !== before && currentWorkspace?.id) {
+      const actorName = currentUser?.name || currentUser?.email || 'Someone';
+      createNotification({
+        workspaceId: currentWorkspace.id,
+        userId: patch.assignee_id,
+        actorId: myUid || null,
+        type: 'issue_assigned',
+        title: `${actorName} assigned you ${issue.issue_key}`,
+        body: issue.title,
+        targetView: 'issues',
+        targetId: issue.id,
+      }).catch(console.error);
+    }
+    return true;
+  };
 
   const handleSaveDescription = async () => {
     if (description === (issue.description || '')) return;
@@ -625,29 +674,17 @@ export default function IssueDetailDrawer({
 
             <Property label="Assigned to">
               {canEditAllFields ? (
-                <Select
-                  variant="plain"
-                  size="sm"
-                  value={issue.assignee_id || ''}
-                  onChange={(e, val) => e && chooseAssignee((val as string) || '')}
-                  aria-label="Assigned to"
-                  startDecorator={issue.assignee_id ? <PersonAvatar uid={issue.assignee_id} size={18} tooltip={false} /> : undefined}
-                  sx={quietFieldSx}
-                >
-                  <Option value="">No one</Option>
-                  {issue.assignee_id && !members.some((m) => m.uid === issue.assignee_id) ? (
-                    <Option value={issue.assignee_id} label="Current assignee">Current assignee</Option>
-                  ) : null}
-                  {members.map((m) => (
-                    <Option key={m.uid} value={m.uid} label={ownerLabels.get(m.uid) || m.email}>
-                      <PersonChip uid={m.uid} name={ownerLabels.get(m.uid) || m.email} size={18} tooltip={false} />
-                    </Option>
-                  ))}
-                </Select>
+                <PlaceButton label="Assigned to" onClick={() => setPlacing(true)}>
+                  {place.assignee_id && personLabel(place.assignee_id) ? (
+                    <PersonChip uid={place.assignee_id} name={personLabel(place.assignee_id) || undefined} size={18} tooltip={false} />
+                  ) : (
+                    <Box component="span" sx={{ color: t.colors.risk }}>Choose someone</Box>
+                  )}
+                </PlaceButton>
               ) : (
-                <Typography component="div" sx={{ ...valueTextSx, color: issue.assignee_id ? t.colors.textPrimary : t.colors.textTertiary }}>
-                  {issue.assignee_id && personLabel(issue.assignee_id) ? (
-                    <PersonChip uid={issue.assignee_id} name={personLabel(issue.assignee_id) || undefined} size={18} />
+                <Typography component="div" sx={{ ...valueTextSx, color: place.assignee_id ? t.colors.textPrimary : t.colors.textTertiary }}>
+                  {place.assignee_id && personLabel(place.assignee_id) ? (
+                    <PersonChip uid={place.assignee_id} name={personLabel(place.assignee_id) || undefined} size={18} />
                   ) : (
                     'No one'
                   )}
@@ -655,53 +692,38 @@ export default function IssueDetailDrawer({
               )}
             </Property>
 
+            {place.assignee_id && issue.assigned_at ? (
+              <Property label="Assigned on">
+                <Typography sx={{ ...valueTextSx, color: t.colors.textSecondary, fontVariantNumeric: 'tabular-nums' }}>
+                  <time dateTime={issue.assigned_at} title={new Date(issue.assigned_at).toLocaleString()}>
+                    {assignedOnLabel(issue.assigned_at)}
+                  </time>
+                </Typography>
+              </Property>
+            ) : null}
+
             <Property label="Team">
               {canEditAllFields ? (
-                <Select
-                  variant="plain"
-                  size="sm"
-                  value={issue.department_id || ''}
-                  onChange={(e, val) => e && handleFieldChange('department_id', val)}
-                  aria-label="Team"
-                  sx={quietFieldSx}
-                >
-                  <Option value="">No team</Option>
-                  {issue.department_id && !departments.some((d) => d.id === issue.department_id) ? (
-                    <Option value={issue.department_id}>Current team</Option>
-                  ) : null}
-                  {departments.map((d) => (
-                    <Option key={d.id} value={d.id}>{d.name}</Option>
-                  ))}
-                </Select>
+                <PlaceButton label="Team" onClick={() => setPlacing(true)}>
+                  {teamName || <Box component="span" sx={{ color: t.colors.risk }}>Choose a team</Box>}
+                </PlaceButton>
               ) : (
-                <Typography sx={valueTextSx}>
-                  {departments.find((d) => d.id === issue.department_id)?.name || 'No team'}
-                </Typography>
+                <Typography sx={valueTextSx}>{teamName || 'No team'}</Typography>
               )}
             </Property>
 
             <Property label="Project">
               {canEditAllFields ? (
-                <Select
-                  variant="plain"
-                  size="sm"
-                  value={issue.project_id || ''}
-                  onChange={(e, val) => e && handleFieldChange('project_id', val)}
-                  aria-label="Project"
-                  sx={quietFieldSx}
-                >
-                  <Option value="">No project</Option>
-                  {issue.project_id && !projects.some((p) => p.id === issue.project_id) ? (
-                    <Option value={issue.project_id}>Current project</Option>
-                  ) : null}
-                  {projects.map((p) => (
-                    <Option key={p.id} value={p.id}>{p.name}</Option>
-                  ))}
-                </Select>
+                <PlaceButton label="Project" onClick={() => setPlacing(true)}>
+                  {projectName ||
+                    (projectMissing ? (
+                      <Box component="span" sx={{ color: t.colors.risk }}>Choose a project</Box>
+                    ) : (
+                      <Box component="span" sx={{ color: t.colors.textTertiary }}>No project in this team</Box>
+                    ))}
+                </PlaceButton>
               ) : (
-                <Typography sx={valueTextSx}>
-                  {projects.find((p) => p.id === issue.project_id)?.name || 'No project'}
-                </Typography>
+                <Typography sx={valueTextSx}>{projectName || 'No project'}</Typography>
               )}
             </Property>
 
@@ -817,6 +839,17 @@ export default function IssueDetailDrawer({
               if (then) setTimeout(then, 220);
             }}
           />
+
+          {/* Your own steps for this task: private, only on tasks assigned to you */}
+          {issue.assignee_id && issue.assignee_id === (currentUser?.uid || currentUser?.id) && (
+            <Box component="section" aria-label="Your to-dos" sx={{ mt: 6 }}>
+              <Typography component="h3" sx={{ ...labelSx, lineHeight: 1.5 }}>
+                Your to-dos
+              </Typography>
+              <Typography sx={{ mb: 1.5, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>Only you can see these.</Typography>
+              <TodoList key={issue.id} workspaceId={currentWorkspace?.id} uid={currentUser?.uid || currentUser?.id} timeZone={timeZone} issues={[issue]} issueId={issue.id} />
+            </Box>
+          )}
 
           {/* Discussion */}
           <Box component="section" aria-label="Discussion" sx={{ mt: 6 }}>
@@ -1075,21 +1108,16 @@ export default function IssueDetailDrawer({
           </Box>
         </Box>
       </Box>
-      <ConfirmDialog
-        open={Boolean(joinAsk)}
-        title="Add to the project?"
-        confirmLabel="Assign"
-        onCancel={() => setJoinAsk(null)}
-        onConfirm={() => {
-          const uid = joinAsk;
-          setJoinAsk(null);
-          if (uid) handleFieldChange('assignee_id', uid);
-        }}
-      >
-        {joinAskIsMe ? 'You aren’t' : `${joinAskName} isn’t`} on {issueProject?.name || 'this project'}.{' '}
-        Assigning this task adds {joinAskIsMe ? 'you' : 'them'} to the project automatically, so{' '}
-        {joinAskIsMe ? 'you' : 'they'} can see its other tasks too.
-      </ConfirmDialog>
+      <TaskPlacementDialog
+        open={placing}
+        issue={{ ...issue, ...place }}
+        members={members}
+        departments={departments}
+        projects={projects}
+        myUid={myUid}
+        onClose={() => setPlacing(false)}
+        onSave={savePlacement}
+      />
       <ConfirmDialog
         open={Boolean(commentToDelete)}
         title="Delete comment?"
@@ -1141,6 +1169,16 @@ export default function IssueDetailDrawer({
           </Box>
         </ModalDialog>
       </Modal>
+
+      <BlockedReasonDialog
+        open={askBlockReason}
+        taskLabel={`${issue.issue_key || ''} ${issue.title || ''}`.trim()}
+        onCancel={() => setAskBlockReason(false)}
+        onBlock={(reason) => {
+          setAskBlockReason(false);
+          handleStatusChange('blocked', reason);
+        }}
+      />
     </>
   );
 }
@@ -1162,6 +1200,24 @@ function Property({ label, htmlFor, children }: { label: string; htmlFor?: strin
       <Box sx={{ minWidth: 0 }}>{children}</Box>
     </>
   );
+}
+
+/** "Today, 3:40 PM", "Yesterday, 3:40 PM", "Dec 18, 3:40 PM", or with the year when it isn't this year. */
+function assignedOnLabel(iso: string) {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return '';
+  const time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const now = new Date();
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const daysAgo = Math.round((dayStart(now) - dayStart(when)) / 86400000);
+  if (daysAgo === 0) return `Today, ${time}`;
+  if (daysAgo === 1) return `Yesterday, ${time}`;
+  const date = when.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    ...(when.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+  });
+  return `${date}, ${time}`;
 }
 
 function commentSnippet(text: string, max = 90) {
@@ -1239,13 +1295,45 @@ function isSensibleDate(value: string) {
   return year >= 1900 && year <= 2199 && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
 }
 
+/** Shows owner, team or project; a click opens the window that changes all three together. */
+function PlaceButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      aria-label={`${label}: change owner, team and project`}
+      sx={{
+        ...quietFieldSx,
+        display: 'inline-flex',
+        alignItems: 'center',
+        minHeight: 32,
+        px: 1,
+        border: 0,
+        background: 'transparent',
+        color: linearTokens.colors.textPrimary,
+        fontSize: linearTokens.typography.fontSize.regular,
+        font: 'inherit',
+        textAlign: 'left',
+        cursor: 'pointer',
+        borderRadius: linearTokens.radii?.sm ?? 6,
+        '&:hover': { background: linearTokens.colors.hover },
+        '&:focus-visible': { outline: `2px solid ${linearTokens.colors.focusRing}`, outlineOffset: 1 },
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
 function DueDateField({ id, saved, onSave, sx }: { id: string; saved: string; onSave: (value: string) => void; sx?: any }) {
   const [draft, setDraft] = useState(saved);
   // Follow the saved value when it changes elsewhere (another session, a reload).
   useEffect(() => setDraft(saved), [saved]);
+  // A due date is required, so a set one can be moved but not removed.
   const commit = (value: string) => {
     if (value === saved) return;
-    if (value === '' || isSensibleDate(value)) onSave(value);
+    if (value === '' ? !saved : isSensibleDate(value)) onSave(value);
   };
   return (
     <Input
@@ -1260,7 +1348,7 @@ function DueDateField({ id, saved, onSave, sx }: { id: string; saved: string; on
         if (value !== '' && isSensibleDate(value)) commit(value);
       }}
       onBlur={() => {
-        if (draft === '' || isSensibleDate(draft)) commit(draft);
+        if (draft !== '' && isSensibleDate(draft)) commit(draft);
         else setDraft(saved);
       }}
       sx={sx}

@@ -46,8 +46,10 @@ import type { GodsEyeSource, GodsEyeSourceTarget } from '../../views/GodsEye';
 import AddTeammateModal from '../AddTeammateModal';
 import ProfileNameModal from './ProfileNameModal';
 import { PeopleProvider } from '../ui/People';
+import TodosView from '../todos/TodosView';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
+import NewProjectDialog from './NewProjectDialog';
 import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
 import type { SearchTarget } from './CommandPalette';
@@ -92,7 +94,7 @@ function preloadPages() {
 
 import { pressable } from '@/lib/a11y';
 
-type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'projectview' | 'teamview' | 'company' | 'eod' | 'godseye' | 'documents' | 'team';
+type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'projectview' | 'teamview' | 'company' | 'eod' | 'todos' | 'godseye' | 'documents' | 'team';
 
 const VIEW_TITLES: Record<ActiveView, string> = {
   home: 'Home',
@@ -105,19 +107,20 @@ const VIEW_TITLES: Record<ActiveView, string> = {
   company: 'Company',
   teamview: 'Team',
   eod: 'Reports',
+  todos: 'To-do',
   godseye: 'GodsEye',
   documents: 'Docs',
   team: 'People',
 };
 
-const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'godseye', 'documents', 'team'];
+const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'todos', 'godseye', 'documents', 'team'];
 const TEAM_TABS = ['tasks', 'channel', 'docs', 'reports', 'people'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
 /** The view, team, project and tab named in the address bar, if any. */
 function readLocation() {
   if (typeof window === 'undefined')
-    return { view: null as ActiveView | null, team: null as string | null, tab: null as TeamTab | null, project: null as string | null, ptab: null as ProjectTab | null };
+    return { view: null as ActiveView | null, who: null as 'all' | null, team: null as string | null, tab: null as TeamTab | null, project: null as string | null, ptab: null as ProjectTab | null };
   const params = new URLSearchParams(window.location.search);
   const rawView = params.get('view') as ActiveView | null;
   const rawTab = params.get('tab') as TeamTab | null;
@@ -128,6 +131,8 @@ function readLocation() {
     // The Channels page is gone: its old links open the company channel.
     view: (rawView as string) === 'channels' ? 'company' : rawView && VALID_VIEWS.includes(rawView) ? rawView : null,
     team: params.get('team'),
+    /** Tasks: "everyone" keeps Everyone selected after a reload. */
+    who: params.get('who') === 'everyone' ? ('all' as const) : null,
     // Old links said "overview"; that page is now the team's tasks.
     // Old links said "overview" or "projects"; those parts are now the team's tasks and its projects line.
     tab: ['overview', 'projects'].includes(rawTab as string) ? 'tasks' : rawTab && (TEAM_TABS as readonly string[]).includes(rawTab) ? rawTab : null,
@@ -154,6 +159,8 @@ export default function LinearShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [showTeammateModal, setShowTeammateModal] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
+  // The "New project" window, opened in place from the top right or the nav.
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [teamTab, setTeamTab] = useState<TeamTab>(() => readLocation().tab || 'tasks');
@@ -161,6 +168,8 @@ export default function LinearShell() {
   // the app (then Back goes back) or from an address (then Back goes up).
   const [projectId, setProjectId] = useState<string | null>(() => readLocation().project);
   const [projectTab, setProjectTab] = useState<ProjectTab>(() => readLocation().ptab || 'tasks');
+  // Mine or Everyone on the Tasks page; kept in the address so a reload keeps it.
+  const [taskScope, setTaskScope] = useState<'all' | 'mine'>(() => readLocation().who || 'mine');
   const [projectOpenedHere, setProjectOpenedHere] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -306,8 +315,13 @@ export default function LinearShell() {
   // shortcut, on top of the page you're on, and starts from that page: a
   // team page chooses the team, a project's tasks choose the project, the
   // Errors page chooses "Error".
+  // Words from the Home search ("new to-do call the bank"), ready in the To-do page's add box
+  // once: the page takes them and they are forgotten, so a later visit starts empty.
+  const [todoDraft, setTodoDraft] = useState<{ text: string; n: number }>({ text: '', n: 0 });
   const [newTask, setNewTask] = useState<{
     type: 'feature' | 'bug';
+    title?: string;
+    assigneeId?: string | null;
     departmentId: string | null;
     projectId: string | null;
   } | null>(null);
@@ -423,7 +437,8 @@ export default function LinearShell() {
   }, [notifications, currentWorkspace?.id, currentUser?.uid, currentUser?.id]);
   const unreadNotificationsCount = unreadExact === null ? unreadInList : Math.max(unreadExact, unreadInList);
 
-  const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || 'CEODesk';
+  // Empty while the workspace loads (a blank line keeps its place); never a stand-in name.
+  const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || '';
   const currentUid = currentUser?.uid || currentUser?.id;
   const currentMemberRecord = members.find((m) => m.uid === currentUid);
   const myTeamNames: string[] = currentMemberRecord?.departmentNames || (currentMemberRecord?.departmentName ? [currentMemberRecord.departmentName] : []);
@@ -434,19 +449,23 @@ export default function LinearShell() {
   const visibleDepartments = teamScoped
     ? departments.filter((d) => myDepartmentIds.includes(d.id))
     : departments;
+  // Members follow their own work: the projects they are on or lead.
+  // Team leads also follow everything in the teams they lead (same rule as the database).
+  const ledDepartmentIds: string[] = capabilities?.leadDepartmentIds || [];
   const visibleProjects = teamScoped
     ? projects.filter(
         (p) =>
-          (p.department_id && myDepartmentIds.includes(p.department_id)) ||
-          (Array.isArray(p.memberIds) && p.memberIds.includes(currentUid))
+          (p.department_id && ledDepartmentIds.includes(p.department_id)) ||
+          (Array.isArray(p.memberIds) && p.memberIds.includes(currentUid)) ||
+          (Boolean(currentUid) && p.lead_id === currentUid)
       )
     : projects;
   const visibleProjectIdSet = new Set(visibleProjects.map((p) => p.id));
   const visibleIssues = teamScoped
     ? issues.filter(
         (i) =>
-          (i.department_id && myDepartmentIds.includes(i.department_id)) ||
-          (i.departmentId && myDepartmentIds.includes(i.departmentId)) ||
+          (i.department_id && ledDepartmentIds.includes(i.department_id)) ||
+          (i.departmentId && ledDepartmentIds.includes(i.departmentId)) ||
           (i.project_id && visibleProjectIdSet.has(i.project_id)) ||
           (i.projectId && visibleProjectIdSet.has(i.projectId)) ||
           i.assignee_id === currentUid ||
@@ -466,25 +485,37 @@ export default function LinearShell() {
 
   // The nav's own places: your team(s) and the projects you're on.
   const myTeams = departments.filter((d) => myDepartmentIds.includes(d.id));
-  const myProjects = projects.filter((p) => Array.isArray(p.memberIds) && p.memberIds.includes(currentUid));
+  // A project's lead is on it even if they were later taken off its people list.
+  const isOnProject = (p: any) => (Array.isArray(p.memberIds) && p.memberIds.includes(currentUid)) || (Boolean(currentUid) && p.lead_id === currentUid);
+  const myProjects = projects.filter(isOnProject);
 
   const canCreateTask = Boolean(capabilities?.canCreateIssue) && !locked.has('issues');
   // New task: go to your tasks, where it will appear, and open the form there.
   // The form starts with the team or project you were looking at.
   const openNewTask = () => {
     if (!canCreateTask) return;
+    // The page you're on fills in what it knows: a project's team, and a
+    // team's project when the team has exactly one that is still running.
+    const teamId = shownView === 'teamview' ? selectedDepartment?.id || null : null;
+    const teamProjects = teamId
+      ? visibleProjects.filter((p: any) => p.department_id === teamId && p.status !== 'completed')
+      : [];
+    const pageProjectId =
+      shownView === 'projectview'
+        ? projectId
+        : shownView === 'issues' || shownView === 'bugs'
+          ? selectedProjectFilter || null
+          : teamProjects.length === 1
+            ? teamProjects[0].id
+            : null;
+    const pageProject = pageProjectId ? visibleProjects.find((p: any) => p.id === pageProjectId) : null;
     const form = {
       type: shownView === 'bugs' ? 'bug' : 'feature',
-      departmentId: shownView === 'teamview' ? selectedDepartment?.id || null : null,
-      projectId:
-        shownView === 'projectview'
-          ? projectId
-          : shownView === 'issues' || shownView === 'bugs'
-            ? selectedProjectFilter || null
-            : null,
+      departmentId: teamId || pageProject?.department_id || null,
+      projectId: pageProjectId,
     } as const;
-    setSelectedProjectFilter(null);
-    openView('issues');
+    // The form opens where you are, and you stay there after saving: a task
+    // given to someone else isn't in "Mine", so jumping there hid it.
     setNewTask(form);
   };
 
@@ -529,6 +560,8 @@ export default function LinearShell() {
 
       setNewTeamName('');
       setShowCreateTeamModal(false);
+      // Next step: the people in it. Open the team on its People tab.
+      if (createdMatch) openTeam(createdMatch, 'people');
     } catch (err) {
       toast.error(err, "Couldn't create the team.");
     } finally {
@@ -724,7 +757,16 @@ export default function LinearShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentWorkspace?.id, currentUid, issues, members, departments, projects, teamScoped]
   );
-  const [godsEyeDraft, setGodsEyeDraft] = useState<{ text: string; nonce: number } | null>(null);
+  const [godsEyeDraft, setGodsEyeDraft] = useState<{ text: string; nonce: number; send?: boolean } | null>(null);
+  // Pages Home's search must never offer: not set up yet, or not this person's.
+  const homeHiddenPages = useMemo(
+    () => [
+      ...lockedList,
+      ...(capabilities?.canManageWorkspace ? [] : ['team']),
+      ...(capabilities?.canUseGodsEye ? [] : ['godseye']),
+    ],
+    [lockedList, capabilities?.canManageWorkspace, capabilities?.canUseGodsEye]
+  );
   const openSearchTarget = (target: SearchTarget) => {
     switch (target.type) {
       case 'team': {
@@ -754,7 +796,7 @@ export default function LinearShell() {
         return;
       }
       case 'ask':
-        setGodsEyeDraft({ text: target.question, nonce: Date.now() });
+        setGodsEyeDraft({ text: target.question, nonce: Date.now(), send: target.send });
         return openView('godseye');
     }
   };
@@ -815,12 +857,14 @@ export default function LinearShell() {
       params.delete('project');
       params.delete('ptab');
     }
+    if (activeView === 'issues' && taskScope === 'all') params.set('who', 'everyone');
+    else params.delete('who');
     const next = `${window.location.pathname}?${params.toString()}`;
     const current = `${window.location.pathname}${window.location.search}`;
     if (next === current) return;
     const firstWrite = !window.location.search.includes('view=');
     window.history[firstWrite ? 'replaceState' : 'pushState'](window.history.state, '', next);
-  }, [activeView, selectedDepartment?.id, teamTab, projectId, projectTab]);
+  }, [activeView, selectedDepartment?.id, teamTab, projectId, projectTab, taskScope]);
 
   // Back and Forward
   useEffect(() => {
@@ -833,6 +877,7 @@ export default function LinearShell() {
       if (loc.tab) setTeamTab(loc.tab);
       if (loc.project) setProjectId(loc.project);
       if (loc.ptab) setProjectTab(loc.ptab);
+      setTaskScope(loc.who || 'mine');
       setActiveView(loc.view || 'home');
     };
     window.addEventListener('popstate', onPop);
@@ -849,6 +894,16 @@ export default function LinearShell() {
   }, [departments]);
 
   const openIssueRecord = openIssueId ? issues.find((i) => i.id === openIssueId) || null : null;
+
+  // One main action per page, in the same place (top right).
+  const pageAction: { label: string; run: () => void; title?: string } | null =
+    shownView === 'projects' && capabilities?.canCreateProject && !locked.has('projects')
+      ? { label: 'New project', run: () => setNewProjectOpen(true) }
+      : shownView === 'teams' && isManager && !locked.has('teams')
+      ? { label: 'New team', run: () => setShowCreateTeamModal(true) }
+      : canCreateTask
+      ? { label: 'New task', run: openNewTask, title: `New task (${shortcutText(shortcutFor('newTask', isMacOS()))})` }
+      : null;
 
   return (
     <PeopleProvider members={members}>
@@ -874,6 +929,7 @@ export default function LinearShell() {
         }}
         userName={currentUser?.name || currentUser?.email || 'You'}
         workspaceName={workspaceName}
+        placesLoading={!(workspaceDoneBefore || (roleKnown && !isManager) || stepsKnown)}
         accessLabel={
           capabilities?.accessLabel
             ? myTeamLabel && !isManager
@@ -881,7 +937,7 @@ export default function LinearShell() {
               : capabilities.accessLabel
             : null
         }
-        groupTitles={[undefined, 'Workspace', 'Your teams', undefined]}
+        groupTitles={[undefined, 'Workspace', undefined]}
         groups={[
           // Your work, every day.
           [
@@ -900,6 +956,7 @@ export default function LinearShell() {
               },
             },
             { view: 'eod', label: 'My report', shortcut: 'reports', show: !locked.has('eod') },
+            { view: 'todos', label: 'To-do' },
           ],
           // The company's shared places.
           [
@@ -909,10 +966,37 @@ export default function LinearShell() {
               count: channelUnread[channelKeyOf.company] || 0,
               show: !locked.has('company'),
             },
+            // One place for teams, built like Projects: the heading unrolls the
+            // teams you're in, and admins and up get "New team" at the end.
+            {
+              view: 'teams',
+              key: 'teams',
+              label: 'Teams',
+              shortcut: 'teams',
+              defaultOpen: true,
+              show: isManager ? !locked.has('teams') || !locked.has('teamview') : !locked.has('teamview'),
+              active: shownView === 'teams' || shownView === 'teamview',
+              items: myTeams.map((d: any) => ({
+                id: d.id,
+                label: d.name,
+                active: shownView === 'teamview' && selectedDepartment?.id === d.id,
+                count: channelUnread[channelKeyOf.team(d.id)] || 0,
+              })),
+              onSelectItem: (id: string) => {
+                const dept = departments.find((d: any) => d.id === id);
+                if (dept) openTeam(dept);
+              },
+              loading: loadingDepartments,
+              emptyText: 'You’re not in a team yet.',
+              addLabel: 'New team',
+              // Always the last row for people who can make one, so the second team is as easy as the first.
+              onAdd: isManager && !locked.has('teams') ? () => setShowCreateTeamModal(true) : undefined,
+            },
             {
               view: 'projects',
               label: 'Projects',
               shortcut: 'projects',
+              defaultOpen: true,
               show: !locked.has('projects'),
               active: shownView === 'projects' || shownView === 'projectview',
               // The projects you're on, with their new messages. Finished ones stay out of the way.
@@ -927,31 +1011,12 @@ export default function LinearShell() {
               onSelectItem: (id: string) => openProject(id),
               loading: loadingProjects,
               emptyText: 'You’re not on a project yet.',
-            },
-            // Admins and up look across every team, on a page of its own.
-            {
-              view: 'teams',
-              label: 'Teams',
-              shortcut: isManager ? 'teams' : undefined,
-              show: isManager && !locked.has('teams'),
-              // A team they're not in belongs here; their own teams light up below.
-              active: shownView === 'teams' || (shownView === 'teamview' && !myTeams.some((d: any) => d.id === selectedDepartment?.id)),
+              // Always the last row for people who can start one; it opens the window in place.
+              addLabel: 'New project',
+              onAdd: capabilities?.canCreateProject && !locked.has('projects') ? () => setNewProjectOpen(true) : undefined,
             },
             { view: 'documents', label: 'Docs', shortcut: 'docs' },
           ],
-          // Your teams: one link each. The team page has its own tabs
-          // (Tasks, Channel, Reports, People), so the nav doesn't repeat them.
-          myTeams.map((d: any, i: number) => ({
-            view: 'teamview' as const,
-            key: `team-${d.id}`,
-            label: d.name,
-            // Members and leads: the first team keeps the Teams shortcut.
-            shortcut: !isManager && i === 0 ? ('teams' as const) : undefined,
-            show: !locked.has('teamview'),
-            active: shownView === 'teamview' && selectedDepartment?.id === d.id,
-            count: channelUnread[channelKeyOf.team(d.id)] || 0,
-            onSelect: () => openTeam(d),
-          })),
           [{ view: 'godseye', label: 'Ask GodsEye', shortcut: 'godseye', show: Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye') }],
         ]}
         menu={[
@@ -980,8 +1045,10 @@ export default function LinearShell() {
 
       {/* Main Content Canvas */}
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
-        {/* New task, top right, on the same line as "CEODesk" in the sidebar (wide screens; phones have it in the top bar). */}
-        {canCreateTask && (
+        {/* The page's one main action, top right, on the same line as "CEODesk" in the
+            sidebar: "New project" on Projects, "New team" on Teams, "New task" everywhere
+            else (⌘A still makes a task on every page). Wide screens; phones have their own. */}
+        {pageAction && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -994,18 +1061,13 @@ export default function LinearShell() {
               zIndex: 2,
             }}
           >
-            <Button
-              size="sm"
-              onClick={openNewTask}
-              title={`New task (${shortcutText(shortcutFor('newTask', isMacOS()))})`}
-              sx={{ ...primaryButtonSx, minHeight: 32, px: 2 }}
-            >
-              New task
+            <Button size="sm" onClick={pageAction.run} title={pageAction.title} sx={{ ...primaryButtonSx, minHeight: 32, px: 2 }}>
+              {pageAction.label}
             </Button>
           </Box>
         )}
         {/* Where you are, quietly. Hidden on small screens, where the top bar says it. */}
-        {!['home', 'teams', 'teamview', 'projectview', 'issues', 'bugs', 'projects', 'eod', 'notifications', 'company', 'documents', 'team'].includes(shownView) && (
+        {!['home', 'teams', 'teamview', 'projectview', 'issues', 'bugs', 'projects', 'eod', 'todos', 'notifications', 'company', 'documents', 'team'].includes(shownView) && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -1070,24 +1132,45 @@ export default function LinearShell() {
               issuesFresh={issuesFresh}
               members={members}
               departments={departments}
+              projects={visibleProjects}
               role={isManager ? 'manager' : capabilities?.isLead ? 'lead' : 'member'}
               teamIds={myDepartmentIds}
               ledTeamIds={capabilities?.leadDepartmentIds || []}
               canUseGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
+              canCreateTeam={isManager}
+              canCreateTask={Boolean(capabilities?.canCreateIssue)}
               setup={isManager && stepsKnown && setup !== 'done' ? setup : null}
               setupLoading={!roleKnown || (isManager && !setupKnown && setup !== 'done')}
               onCreateTeam={() => setShowCreateTeamModal(true)}
-              onAddTask={() => {
-                setSelectedProjectFilter(null);
-                setActiveView('issues');
-                setNewTask({ type: 'feature', departmentId: null, projectId: null });
+              onAddTodo={(title) => {
+                setTodoDraft((d) => ({ text: title, n: d.n + 1 }));
+                openView('todos');
+              }}
+              onAddTask={(prefill) => {
+                // From the first-steps guide: go to Tasks, where the new task will show.
+                // From the search: the form opens over Home, filled in.
+                if (!prefill) {
+                  setSelectedProjectFilter(null);
+                  setActiveView('issues');
+                }
+                setNewTask({
+                  type: prefill?.type || 'feature',
+                  title: prefill?.title,
+                  assigneeId: prefill?.assigneeId ?? null,
+                  departmentId: prefill?.departmentId ?? null,
+                  projectId: prefill?.projectId ?? null,
+                });
               }}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
               onOpenReport={(report) => void openReport(report)}
               onInvite={capabilities?.canManageWorkspace || capabilities?.isLead ? () => setShowTeammateModal(true) : undefined}
-              searchOpen={commandPaletteOpen}
-              onOpenSearch={() => setCommandPaletteOpen(true)}
+              canCreateProject={Boolean(capabilities?.canCreateProject) && !locked.has('projects')}
+              onCreateProject={() => setNewProjectOpen(true)}
+              hiddenPages={homeHiddenPages}
+              searchData={searchData}
+              onOpenPage={(page) => openView(page)}
+              onOpenTarget={openSearchTarget}
             />
           )}
 
@@ -1100,7 +1183,8 @@ export default function LinearShell() {
               highlightSnippet={highlightedSource?.snippet || null}
               onHighlightShown={handleHighlightShown}
               // My tasks: what's assigned to you. A project's tasks: all of them.
-              initialScope={selectedProjectFilter ? 'all' : 'mine'}
+              initialScope={selectedProjectFilter ? 'all' : taskScope}
+              onScopeChange={selectedProjectFilter ? undefined : setTaskScope}
               projects={visibleProjects}
               departments={visibleDepartments}
               members={visibleMembers}
@@ -1132,6 +1216,18 @@ export default function LinearShell() {
               onOpenProject={openProject}
               onOpenCreateTeam={() => setShowCreateTeamModal(true)}
               loading={loadingProjects}
+            />
+          )}
+
+          {shownView === 'todos' && (
+            <TodosView
+              workspaceId={currentWorkspace?.id}
+              uid={currentUser?.uid || currentUser?.id}
+              issues={visibleIssues}
+              onOpenIssue={(issue) => openIssue(issue.id)}
+              draft={todoDraft.text}
+              draftKey={todoDraft.n}
+              onDraftUsed={() => setTodoDraft((d) => (d.text ? { ...d, text: '' } : d))}
             />
           )}
 
@@ -1237,7 +1333,7 @@ export default function LinearShell() {
                     color: linearTokens.colors.textTertiary,
                   }}
                 >
-                  Everyone in {workspaceName} reads and posts here.
+                  Everyone in {workspaceName || 'the workspace'} reads and posts here.
                 </Typography>
               </Box>
               <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', mt: 3 }}>
@@ -1502,11 +1598,17 @@ export default function LinearShell() {
         open={Boolean(newTask)}
         onClose={() => setNewTask(null)}
         defaultType={newTask?.type || 'feature'}
+        defaultTitle={newTask?.title || ''}
+        defaultAssigneeId={newTask?.assigneeId || null}
         defaultProjectId={newTask?.projectId || null}
         defaultDepartmentId={newTask?.departmentId || null}
         projects={visibleProjects}
         departments={visibleDepartments}
         members={visibleMembers}
+        onCreated={(created: any) => {
+          if (!created?.id) return;
+          toast.success(`${created.issue_key || 'Task'} created.`, { label: 'Open', run: () => openIssue(created.id) });
+        }}
       />
 
       {/* The one issue panel, opened from Home, notifications, GodsEye or anywhere else */}
@@ -1532,7 +1634,16 @@ export default function LinearShell() {
         />
       )}
 
-      {/* Create Team Modal */}
+      <NewProjectDialog
+        open={newProjectOpen}
+        onClose={() => setNewProjectOpen(false)}
+        departments={visibleDepartments}
+        members={visibleMembers}
+        onOpenCreateTeam={() => setShowCreateTeamModal(true)}
+        onCreated={(project: any) => project?.id && openProject(project.id)}
+      />
+
+      {/* New team */}
       <Modal open={showCreateTeamModal} onClose={() => setShowCreateTeamModal(false)}>
         <ModalDialog
           component="form"
@@ -1547,10 +1658,10 @@ export default function LinearShell() {
           }}
         >
           <Typography level="title-md" sx={{ color: linearTokens.colors.textPrimary, fontWeight: 600, mb: 0.5 }}>
-            Create Team
+            New team
           </Typography>
           <Typography level="body-xs" sx={{ color: linearTokens.colors.textTertiary, mb: 2 }}>
-            Teams organize your members, projects, and channels.
+            A team gets its own tasks, channel and reports. You add its people next.
           </Typography>
           <Input
             autoFocus
@@ -1577,7 +1688,7 @@ export default function LinearShell() {
                 ...primaryButtonSx,
               }}
             >
-              {creatingTeam ? 'Creating...' : 'Create Team'}
+              {creatingTeam ? 'Creating' : 'Create team'}
             </Button>
           </Box>
         </ModalDialog>

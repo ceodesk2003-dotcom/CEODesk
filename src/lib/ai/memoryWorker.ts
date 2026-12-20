@@ -19,7 +19,7 @@ export interface ProcessQueueResult {
 
 export async function logAiUsage(params: {
   workspaceId: string;
-  operationType: 'memory_embed' | 'query_embed' | 'chat_answer' | 'chat_summary' | 'document_index';
+  operationType: 'memory_embed' | 'query_embed' | 'chat_answer' | 'chat_summary' | 'document_index' | 'home_intent';
   modelName: string;
   inputTokens: number;
   estimatedCost?: number | null;

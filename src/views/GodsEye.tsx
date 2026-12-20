@@ -41,10 +41,13 @@ interface GodsEyeProps {
   /** Tasks the reader can see, so task keys in answers can be opened. */
   issues?: any[];
   onOpenIssue?: (issueId: string) => void;
-  /** A question brought from search: put in the box, ready to send (not sent by itself). */
-  draftQuestion?: { text: string; nonce: number } | null;
+  /** A question brought from search: put in the box, ready to send; with send, it's asked at once. */
+  draftQuestion?: { text: string; nonce: number; send?: boolean } | null;
 }
 
+
+/** Questions from Home already sent: coming back to the page must not ask them again. */
+const SENT_DRAFTS = new Set<number>();
 
 /** An answer that just arrived settles in; history loads still. */
 const isFresh = (timestamp?: string) => Boolean(timestamp) && Date.now() - new Date(timestamp as string).getTime() < 8000;
@@ -52,8 +55,12 @@ const isFresh = (timestamp?: string) => Boolean(timestamp) && Date.now() - new D
 const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue, draftQuestion }) => {
   const [query, setQuery] = useState('');
   useEffect(() => {
-    if (draftQuestion?.text) setQuery(draftQuestion.text);
-  }, [draftQuestion?.nonce, draftQuestion?.text]);
+    if (draftQuestion?.text && !draftQuestion.send) setQuery(draftQuestion.text);
+  }, [draftQuestion?.nonce, draftQuestion?.text, draftQuestion?.send]);
+  // A question asked from Home's search is sent at once, after the history
+  // has loaded (so it lands at the end of the conversation). Once per nonce.
+  const sendRef = useRef<((text: string) => void) | null>(null);
+
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const workspaceId: string | undefined = currentWorkspace?.id;
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
@@ -134,6 +141,13 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
     setChatStarted(history.data.length > 0);
     setHistoryLoading(false);
   }, [history.data, history.status]);
+
+  useEffect(() => {
+    if (!draftQuestion?.send || !draftQuestion.text || historyLoading || !sendRef.current) return;
+    if (SENT_DRAFTS.has(draftQuestion.nonce)) return;
+    SENT_DRAFTS.add(draftQuestion.nonce);
+    sendRef.current(draftQuestion.text);
+  }, [draftQuestion?.send, draftQuestion?.text, draftQuestion?.nonce, historyLoading, currentWorkspace?.id, currentUser?.uid]);
 
   if (!currentWorkspace?.id || !currentUser?.uid) {
     return (
@@ -234,6 +248,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
       }
     }
   };
+  sendRef.current = (text: string) => void sendQuery(text);
 
   const formatTime = (timestamp: string) => {
     try {

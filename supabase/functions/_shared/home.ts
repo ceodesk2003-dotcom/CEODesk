@@ -23,6 +23,8 @@ export type HomeItem = {
   flag?: string;
   /** Why it needs attention, as words that fit "… is {reason}". Needs only. */
   reason?: string;
+  /** The person's own words about it, e.g. the blocker from their report. */
+  note?: string;
   side?: string;
   issueId?: string;
   report?: any;
@@ -89,6 +91,8 @@ type Input = {
   /** Teams the person belongs to, and the ones they lead. */
   teamIds: string[];
   ledTeamIds: string[];
+  /** Projects the person is on or leads (or that belong to a team they lead). */
+  projectIds?: string[];
   now?: Date;
 };
 
@@ -121,7 +125,13 @@ function dayLabel(day: string, yesterday: string, timeZone: string): string {
 }
 
 export function buildHome(input: Input): HomeData {
-  const { issues, reports, members, departments, uid, timeZone, role, teamIds, ledTeamIds } = input;
+  const { issues, reports, members, departments, uid, timeZone, role, ledTeamIds } = input;
+  const projectIds = input.projectIds || [];
+  const ledMemberIds = new Set(
+    members
+      .filter((m: any) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).some((d: string) => ledTeamIds.includes(d)))
+      .map((m: any) => m.uid || m.id)
+  );
   const now = input.now || new Date();
   const today = localDate(timeZone, 0, now);
   const yesterday = localDate(timeZone, -1, now);
@@ -137,9 +147,16 @@ export function buildHome(input: Input): HomeData {
   const team = (id?: string | null) => (id ? teamOf.get(id) || null : null);
   const issueTeam = (i: any) => team(i.department_id || i.departmentId);
 
-  // Reports this person may see on Home: everyone's for managers, their teams' (and their own) otherwise.
+  // Reports this person may see on Home, by the database's rule: everyone's for
+  // managers; otherwise your own, the teams you lead, and reports that tick a
+  // project you are on. Teammates' other reports are not your work.
   const visibleReports = reports.filter(
-    (r) => role === 'manager' || r.user_id === uid || (r.department_id && teamIds.includes(r.department_id))
+    (r) =>
+      role === 'manager' ||
+      r.user_id === uid ||
+      (r.department_id && ledTeamIds.includes(r.department_id)) ||
+      ledMemberIds.has(r.user_id) ||
+      (r.projectIds || []).some((id: string) => projectIds.includes(id))
   );
 
   // --- The last working day -------------------------------------------------
@@ -266,6 +283,15 @@ export function buildHome(input: Input): HomeData {
   for (const r of latestByPerson.values()) {
     if (r.mood !== 'blocked' && r.mood !== 'at_risk') continue;
     if (role === 'member' && r.user_id !== uid) continue;
+    // A lead acts for the teams they lead, the same rule as for tasks above.
+    if (role === 'lead' && r.user_id !== uid && !(r.department_id && ledTeamIds.includes(r.department_id))) continue;
+    // One problem, one row: a "blocked" report from someone whose task is
+    // already listed as blocked adds its words to that task's row.
+    const blockedTask = r.mood === 'blocked' ? issueNeeds.find((n) => n.flag === 'Blocked' && n.whoId === r.user_id && !n.note) : null;
+    if (blockedTask) {
+      blockedTask.note = firstLine(r.blockers) || undefined;
+      continue;
+    }
     reportNeeds.push({
       key: `report-risk-${r.id}`,
       mark: 'risk',

@@ -2327,3 +2327,55 @@ export async function updateMyName(userId: string, firstName: string, lastName: 
   }
   return { firstName: first, lastName: last, name: full };
 }
+
+// --- Personal to-dos ---------------------------------------------------------------
+// Each person's own list. The database lets only the owner read or change a
+// to-do (migration 55); nothing here reads anyone else's.
+
+export type PersonalTodo = {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  issue_id: string | null;
+  title: string;
+  due_date: string | null;
+  done_at: string | null;
+  created_at: string;
+};
+
+export async function getMyTodos(workspaceId: string, userId: string): Promise<PersonalTodo[]> {
+  const { data, error } = await supabase
+    .from('personal_todos')
+    .select('id, workspace_id, user_id, issue_id, title, due_date, done_at, created_at')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', userId)
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return (data || []) as PersonalTodo[];
+}
+
+export async function addMyTodo(input: { workspaceId: string; userId: string; title: string; dueDate?: string | null; issueId?: string | null }): Promise<PersonalTodo> {
+  const { data, error } = await supabase
+    .from('personal_todos')
+    .insert({
+      workspace_id: input.workspaceId,
+      user_id: input.userId,
+      title: input.title.trim(),
+      due_date: input.dueDate || null,
+      issue_id: input.issueId || null,
+    })
+    .select('id, workspace_id, user_id, issue_id, title, due_date, done_at, created_at')
+    .single();
+  if (error) throw error;
+  return data as PersonalTodo;
+}
+
+export async function updateMyTodo(id: string, patch: { title?: string; due_date?: string | null; done_at?: string | null; issue_id?: string | null }) {
+  const { error } = await supabase.from('personal_todos').update(patch).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteMyTodo(id: string) {
+  const { error } = await supabase.from('personal_todos').delete().eq('id', id);
+  if (error) throw error;
+}

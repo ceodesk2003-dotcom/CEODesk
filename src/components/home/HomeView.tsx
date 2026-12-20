@@ -1,7 +1,7 @@
 'use client';
 
 import { BriefingSkeleton, RowListSkeleton } from '../linear/ShimmerSkeleton';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
@@ -16,9 +16,17 @@ import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
 import AskGodsEye from './AskGodsEye';
 import HomeSearch from './HomeSearch';
+import HomeDynamicSlot from './HomeDynamicSlot';
+import { useHomeIntent } from './useHomeIntent';
+import type { HomePage, TaskPrefill } from '../../lib/home/intent';
+import type { SearchData, SearchTarget } from '../../lib/search/useWorkspaceSearch';
 import { askSuggestionsFor } from '../../lib/home/askSuggestions';
 import { useHomeReports } from './useHomeReports';
 import { useDailyBriefing } from './useDailyBriefing';
+import HomeTodoRow from './HomeTodoRow';
+import { useMyTodos } from '../todos/useMyTodos';
+import { dateInTimeZone } from '../../lib/dates';
+import { useToast } from '../../contexts/ToastContext';
 
 const LIST_LIMIT = 5;
 
@@ -34,20 +42,28 @@ export default function HomeView({
   issuesFresh,
   members,
   departments,
+  projects = [],
   role,
   teamIds,
   ledTeamIds,
   canUseGodsEye,
+  canCreateTeam = false,
+  canCreateTask = true,
+  canCreateProject = false,
+  hiddenPages = [],
+  searchData,
   setup,
   setupLoading = false,
   onCreateTeam,
   onAddTask,
+  onAddTodo,
   onOpenIssue,
   onOpenView,
   onOpenReport,
   onInvite,
-  searchOpen = false,
-  onOpenSearch,
+  onCreateProject,
+  onOpenPage,
+  onOpenTarget,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -55,32 +71,109 @@ export default function HomeView({
   issuesFresh: boolean;
   members: any[];
   departments: any[];
+  /** Projects the person can see, for the search to name and filter by. */
+  projects?: any[];
   role: HomeRole;
   teamIds: string[];
   ledTeamIds: string[];
   canUseGodsEye: boolean;
+  /** The person may create teams: the search offers it as a button. */
+  canCreateTeam?: boolean;
+  /** The person may create tasks: the search offers it as a button. */
+  canCreateTask?: boolean;
+  /** The person may start projects: the search offers it as a button. */
+  canCreateProject?: boolean;
+  /** Pages the person can't open (not allowed, or not set up yet): search never offers them. */
+  hiddenPages?: string[];
+  /** What the search looks through: the tasks, people, teams and projects the person can see. */
+  searchData: SearchData;
   /** The new workspace's next first step, for the people who run it; null once set up. */
   setup: Exclude<SetupStep, 'done'> | null;
   /** The workspace's first steps aren't known yet: show nothing below the greeting rather than guess. */
   setupLoading?: boolean;
   onCreateTeam: () => void;
-  onAddTask: () => void;
+  /** Opens the new-task form, optionally seeded from the search. */
+  onAddTask: (prefill?: TaskPrefill) => void;
+  /** Opens the To-do page with these words ready to add. */
+  onAddTodo: (title: string) => void;
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
   /** Opens the Reports page at this report and points it out. */
   onOpenReport: (report: { id: string; date: string; userId?: string | null; departmentId?: string | null; projectIds?: string[] }) => void;
   /** Opens the invite form; given only to people who may invite. */
   onInvite?: () => void;
-  /** The search is open (the examples wait meanwhile). */
-  searchOpen?: boolean;
-  /** Opens search; without it Home shows no search line. */
-  onOpenSearch?: () => void;
+  onCreateProject?: () => void;
+  /** Opens a page of the app. */
+  onOpenPage: (page: HomePage) => void;
+  /** Opens a task, person, team, project, message, report, doc, or GodsEye with a question. */
+  onOpenTarget: (target: SearchTarget) => void;
 }) {
   const { currentWorkspace, currentUser, timeZone } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
   const firstName = String(currentUser?.firstname || currentUser?.name || '').trim().split(/\s+/)[0] || 'there';
   const workspaceId = currentWorkspace?.id;
   const { reports, status: reportStatus, retry } = useHomeReports(workspaceId, timeZone);
+  const toast = useToast();
+
+  // Your own to-dos due today or late lead "Today". Only you see them; the
+  // briefing and search never read them. Undated ones stay on the To-do page.
+  const { todos, status: todoStatus, toggle: toggleTodo } = useMyTodos(workspaceId, uid);
+  const todayLocal = dateInTimeZone(new Date(), timeZone);
+  const dueTodos = useMemo(
+    () =>
+      todos
+        .filter((x) => !x.done_at && x.due_date && x.due_date <= todayLocal)
+        .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '') || a.created_at.localeCompare(b.created_at)),
+    [todos, todayLocal]
+  );
+  const todoDateLabel = (due: string) =>
+    due === todayLocal
+      ? 'Today'
+      : `Due ${new Date(`${due}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
+
+  // --- Search: what you type replaces the briefing area below -----------------
+  // Rules show a first view at once; the AI reads the words when typing pauses.
+  const [query, setQuery] = useState('');
+  const active = query.trim().length > 0;
+  const named = useMemo(
+    () => ({
+      teams: departments.map((d: any) => ({ id: d.id, name: d.name })),
+      projects: projects.map((p: any) => ({ id: p.id, name: p.name })),
+      people: members
+        .map((m: any) => ({ id: m.uid || m.id, name: m.name || `${m.firstname || ''} ${m.lastname || ''}`.trim() }))
+        .filter((m: any) => m.id && m.name),
+      projectTeams: Object.fromEntries(projects.map((p: any) => [p.id, { teamId: p.department_id || null, finished: p.status === 'completed' }])),
+      jobTitles: Object.fromEntries(members.filter((m: any) => m.jobTitle).map((m: any) => [m.uid, String(m.jobTitle)])),
+    }),
+    [departments, projects, members]
+  );
+  const { result, waiting } = useHomeIntent(query, {
+    ...named,
+    uid,
+    workspaceId,
+    timeZone,
+    canUseGodsEye,
+    canInvite: Boolean(onInvite),
+    canCreateTask,
+    canCreateTeam,
+    canCreateProject: canCreateProject && Boolean(onCreateProject),
+    hiddenPages,
+  });
+  const submitRef = useRef<(() => void) | null>(null);
+  // Enter pressed while the AI is still reading: act as soon as it answers.
+  const enterPending = useRef(false);
+  const submit = () => {
+    if (waiting) enterPending.current = true;
+    else submitRef.current?.();
+  };
+  useEffect(() => {
+    enterPending.current = false;
+  }, [query]);
+  useEffect(() => {
+    if (waiting || !enterPending.current) return;
+    enterPending.current = false;
+    submitRef.current?.();
+  }, [waiting, result]);
 
   const home = useMemo(
     () =>
@@ -95,8 +188,9 @@ export default function HomeView({
         role,
         teamIds,
         ledTeamIds,
+        projectIds: projects.map((p: any) => p.id),
       }),
-    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds]
+    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds, projects]
   );
 
   // --- Briefing: written overnight by the daily-briefings job ---------------
@@ -104,7 +198,7 @@ export default function HomeView({
   const daily = useDailyBriefing(workspaceId, uid, timeZone);
   const briefing = daily.briefing;
   // The lists wait for live tasks and reports, so they never flash "nothing".
-  const listsReady = !loadingIssues && issuesFresh && reportStatus !== 'loading';
+  const listsReady = !loadingIssues && issuesFresh && reportStatus !== 'loading' && (todoStatus !== 'loading' || !uid || !workspaceId);
   const [revealed, setRevealed] = useState(false);
   // The sentence types itself out once a day; later visits that day show it at once.
   const typedKey = `ceodesk:briefing-typed:${uid || 'anon'}:${home.today}`;
@@ -231,7 +325,7 @@ export default function HomeView({
     }
   };
   // While there's a step to take, the rest waits for it; empty lists don't show at all.
-  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && home.planned.length === 0;
+  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && home.planned.length === 0 && dueTodos.length === 0;
   const showLists = !setup && !setupLoading && !(guide && listsReady && listsEmpty);
   const shown = guide ? guideDone : revealed;
 
@@ -282,6 +376,7 @@ export default function HomeView({
               ) : null,
               item.who && item.whoId ? <PersonChip uid={item.whoId} name={item.who} size={16} /> : item.who,
               item.team,
+              item.note ? `“${item.note}”` : null,
             ]}
             side={item.side}
             onClick={() => openItem(item)}
@@ -322,8 +417,34 @@ export default function HomeView({
           Hi {firstName},
         </Typography>
 
-        {onOpenSearch && <HomeSearch paused={searchOpen} onOpen={onOpenSearch} />}
+        <HomeSearch value={query} onChange={setQuery} onClear={() => setQuery('')} onSubmit={submit} />
 
+        {active ? (
+          <HomeDynamicSlot
+            query={query}
+            uid={uid}
+            result={result}
+            waiting={waiting}
+            issues={issues}
+            projects={projects}
+            departments={departments}
+            members={members}
+            workspaceId={workspaceId}
+            timeZone={timeZone}
+            searchData={searchData}
+            hidden={hiddenPages}
+            submitRef={submitRef}
+            onAddTask={onAddTask}
+            onAddTodo={onAddTodo}
+            onCreateTeam={onCreateTeam}
+            onCreateProject={onCreateProject}
+            onInvite={onInvite}
+            onOpenPage={onOpenPage}
+            onOpenTarget={onOpenTarget}
+            onOpenReport={(report) => setOpenReport(report)}
+          />
+        ) : (
+          <>
         {!guide && !setup && !setupLoading && daily.status === 'loading' && <BriefingSkeleton />}
         {guide && (
           <>
@@ -393,10 +514,34 @@ export default function HomeView({
           </Box>
           <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-today" label="Today">
-              {list(
-                home.planned,
-                { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
-                'No plans shared yet. They appear when people send their daily report.'
+              {dueTodos.slice(0, LIST_LIMIT).map((todo) => (
+                <HomeTodoRow
+                  key={todo.id}
+                  todo={todo}
+                  late={(todo.due_date || '') < todayLocal}
+                  dateLabel={todoDateLabel(todo.due_date || todayLocal)}
+                  task={todo.issue_id ? issues.find((i) => i.id === todo.issue_id) : undefined}
+                  onToggle={() => toggleTodo(todo).catch((e) => toast.error(e, 'Couldn’t save that.'))}
+                  onOpenList={() => onOpenPage('todos')}
+                  onOpenTask={(task) => onOpenIssue(task.id)}
+                />
+              ))}
+              {dueTodos.length > LIST_LIMIT && (
+                <TextButton onClick={() => onOpenPage('todos')} sx={{ mt: 1, mb: home.planned.length ? 1 : 0, ml: -1 }}>
+                  {`and ${dueTodos.length - LIST_LIMIT} more to-dos`}
+                </TextButton>
+              )}
+              {home.planned.length > 0 || dueTodos.length === 0
+                ? list(
+                    home.planned,
+                    { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
+                    'Nothing planned for today.'
+                  )
+                : null}
+              {home.planned.length === 0 && dueTodos.length === 0 && (
+                <TextButton onClick={() => onOpenPage('todos')} sx={{ ml: -1 }}>
+                  Add a to-do
+                </TextButton>
               )}
             </Section>
           </Box>
@@ -410,6 +555,8 @@ export default function HomeView({
             </Box>
           )}
         </Box>
+        )}
+          </>
         )}
       </Box>
 

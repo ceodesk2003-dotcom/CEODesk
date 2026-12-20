@@ -1,7 +1,7 @@
 import { supabaseAdmin } from '../supabaseAdmin';
 import { generateEmbedding, getGeminiEmbeddingModel } from './gemini';
 import { logAiUsage } from './memoryWorker';
-import { getUserWorkspaceAccessContext } from './retrieveDocuments';
+import { canSeeReport, canSeeTask, getUserWorkspaceAccessContext } from './retrieveDocuments';
 import {
   formatTimestampInTimezone,
   getUserTimezone,
@@ -69,11 +69,7 @@ function canUserAccessMemory(
   }
   if (vis === 'project') {
     if (!record.project_id) return false;
-    const isDirect = ctx.userProjIds.has(record.project_id);
-    const isTeamInvolved =
-      record.project_id in ctx.projDeptMap &&
-      ctx.userDeptIds.has(ctx.projDeptMap[record.project_id]);
-    return Boolean(isDirect || isTeamInvolved);
+    return ctx.userProjIds.has(record.project_id);
   }
   return false;
 }
@@ -115,7 +111,7 @@ async function fetchExactAndRecentFromSupabase(params: {
       .limit(30),
     supabaseAdmin
       .from('issue_comments')
-      .select('id, workspace_id, issue_id, author_id, author_name, body, created_at, issues(issue_key, title, department_id, project_id)')
+      .select('id, workspace_id, issue_id, author_id, author_name, body, created_at, issues(issue_key, title, department_id, project_id, assignee_id, reporter_id)')
       .eq('workspace_id', workspaceId)
       .gte('created_at', startIso)
       .lte('created_at', endIso)
@@ -123,7 +119,7 @@ async function fetchExactAndRecentFromSupabase(params: {
       .limit(20),
     supabaseAdmin
       .from('eod_reports')
-      .select('id, workspace_id, user_id, department_id, report_date, done_summary, next_summary, blockers, mood, created_at, profiles(first_name, last_name, email)')
+      .select('id, workspace_id, user_id, department_id, report_date, done_summary, next_summary, blockers, mood, created_at, profiles(first_name, last_name, email), eod_report_projects(project_id)')
       .eq('workspace_id', workspaceId)
       .gte('created_at', startIso)
       .lte('created_at', endIso)
@@ -179,21 +175,8 @@ async function fetchExactAndRecentFromSupabase(params: {
 
   for (const r of commentRes.data || []) {
     const iss: any = Array.isArray(r.issues) ? r.issues[0] : r.issues;
-    const vis = iss?.project_id ? 'project' : iss?.department_id ? 'team' : 'company';
-    if (
-      !canUserAccessMemory(
-        {
-          workspace_id: r.workspace_id,
-          visibility: vis,
-          department_id: iss?.department_id || null,
-          project_id: iss?.project_id || null,
-          owner_id: r.author_id,
-        },
-        workspaceId,
-        userId,
-        accessCtx
-      )
-    ) {
+    // A comment is readable by whoever can read its task.
+    if (r.workspace_id !== workspaceId || !iss || (r.author_id !== userId && !canSeeTask(accessCtx, userId, iss))) {
       continue;
     }
 
@@ -222,22 +205,10 @@ async function fetchExactAndRecentFromSupabase(params: {
   }
 
   for (const r of eodRes.data || []) {
-    // A report with no team is only its author's (the database rule, migration 46).
-    const vis = r.department_id ? 'team' : 'private';
-    if (
-      !canUserAccessMemory(
-        {
-          workspace_id: r.workspace_id,
-          visibility: vis,
-          department_id: r.department_id,
-          project_id: null,
-          owner_id: r.user_id,
-        },
-        workspaceId,
-        userId,
-        accessCtx
-      )
-    ) {
+    // The database rule (migration 57): author, managers, the team's leads,
+    // and people on a project the report ticks.
+    const projectIds = ((r as any).eod_report_projects || []).map((x: any) => x.project_id);
+    if (r.workspace_id !== workspaceId || !canSeeReport(accessCtx, userId, { ...r, projectIds })) {
       continue;
     }
 
@@ -354,13 +325,33 @@ export async function retrieveHybridConversationMemory(params: {
         .filter((c: any) => c.source_type === 'issue_comment' && Array.isArray(c.source_ids) && c.source_ids[0])
         .map((c: any) => c.source_ids[0]);
       const commentToIssueId = new Map<string, string>();
+      // Who may read each hit: a comment follows its task, a report the
+      // report rule (migration 57), not the "team" label stored on the chunk.
+      const commentAllowed = new Set<string>();
       if (commentIdsToResolve.length > 0) {
         const { data: commentRows } = await supabaseAdmin
           .from('issue_comments')
-          .select('id, issue_id')
+          .select('id, issue_id, author_id, issues(department_id, project_id, assignee_id, reporter_id)')
           .in('id', commentIdsToResolve);
         (commentRows || []).forEach((cr: any) => {
           if (cr.id && cr.issue_id) commentToIssueId.set(cr.id, cr.issue_id);
+          const iss: any = Array.isArray(cr.issues) ? cr.issues[0] : cr.issues;
+          if (cr.author_id === userId || (iss && canSeeTask(accessCtx, userId, iss))) commentAllowed.add(cr.id);
+        });
+      }
+      const reportIdsToCheck = (chunks || [])
+        .filter((c: any) => c.source_type === 'eod_report' && Array.isArray(c.source_ids) && c.source_ids[0])
+        .map((c: any) => c.source_ids[0]);
+      const reportAllowed = new Set<string>();
+      if (reportIdsToCheck.length > 0) {
+        const { data: reportRows } = await supabaseAdmin
+          .from('eod_reports')
+          .select('id, user_id, department_id, eod_report_projects(project_id)')
+          .in('id', reportIdsToCheck)
+          .eq('workspace_id', workspaceId);
+        (reportRows || []).forEach((rr: any) => {
+          const projectIds = (rr.eod_report_projects || []).map((x: any) => x.project_id);
+          if (canSeeReport(accessCtx, userId, { ...rr, projectIds })) reportAllowed.add(rr.id);
         });
       }
 
@@ -370,6 +361,9 @@ export async function retrieveHybridConversationMemory(params: {
         // GodsEye's own earlier answers are not company records. Fed back as
         // "memory", one wrong answer was repeated as fact in later answers.
         if (chunk.source_type === 'godseye_chat') continue;
+        const firstSource = Array.isArray(chunk.source_ids) ? chunk.source_ids[0] : null;
+        if (chunk.source_type === 'issue_comment' && !commentAllowed.has(firstSource)) continue;
+        if (chunk.source_type === 'eod_report' && !reportAllowed.has(firstSource)) continue;
 
         if (
           !canUserAccessMemory(

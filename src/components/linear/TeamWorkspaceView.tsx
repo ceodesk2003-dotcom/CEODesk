@@ -125,16 +125,12 @@ export default function TeamWorkspaceView({
     return projects.filter((p) => p.department_id === department.id);
   }, [projects, department?.id]);
 
-  // The projects this team works on: the ones it owns and the ones its people
-  // are on (a project can have people from several teams). Finished ones are left out.
-  const workedProjects = useMemo(() => {
-    if (!department?.id) return [];
-    const uids = new Set(teamMembers.map((m) => m.uid));
-    return projects
-      .filter((p) => p.status !== 'completed')
-      .filter((p) => p.department_id === department.id || (p.memberIds || []).some((uid: string) => uids.has(uid)))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [projects, teamMembers, department?.id]);
+  // The header names only this team's own open projects. A project another team
+  // owns stays on that team's page, even when someone from here is on it.
+  const workedProjects = useMemo(
+    () => teamProjects.filter((p) => p.status !== 'completed').sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+    [teamProjects]
+  );
 
   const teamIssues = useMemo(() => {
     if (!department?.id) return [];
@@ -236,7 +232,7 @@ export default function TeamWorkspaceView({
     return (
       <Box sx={{ flex: 1, px: { xs: 2.5, md: 6, lg: 10 }, pt: { xs: 4, md: 9 } }}>
         {departments.length === 0 ? (
-          <EmptyState actionLabel={onCreateTeam ? 'Create the first team' : undefined} onAction={onCreateTeam}>
+          <EmptyState actionLabel={onCreateTeam ? 'New team' : undefined} onAction={onCreateTeam}>
             {onCreateTeam ? 'No teams yet.' : 'You’re not in a team yet. Ask an admin to add you to one.'}
           </EmptyState>
         ) : (
@@ -394,7 +390,7 @@ export default function TeamWorkspaceView({
           {activeTab === 'tasks' ? (
             <IssuesWorkspace
               embedded
-              initialScope="all"
+              initialScope={canRunThisTeam ? 'all' : 'mine'}
               loading={loadingIssues}
               externalIssues={teamIssues}
               projects={teamProjects}

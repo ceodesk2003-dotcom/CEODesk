@@ -18,6 +18,7 @@ export type NavView =
   | 'projectview'
   | 'company'
   | 'eod'
+  | 'todos'
   | 'godseye'
   | 'documents'
   | 'team';
@@ -44,11 +45,19 @@ export type NavLink = {
    */
   items?: { id: string; label: string; active?: boolean; count?: number }[];
   onSelectItem?: (id: string) => void;
-  /** Said in the list when there are no items. */
+  /** Said in the list when there are no items (and there is no add action). */
   emptyText?: string;
+  /** The last row of the list: creates a new place ("New project"). Only for people who can. */
+  addLabel?: string;
+  onAdd?: () => void;
   /** The items are still on their way: show placeholders instead of emptyText. */
   loading?: boolean;
+  /** The list starts open until the person closes it (their choice is remembered). */
+  defaultOpen?: boolean;
 };
+
+/** Which nav lists (Teams, Projects) a person opened or closed, on this device. */
+const NAV_OPEN_KEY = 'ceodesk.nav.open';
 
 type MenuEntry =
   | {
@@ -83,6 +92,7 @@ export default function AppNav({
   menu,
   onOpenPalette,
   onNewTask,
+  placesLoading = false,
 }: {
   activeView: NavView;
   groups: NavLink[][];
@@ -97,6 +107,11 @@ export default function AppNav({
   onOpenPalette?: () => void;
   /** The one place that creates tasks, in every page. Left out for people who can't. */
   onNewTask?: () => void;
+  /**
+   * Which places you have isn't known yet (the workspace is still loading):
+   * show their shape, not a short list that looks like lost access.
+   */
+  placesLoading?: boolean;
 }) {
   const shownGroups = groups
     .map((g, i) => ({ title: groupTitles[i], links: g.filter((l) => l.show !== false) }))
@@ -109,9 +124,31 @@ export default function AppNav({
 
   // Lists open by themselves when you're on one of their pages; a click on the
   // link opens or closes them.
-  const [openLists, setOpenLists] = useState<Record<string, boolean>>({});
+  // Each person's own open/closed choice is kept on this device.
+  // Read before the first paint, so a list the person closed doesn't open and then shut.
+  // (The nav only renders in the browser, after sign-in.)
+  const [openLists, setOpenLists] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(NAV_OPEN_KEY) || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {}; // Nothing saved, or storage is off: the defaults apply.
+    }
+  });
+  const toggleList = (key: string, open: boolean) =>
+    setOpenLists((prev) => {
+      const next = { ...prev, [key]: !open };
+      try {
+        window.localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+      } catch {
+        // Storage is full or off: the choice lasts for this visit.
+      }
+      return next;
+    });
   // A list is known by its key: several teams share the 'teamview' view.
   const listKey = (l: NavLink) => l.key || l.view;
+  const isOpen = (l: NavLink) => openLists[listKey(l)] ?? Boolean(l.defaultOpen);
   const activeLink = allLinks.find((l) => l.items && isActive(l, activeView));
   const activeListKey = activeLink ? listKey(activeLink) : undefined;
   useEffect(() => {
@@ -225,7 +262,8 @@ export default function AppNav({
               </Box>
             </Box>
           )}
-          {visibleGroups.map((group, gi) => (
+          {placesLoading && <NavItemsSkeleton count={7} />}
+          {!placesLoading && visibleGroups.map((group, gi) => (
             <Box key={gi}>
             {shownGroups[gi].title && (
               <Typography
@@ -239,7 +277,7 @@ export default function AppNav({
               {group.map((l) => {
                 const active = isActive(l, activeView);
                 if (l.items) {
-                  const open = Boolean(openLists[listKey(l)]);
+                  const open = isOpen(l);
                   const listId = `nav-list-${listKey(l)}`;
                   return (
                     <li key={l.key || l.view}>
@@ -248,7 +286,7 @@ export default function AppNav({
                         type="button"
                         aria-expanded={open}
                         aria-controls={listId}
-                        onClick={() => setOpenLists((prev) => ({ ...prev, [listKey(l)]: !open }))}
+                        onClick={() => toggleList(listKey(l), open)}
                         // The list holds the current page, so the word stays quiet and the place lights up.
                         sx={linkSx(false)}
                       >
@@ -297,7 +335,7 @@ export default function AppNav({
                               <NavItemsSkeleton />
                             </Box>
                           )}
-                          {l.items.length === 0 && !l.loading && l.emptyText && (
+                          {l.items.length === 0 && !l.loading && l.emptyText && !l.onAdd && (
                             <Box component="li" sx={{ py: 0.75, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, whiteSpace: 'normal' }}>
                               {l.emptyText}
                             </Box>
@@ -325,6 +363,20 @@ export default function AppNav({
                               </Box>
                             </li>
                           ))}
+                          {l.onAdd && !l.loading && (
+                            <li>
+                              <Box
+                                component="button"
+                                type="button"
+                                onClick={l.onAdd}
+                                // Set apart from the places above it: an action, not another team or project.
+                                sx={{ ...linkSx(false), mt: 0.5, minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
+                              >
+                                <Box component="span" aria-hidden sx={{ width: 10, flexShrink: 0, textAlign: 'center' }}>+</Box>
+                                {l.addLabel}
+                              </Box>
+                            </li>
+                          )}
                         </Box>
                         </Box>
                       </Box>
@@ -388,7 +440,7 @@ export default function AppNav({
                   textOverflow: 'ellipsis',
                 }}
               >
-                {workspaceName}
+                {workspaceName || '\u00a0'}
               </Box>
             </MenuButton>
             <Menu placement="top-start" sx={{ minWidth: 240, zIndex: 1400 }}>
@@ -432,7 +484,7 @@ export default function AppNav({
               color: t.colors.textPrimary,
             }}
           >
-            {workspaceName}
+            {workspaceName || '\u00a0'}
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
@@ -477,7 +529,7 @@ export default function AppNav({
                     </Typography>,
                     ...(l.items.length === 0 && l.loading
                       ? [<Box key={`l-${l.view}`} sx={{ px: 1.5 }}><NavItemsSkeleton /></Box>]
-                      : l.items.length === 0 && l.emptyText
+                      : l.items.length === 0 && l.emptyText && !l.onAdd
                       ? [<Typography key={`e-${l.view}`} sx={{ px: 1.5, pb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>{l.emptyText}</Typography>]
                       : []),
                     ...l.items.map((item) => (
@@ -496,6 +548,14 @@ export default function AppNav({
                         )}
                       </MenuItem>
                     )),
+                    ...(l.onAdd && !l.loading
+                      ? [
+                          <MenuItem key={`add-${l.view}`} onClick={l.onAdd} sx={{ minHeight: 44, gap: 1, color: t.colors.textTertiary }}>
+                            <Box component="span" aria-hidden sx={{ width: 10, textAlign: 'center' }}>+</Box>
+                            {l.addLabel}
+                          </MenuItem>,
+                        ]
+                      : []),
                   ];
                 }
                 return [
@@ -521,7 +581,7 @@ export default function AppNav({
               {userName}
             </Typography>
             <Typography sx={{ px: 1.5, pb: accessLabel ? 0 : 1, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
-              {workspaceName}
+              {workspaceName || '\u00a0'}
             </Typography>
             {accountItems}
           </Menu>
