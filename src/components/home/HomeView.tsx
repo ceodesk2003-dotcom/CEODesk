@@ -29,7 +29,7 @@ import ReviewActions from './ReviewActions';
 import { getChangesAskedNotes } from '../../lib/supabaseService';
 import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
 import { useMyTodos } from '../todos/useMyTodos';
-import { dateInTimeZone } from '../../lib/dates';
+import { dateInTimeZone, isOnLocalDate } from '../../lib/dates';
 import { useToast } from '../../contexts/ToastContext';
 
 const LIST_LIMIT = 5;
@@ -41,7 +41,7 @@ const MOOD_LABEL: Record<string, string> = { on_track: 'On track', at_risk: 'At 
  * what's planned. Every row is a real task or report you can open.
  */
 export default function HomeView({
-  issues,
+  issues: liveIssues,
   loadingIssues,
   issuesFresh,
   members,
@@ -119,16 +119,41 @@ export default function HomeView({
   const { reports, status: reportStatus, retry } = useHomeReports(workspaceId, timeZone);
   const toast = useToast();
 
+  // A decision made on a row (new date, done, approve, send back) shows at
+  // once: the saved fields cover the task until the live list has them too,
+  // so the row never waits on the live connection. Kept 15 s at most.
+  const [saved, setSaved] = useState<Record<string, Record<string, any>>>({});
+  const savedOnRow = (issueId: string, fields: Record<string, any>) => {
+    setSaved((all) => ({ ...all, [issueId]: fields }));
+    setTimeout(() => setSaved((all) => (all[issueId] === fields ? dropKey(all, issueId) : all)), 15000);
+  };
+  useEffect(() => {
+    setSaved((all) => {
+      let next = all;
+      for (const [id, fields] of Object.entries(all)) {
+        const row = liveIssues.find((i) => i.id === id);
+        if (!row || Object.entries(fields).every(([k, v]) => (row[k] ?? null) === v)) next = dropKey(next, id);
+      }
+      return next;
+    });
+  }, [liveIssues]);
+  const issues = useMemo(
+    () => (Object.keys(saved).length === 0 ? liveIssues : liveIssues.map((i) => (saved[i.id] ? { ...i, ...saved[i.id] } : i))),
+    [liveIssues, saved]
+  );
+
   // Your own to-dos due today or late lead "Today". Only you see them; the
   // briefing and search never read them. Undated ones stay on the To-do page.
+  // One you tick today stays, struck through, so you see what you got done;
+  // it leaves tomorrow.
   const { todos, status: todoStatus, toggle: toggleTodo } = useMyTodos(workspaceId, uid);
   const todayLocal = dateInTimeZone(new Date(), timeZone);
   const dueTodos = useMemo(
     () =>
       todos
-        .filter((x) => !x.done_at && x.due_date && x.due_date <= todayLocal)
+        .filter((x) => x.due_date && x.due_date <= todayLocal && (!x.done_at || isOnLocalDate(x.done_at, todayLocal, timeZone)))
         .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '') || a.created_at.localeCompare(b.created_at)),
-    [todos, todayLocal]
+    [todos, todayLocal, timeZone]
   );
   const todoDateLabel = (due: string) =>
     due === todayLocal
@@ -360,7 +385,8 @@ export default function HomeView({
     }
   };
   // While there's a step to take, the rest waits for it; empty lists don't show at all.
-  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && home.planned.length === 0 && dueTodos.length === 0;
+  const todayEmpty = dueTodos.length === 0 && home.todayTasks.length === 0 && home.planned.length === 0;
+  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && todayEmpty;
   const showLists = !setup && !setupLoading && !(guide && listsReady && listsEmpty);
   const shown = guide ? guideDone : revealed;
 
@@ -440,9 +466,16 @@ export default function HomeView({
                   projects={projects}
                   timeZone={timeZone}
                   sendsForReview={needsReviewFrom(late) && !isTaskReviewer(late, uid, capabilities, projects)}
+                  onSaved={(fields) => savedOnRow(late.id, fields)}
                 />
               ) : toReview && workspaceId ? (
-                <ReviewActions issue={toReview} workspaceId={workspaceId} user={currentUser} timeZone={timeZone} />
+                <ReviewActions
+                  issue={toReview}
+                  workspaceId={workspaceId}
+                  user={currentUser}
+                  timeZone={timeZone}
+                  onSaved={(fields) => savedOnRow(toReview.id, fields)}
+                />
               ) : undefined
             }
             onClick={() => openItem(item)}
@@ -569,23 +602,14 @@ export default function HomeView({
         {showLists && (
         <Box aria-hidden={!shown} sx={{ maxWidth: 680 }}>
           {shown && !listsReady && <Box sx={{ mt: 6 }}><RowListSkeleton rows={3} avatar={false} /></Box>}
+          {/* Your day first, for everyone: then what needs you, then the last day. */}
           <Box sx={{ ...fade(shown && listsReady, 0), display: listsReady ? 'block' : 'none' }}>
-            <Section id="home-yesterday" label={home.lastDayLabel}>
-              {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
-            </Section>
-          </Box>
-          <Box sx={{ ...fade(shown && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
-            <Section id="home-needs" label="Needs you">
-              {list(home.needs, { label: (n) => `and ${n} more waiting`, view: 'issues' }, 'Nothing needs you right now.')}
-            </Section>
-          </Box>
-          <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-today" label="Today">
               {dueTodos.slice(0, LIST_LIMIT).map((todo) => (
                 <HomeTodoRow
                   key={todo.id}
                   todo={todo}
-                  late={(todo.due_date || '') < todayLocal}
+                  late={!todo.done_at && (todo.due_date || '') < todayLocal}
                   dateLabel={todoDateLabel(todo.due_date || todayLocal)}
                   task={todo.issue_id ? issues.find((i) => i.id === todo.issue_id) : undefined}
                   onToggle={() => toggleTodo(todo).catch((e) => toast.error(e, 'Couldn’t save that.'))}
@@ -594,22 +618,35 @@ export default function HomeView({
                 />
               ))}
               {dueTodos.length > LIST_LIMIT && (
-                <TextButton onClick={() => onOpenPage('todos')} sx={{ mt: 1, mb: home.planned.length ? 1 : 0, ml: -1 }}>
+                <TextButton onClick={() => onOpenPage('todos')} sx={{ mt: 1, mb: 1, ml: -1 }}>
                   {`and ${dueTodos.length - LIST_LIMIT} more to-dos`}
                 </TextButton>
               )}
-              {home.planned.length > 0 || dueTodos.length === 0
-                ? list(
-                    home.planned,
-                    { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
-                    'Nothing planned for today.'
-                  )
-                : null}
-              {home.planned.length === 0 && dueTodos.length === 0 && (
-                <TextButton onClick={() => onOpenPage('todos')} sx={{ ml: -1 }}>
-                  Add a to-do
-                </TextButton>
+              {home.todayTasks.length > 0 && list(home.todayTasks, { label: (n) => `and ${n} more due today`, view: 'issues' }, '')}
+              {home.planned.length > 0 &&
+                list(
+                  home.planned,
+                  { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
+                  ''
+                )}
+              {todayEmpty && (
+                <>
+                  <EmptyState>Nothing planned for today.</EmptyState>
+                  <TextButton onClick={() => onOpenPage('todos')} sx={{ ml: -1 }}>
+                    Add a to-do
+                  </TextButton>
+                </>
               )}
+            </Section>
+          </Box>
+          <Box sx={{ ...fade(shown && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
+            <Section id="home-needs" label="Needs you">
+              {list(home.needs, { label: (n) => `and ${n} more waiting`, view: 'issues' }, 'Nothing needs you right now.')}
+            </Section>
+          </Box>
+          <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
+            <Section id="home-yesterday" label={home.lastDayLabel}>
+              {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
             </Section>
           </Box>
 
@@ -690,4 +727,10 @@ export default function HomeView({
       </SidePanel>
     </Box>
   );
+}
+
+/** A copy of the object without one key. */
+function dropKey<T>(all: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _gone, ...rest } = all;
+  return rest;
 }

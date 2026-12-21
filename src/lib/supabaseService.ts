@@ -1573,7 +1573,8 @@ export type InboxConversation = {
 
 /** Your conversations, newest first, with the last message and how many are new. */
 export async function getDirectInbox(workspaceId: string): Promise<InboxConversation[]> {
-  const { data, error } = await supabase.rpc('direct_inbox', { p_workspace_id: workspaceId });
+  // GET (the function only reads): the client then retries a dropped connection.
+  const { data, error } = await supabase.rpc('direct_inbox', { p_workspace_id: workspaceId }, { get: true });
   if (error) throw error;
   return (data || []).map((row: any) => ({
     id: String(row.conversation_id),

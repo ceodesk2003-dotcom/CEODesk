@@ -348,6 +348,12 @@ export default function IssueDetailDrawer({
       setReviewBusy(false);
     }
     setOptimisticStatus((prev) => (prev?.value !== value ? prev : saved ? { value, saving: false } : null));
+    // The clicked button is gone now. Give the focus back to the panel, so
+    // Escape still closes it and Tab still starts inside it.
+    requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
   };
   const doSendForReview = () =>
     currentWorkspace?.id &&

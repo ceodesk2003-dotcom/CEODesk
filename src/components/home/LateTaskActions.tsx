@@ -22,6 +22,7 @@ export default function LateTaskActions({
   projects,
   timeZone,
   sendsForReview = false,
+  onSaved,
 }: {
   issue: any;
   workspaceId: string;
@@ -31,6 +32,8 @@ export default function LateTaskActions({
   timeZone: string;
   /** The task needs a review and you can't approve it: "Done" sends it for review instead. */
   sendsForReview?: boolean;
+  /** The fields just saved, so Home can show the change before the live list has it. */
+  onSaved?: (fields: Record<string, any>) => void;
 }) {
   const toast = useToast();
   const tomorrow = localDate(timeZone, 1);
@@ -47,6 +50,7 @@ export default function LateTaskActions({
     try {
       if (sendsForReview) {
         await sendForReview({ workspaceId, issue, user });
+        onSaved?.({ status: 'in_review' });
         toast.success(`${name} sent for review.`);
         return;
       }
@@ -59,6 +63,7 @@ export default function LateTaskActions({
         projects,
         onSideError: (err, message) => toast.error(err, message),
       });
+      onSaved?.({ status: 'done' });
       toast.success(`${name} finished.`);
     } catch (err) {
       toast.error(err, 'Couldn’t change the status.');
@@ -71,6 +76,7 @@ export default function LateTaskActions({
     setBusy(true);
     try {
       await setTaskDueDate({ workspaceId, issue, to: draft, user });
+      onSaved?.({ due_date: draft });
       toast.success(`${name} moved to ${shortDate(draft)}.`);
     } catch (err) {
       toast.error(err, 'Couldn’t change the due date.');

@@ -30,6 +30,13 @@ type ToastApi = {
 const ToastContext = createContext<ToastApi | null>(null);
 
 const NETWORK_PATTERN = /failed to fetch|networkerror|load failed|network request failed/i;
+
+/** The request never reached the server: offline, asleep, or the connection dropped. */
+export function isNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const message = (err as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && NETWORK_PATTERN.test(message);
+}
 const PERMISSION_PATTERN = /row-level security|permission denied|not authorized|jwt/i;
 
 /**
@@ -40,7 +47,7 @@ export function describeError(err: unknown, fallback: string): string {
   const e = err as { message?: string; code?: string } | null;
   const message = typeof e?.message === 'string' ? e.message : '';
 
-  if ((typeof navigator !== 'undefined' && navigator.onLine === false) || NETWORK_PATTERN.test(message)) {
+  if (isNetworkError(err)) {
     return `${fallback} Couldn't reach the server. Check your connection and try again.`;
   }
   if (PERMISSION_PATTERN.test(message)) {

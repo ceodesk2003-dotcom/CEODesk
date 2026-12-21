@@ -9,7 +9,8 @@ import type { PersonalTodo } from '../../lib/supabaseService';
 /**
  * One of your own to-dos in Home's "Today": a round mark to tick it done, the
  * title (opens the To-do page), and its task if it has one. Laid out like the
- * other Home rows so the titles line up.
+ * other Home rows so the titles line up. A to-do ticked today stays for the
+ * day, filled and struck through; a second click opens it again.
  */
 export default function HomeTodoRow({
   todo,
@@ -28,6 +29,7 @@ export default function HomeTodoRow({
   onOpenList: () => void;
   onOpenTask: (task: any) => void;
 }) {
+  const done = Boolean(todo.done_at);
   return (
     <Box
       sx={{
@@ -46,16 +48,16 @@ export default function HomeTodoRow({
         component="button"
         type="button"
         role="checkbox"
-        aria-checked={false}
-        aria-label={`Mark “${todo.title}” done`}
+        aria-checked={done}
+        aria-label={done ? `Mark “${todo.title}” not done` : `Mark “${todo.title}” done`}
         onClick={onToggle}
         sx={{
           width: 14,
           height: 14,
           p: 0,
           borderRadius: '50%',
-          border: `1.5px solid ${t.colors.textTertiary}`,
-          bgcolor: 'transparent',
+          border: `1.5px solid ${done ? t.colors.done : t.colors.textTertiary}`,
+          bgcolor: done ? t.colors.done : 'transparent',
           cursor: 'pointer',
           transform: 'translateY(1px)',
           transition: 'border-color 120ms ease, background-color 120ms ease',
@@ -80,9 +82,12 @@ export default function HomeTodoRow({
             fontSize: t.typography.fontSize.body,
             letterSpacing: t.typography.tracking.body,
             lineHeight: 1.4,
-            color: t.colors.textPrimary,
+            color: done ? t.colors.textTertiary : t.colors.textPrimary,
+            textDecoration: done ? 'line-through' : 'none',
+            textDecorationColor: t.colors.textTertiary,
             overflowWrap: 'anywhere',
-            '@media (hover: hover)': { '&:hover': { textDecoration: 'underline', textDecorationColor: t.colors.textTertiary, textUnderlineOffset: 3 } },
+            transition: 'color 160ms ease',
+            '@media (hover: hover)': done ? {} : { '&:hover': { textDecoration: 'underline', textDecorationColor: t.colors.textTertiary, textUnderlineOffset: 3 } },
             '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
           }}
         >

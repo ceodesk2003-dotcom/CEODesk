@@ -76,7 +76,12 @@ export type HomeData = {
   lastDay: string;
   lastDayLabel: string;
   yesterday: HomeItem[];
+  /** What needs you, without your own tasks due today (those are in `todayTasks`). */
   needs: HomeItem[];
+  /** Your own open tasks due today, shown under "Today". */
+  todayTasks: HomeItem[];
+  /** Everything that needs you, due today included: what the briefing reads. */
+  allNeeds: HomeItem[];
   planned: HomeItem[];
   facts: HomeFacts;
 };
@@ -163,15 +168,22 @@ export function buildHome(input: Input): HomeData {
       (r.projectIds || []).some((id: string) => projectIds.includes(id))
   );
 
+  // A member's Home is their own work only: what they finished and reported,
+  // and their own plan. Leads and managers also see their teams.
+  const ownOnly = role === 'member';
+  const homeReports = ownOnly ? visibleReports.filter((r) => r.user_id === uid) : visibleReports;
+
   // --- The last working day -------------------------------------------------
   // "Yesterday", or the most recent day with activity in the last four (so a
   // Monday shows Friday rather than an empty Sunday).
   const finishedOn = (day: string) =>
-    issues.filter((i) => i.status === 'done' && i.completed_at && isOnLocalDate(i.completed_at, day, timeZone));
+    issues.filter(
+      (i) => i.status === 'done' && i.completed_at && (!ownOnly || i.assignee_id === uid) && isOnLocalDate(i.completed_at, day, timeZone)
+    );
   let lastDay = yesterday;
   for (let back = 1; back <= 4; back++) {
     const day = localDate(timeZone, -back, now);
-    if (finishedOn(day).length || visibleReports.some((r) => r.report_date === day && firstLine(r.done_summary))) {
+    if (finishedOn(day).length || homeReports.some((r) => r.report_date === day && firstLine(r.done_summary))) {
       lastDay = day;
       break;
     }
@@ -194,7 +206,7 @@ export function buildHome(input: Input): HomeData {
       side: 'Task done',
       issueId: i.id,
     })),
-    ...visibleReports
+    ...homeReports
       .filter((r) => r.report_date === lastDay && firstLine(r.done_summary))
       // A report line that just repeats a finished task's title adds nothing.
       .filter((r) => !doneTitles.has(normalize(firstLine(r.done_summary))))
@@ -346,7 +358,7 @@ export function buildHome(input: Input): HomeData {
   // Each person's most recent report before today: its "next" is today's plan.
   const planFrom = localDate(timeZone, -4, now);
   const latestBeforeToday = new Map<string, any>();
-  for (const r of visibleReports) {
+  for (const r of homeReports) {
     if (r.report_date >= today || r.report_date < planFrom || !firstLine(r.next_summary)) continue;
     const prev = latestBeforeToday.get(r.user_id);
     if (!prev || r.report_date > prev.report_date) latestBeforeToday.set(r.user_id, r);
@@ -371,7 +383,7 @@ export function buildHome(input: Input): HomeData {
     if (t) byTeam.set(t, (byTeam.get(t) || 0) + 1);
   }
   const reportersOnLastDay = new Set(
-    visibleReports.filter((r) => r.report_date === lastDay && firstLine(r.done_summary)).map((r) => r.user_id)
+    homeReports.filter((r) => r.report_date === lastDay && firstLine(r.done_summary)).map((r) => r.user_id)
   );
   const toFact = (n: HomeItem): NeedFact => ({
     kind: n.report ? 'report' : 'task',
@@ -383,12 +395,18 @@ export function buildHome(input: Input): HomeData {
   });
   const yourPlan = planned.find((p) => p.who === 'You');
 
+  // Your own work due today belongs to your day, not to what needs attention.
+  const isTodayTask = (n: HomeItem) => n.flag === 'Due today' && n.who === 'You';
+  const todayTasks = needs.filter(isTodayTask).map(({ flag, reason, ...n }) => ({ ...n, mark: 'plan' as const }));
+
   return {
     today,
     lastDay,
     lastDayLabel,
     yesterday: yesterdayItems,
-    needs,
+    needs: needs.filter((n) => !isTodayTask(n)),
+    todayTasks,
+    allNeeds: needs,
     planned,
     facts: {
       firstName: input.firstName,
@@ -510,7 +528,7 @@ export function briefingInput(home: HomeData): { facts: BriefingInput; sources: 
     .slice(0, 2)
     .map((i) => ({ id: ref(i), who: i.who || 'Someone', what: clip(i.title, 80) }));
 
-  const needTop = home.needs.slice(0, 2).map((n) => ({
+  const needTop = home.allNeeds.slice(0, 2).map((n) => ({
     id: ref(n),
     why: categoryOf(n),
     kind: (n.report ? 'report' : 'task') as 'task' | 'report',
@@ -518,7 +536,7 @@ export function briefingInput(home: HomeData): { facts: BriefingInput; sources: 
     who: n.who === 'No owner' ? null : n.who,
   }));
   const more: Record<string, number> = {};
-  for (const n of home.needs.slice(2)) {
+  for (const n of home.allNeeds.slice(2)) {
     const key = `${n.who === 'You' ? 'yours ' : ''}${n.report ? 'report ' : ''}${categoryOf(n)}`;
     more[key] = (more[key] || 0) + 1;
   }
