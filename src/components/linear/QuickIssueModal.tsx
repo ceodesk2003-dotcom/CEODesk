@@ -2,7 +2,7 @@
 
 import { PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect } from 'react';
-import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button, ListDivider } from '@mui/joy';
+import { Modal, ModalDialog, Box, Typography, Input, Textarea, Select, Option, Button, ListDivider, Checkbox } from '@mui/joy';
 import ConfirmDialog from '../ConfirmDialog';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { personLabels } from '../../lib/people';
 import { useToast } from '../../contexts/ToastContext';
 import { useTaskPlacement } from './useTaskPlacement';
+import { isMenuEscape } from '../ui/menuEscape';
 
 const FIELD_ORDER = ['Assign to', 'Due', 'Team', 'Project'];
 
@@ -79,6 +80,8 @@ export default function QuickIssueModal({
   const [priority, setPriority] = useState<string>('medium');
   const [severity, setSeverity] = useState<string>('high');
   const [dueDate, setDueDate] = useState('');
+  // You check the work before it counts as finished (only when you give it to someone else).
+  const [needsReview, setNeedsReview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // Pressed create with a required field empty: those fields are marked.
   const [tried, setTried] = useState(false);
@@ -98,6 +101,7 @@ export default function QuickIssueModal({
       setPriority(defaultType === 'bug' ? 'high' : 'medium');
       setSeverity('high');
       setDueDate('');
+      setNeedsReview(false);
       setJoinAsk(null);
       setJoinConfirmed(null);
       setTried(false);
@@ -134,6 +138,7 @@ export default function QuickIssueModal({
         assigneeId: assigneeId || null,
         reporterId: currentUser?.uid || currentUser?.id || null,
         dueDate: dueDate || null,
+        needsReview: needsReview && Boolean(assigneeId) && assigneeId !== (currentUser?.uid || currentUser?.id),
       });
       if (assigneeId && created?.id) {
         const actorName = currentUser?.name || currentUser?.email || 'Someone';
@@ -201,7 +206,7 @@ export default function QuickIssueModal({
 
   return (
     <>
-    <Modal open={open} onClose={() => !submitting && onClose()}>
+    <Modal open={open} onClose={(event, reason) => !isMenuEscape(event, reason) && !submitting && onClose()}>
       <ModalDialog
         aria-labelledby="quick-issue-heading"
         sx={{ width: 600, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0, overflowY: 'auto' }}
@@ -383,6 +388,19 @@ export default function QuickIssueModal({
                 <Option key={p.id} value={p.id}>{p.label}</Option>
               ))}
             </Select>
+
+            {assigneeId && assigneeId !== (currentUser?.uid || currentUser?.id) && (
+              <>
+                <Typography component="span" sx={labelSx}>Review</Typography>
+                <Checkbox
+                  size="sm"
+                  label="I check it before it’s finished"
+                  checked={needsReview}
+                  onChange={(e) => setNeedsReview(e.target.checked)}
+                  sx={{ alignSelf: 'center', color: t.colors.textSecondary, fontSize: t.typography.fontSize.small }}
+                />
+              </>
+            )}
 
             {issueType === 'bug' && (
               <>

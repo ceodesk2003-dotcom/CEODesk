@@ -11,6 +11,9 @@ import {
 import { linearTokens } from '../../theme/linearTheme';
 import { PersonAvatar } from '../ui/People';
 import { openDocument, type LinkedDoc } from '../../lib/linkedDocs';
+import { openInboxWith } from '../../lib/inboxEvents';
+import { useAuth } from '../../contexts/AuthContext';
+import TextButton from '../ui/TextButton';
 
 /** Docs ride along with people under "@"; this marks which suggestions are docs. */
 type DocSuggestion = LinkedDoc & { __doc: true };
@@ -517,6 +520,8 @@ export function MentionDetailModal({
   departments: any[];
   onClose: () => void;
 }) {
+  const { currentUser } = useAuth();
+  const myUid = currentUser?.uid || currentUser?.id || null;
   if (!detail) return null;
 
   const t = linearTokens;
@@ -559,6 +564,17 @@ export function MentionDetailModal({
                   ['Email', m.email || 'No email'],
                   ['Teams', teamNames],
                 ])}
+                {m.uid && m.uid !== myUid && (
+                  <TextButton
+                    onClick={() => {
+                      onClose();
+                      openInboxWith(m.uid);
+                    }}
+                    sx={{ mt: 3, ml: -1 }}
+                  >
+                    {`Message ${String(m.name || m.email || '').split(/\s+/)[0] || 'them'}`}
+                  </TextButton>
+                )}
               </Box>
             );
           })()

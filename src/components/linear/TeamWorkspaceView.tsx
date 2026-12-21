@@ -167,7 +167,7 @@ export default function TeamWorkspaceView({
         actorId: currentUser?.uid || currentUser?.id || null,
         type: 'team_added',
         title: `${actorName} added you to team ${department.name}`,
-        body: `You can now access ${department.name}'s projects, tasks, and channel.`,
+        body: `You can now use ${department.name}'s channel and shared docs.`,
         targetView: 'teamview',
         targetId: department.id,
       }).catch(console.error);

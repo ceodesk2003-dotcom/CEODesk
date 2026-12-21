@@ -39,7 +39,9 @@ export type NeedCategory =
   | 'overdue'
   | 'due_today'
   | 'urgent'
-  | 'urgent_no_owner';
+  | 'urgent_no_owner'
+  | 'review'
+  | 'changes_asked';
 
 export type NeedFact = {
   kind: 'task' | 'report';
@@ -93,6 +95,8 @@ type Input = {
   ledTeamIds: string[];
   /** Projects the person is on or leads (or that belong to a team they lead). */
   projectIds?: string[];
+  /** What the reviewer asked to change, per task (its latest "Changes asked: …" comment). */
+  reviewNotes?: Record<string, string>;
   now?: Date;
 };
 
@@ -210,6 +214,8 @@ export function buildHome(input: Input): HomeData {
   const needsScope = (i: any) => {
     if (role === 'manager') return true;
     if (i.assignee_id === uid) return true;
+    // Work you gave someone, waiting for your review.
+    if (i.reporter_id === uid && i.needs_review && i.status === 'in_review') return true;
     const dept = i.department_id || i.departmentId;
     return role === 'lead' && Boolean(dept) && ledTeamIds.includes(dept);
   };
@@ -225,10 +231,24 @@ export function buildHome(input: Input): HomeData {
     const severeBug = i.issue_type === 'bug' && (i.severity === 'critical' || i.severity === 'high');
     const urgentNoOwner = i.priority === 'urgent' && !i.assignee_id;
 
+    // Review (migration 62): the work waits for the person who gave it, or
+    // came back to its owner with changes to make.
+    const reviewed = Boolean(i.needs_review && i.assignee_id && i.assignee_id !== i.reporter_id);
+    const waitsForMyReview = reviewed && i.status === 'in_review' && i.reporter_id === uid;
+    const changesAsked = reviewed && mine && Boolean(i.changes_asked_at) && i.status !== 'in_review';
+
     let rank = -1;
     let flag: string | undefined;
     let reason = '';
-    if (mine && (blocked || overdue || dueToday || i.priority === 'urgent' || (severeBug && i.severity === 'critical'))) {
+    let note: string | undefined;
+    if (waitsForMyReview) {
+      rank = 0;
+      [flag, reason] = ['Waiting for your review', 'waiting for your review'];
+    } else if (changesAsked && !blocked) {
+      rank = 0;
+      [flag, reason] = ['Changes asked', 'sent back with changes to make'];
+      note = input.reviewNotes?.[i.id] || undefined;
+    } else if (mine && (blocked || overdue || dueToday || i.priority === 'urgent' || (severeBug && i.severity === 'critical'))) {
       rank = 0;
       [flag, reason] = blocked
         ? ['Blocked', 'blocked']
@@ -263,7 +283,8 @@ export function buildHome(input: Input): HomeData {
       team: issueTeam(i),
       flag,
       reason,
-      side: mine ? (overdue ? 'Overdue' : dueToday ? 'Due today' : 'Yours') : !i.assignee_id ? 'No owner' : overdue ? 'Overdue' : dueToday ? 'Due today' : undefined,
+      ...(note ? { note } : {}),
+      side: waitsForMyReview ? 'To review' : mine ? (overdue ? 'Overdue' : dueToday ? 'Due today' : 'Yours') : !i.assignee_id ? 'No owner' : overdue ? 'Overdue' : dueToday ? 'Due today' : undefined,
       issueId: i.id,
       rank,
       due: due || '9999-12-31',
@@ -407,6 +428,10 @@ function categoryOf(n: HomeItem): NeedCategory {
       return 'overdue';
     case 'Due today':
       return 'due_today';
+    case 'Waiting for your review':
+      return 'review';
+    case 'Changes asked':
+      return 'changes_asked';
     default:
       return n.who === 'No owner' ? 'urgent_no_owner' : 'urgent';
   }

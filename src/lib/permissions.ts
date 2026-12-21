@@ -74,9 +74,53 @@ const ROLE_CAPABILITIES: Record<WorkspaceRole, RoleCapabilities> = {
  * is finished. A task with no owner: the person who created it. The database
  * enforces the same rule (migration 42, guard_issue_update).
  */
-export function canChangeIssueStatus(issue: any, uid: string | null | undefined): boolean {
+/**
+ * Who may change a task (status, owner, team, project, date, description):
+ * the CEO and admins, its owner, its creator, the lead of its team and the
+ * lead of its project. The same rule as the database (migration 58) and
+ * docs/ontology.md, part 5. Everyone else who can see the task may comment.
+ */
+/**
+ * Who may approve a task that needs a review, or send it back (migration 62):
+ * the creator, the lead of its team, the lead of its project, the CEO and
+ * admins. Never the owner, unless they gave the task to themself.
+ */
+export function isTaskReviewer(
+  issue: any,
+  uid: string | null | undefined,
+  access: { isManager?: boolean; leadDepartmentIds?: string[] } | null | undefined,
+  projects: any[] = []
+): boolean {
   if (!issue || !uid) return false;
-  return uid === (issue.assignee_id || issue.reporter_id || null);
+  const creator = issue.reporter_id || issue.created_by;
+  if (uid === issue.assignee_id && issue.assignee_id !== creator) return false;
+  if (uid === creator || access?.isManager) return true;
+  const teamId = issue.department_id || issue.departmentId;
+  if (teamId && (access?.leadDepartmentIds || []).includes(teamId)) return true;
+  const projectId = issue.project_id || issue.projectId;
+  return Boolean(projectId && projects.some((p: any) => p.id === projectId && p.lead_id === uid));
+}
+
+/** The task waits for a reviewer before it can count as finished. */
+export function needsReviewFrom(issue: any): boolean {
+  if (!issue?.needs_review) return false;
+  const creator = issue.reporter_id || issue.created_by;
+  return Boolean(issue.assignee_id && issue.assignee_id !== creator);
+}
+
+export function canChangeTask(
+  issue: any,
+  uid: string | null | undefined,
+  access: { isManager?: boolean; leadDepartmentIds?: string[] } | null | undefined,
+  projects: any[] = []
+): boolean {
+  if (!issue || !uid) return false;
+  if (access?.isManager) return true;
+  if (uid === issue.assignee_id || uid === (issue.reporter_id || issue.created_by)) return true;
+  const teamId = issue.department_id || issue.departmentId;
+  if (teamId && (access?.leadDepartmentIds || []).includes(teamId)) return true;
+  const projectId = issue.project_id || issue.projectId;
+  return Boolean(projectId && projects.some((p: any) => p.id === projectId && p.lead_id === uid));
 }
 
 export function getMasterAdminId(workspace: any): string | null {

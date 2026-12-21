@@ -24,6 +24,10 @@ import { askSuggestionsFor } from '../../lib/home/askSuggestions';
 import { useHomeReports } from './useHomeReports';
 import { useDailyBriefing } from './useDailyBriefing';
 import HomeTodoRow from './HomeTodoRow';
+import LateTaskActions from './LateTaskActions';
+import ReviewActions from './ReviewActions';
+import { getChangesAskedNotes } from '../../lib/supabaseService';
+import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
 import { useMyTodos } from '../todos/useMyTodos';
 import { dateInTimeZone } from '../../lib/dates';
 import { useToast } from '../../contexts/ToastContext';
@@ -108,7 +112,7 @@ export default function HomeView({
   /** Opens a task, person, team, project, message, report, doc, or GodsEye with a question. */
   onOpenTarget: (target: SearchTarget) => void;
 }) {
-  const { currentWorkspace, currentUser, timeZone } = useAuth();
+  const { currentWorkspace, currentUser, timeZone, capabilities } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
   const firstName = String(currentUser?.firstname || currentUser?.name || '').trim().split(/\s+/)[0] || 'there';
   const workspaceId = currentWorkspace?.id;
@@ -175,6 +179,36 @@ export default function HomeView({
     submitRef.current?.();
   }, [waiting, result]);
 
+  // What reviewers asked to change on your tasks that came back: shown under their rows.
+  const sentBackIds = useMemo(
+    () =>
+      issues
+        .filter((i: any) => i.assignee_id === uid && i.needs_review && i.changes_asked_at && i.status !== 'in_review')
+        .map((i: any) => `${i.id}:${i.changes_asked_at}`)
+        .sort()
+        .join(','),
+    [issues, uid]
+  );
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const ids = sentBackIds ? sentBackIds.split(',').map((k) => k.split(':')[0]) : [];
+    if (ids.length === 0) {
+      setReviewNotes({});
+      return;
+    }
+    let stopped = false;
+    // The comment is saved just after the status: look again shortly after a send-back.
+    const timer = setTimeout(() => {
+      getChangesAskedNotes(ids)
+        .then((notes) => !stopped && setReviewNotes(notes))
+        .catch(console.error);
+    }, 600);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [sentBackIds]);
+
   const home = useMemo(
     () =>
       buildHome({
@@ -189,8 +223,9 @@ export default function HomeView({
         teamIds,
         ledTeamIds,
         projectIds: projects.map((p: any) => p.id),
+        reviewNotes,
       }),
-    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds, projects]
+    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds, projects, reviewNotes]
   );
 
   // --- Briefing: written overnight by the daily-briefings job ---------------
@@ -358,14 +393,30 @@ export default function HomeView({
     transition: animateBriefing ? `opacity 600ms ease ${delay}ms, transform 600ms ease ${delay}ms` : 'none',
   });
 
+  // A late task of yours gets its two decisions on the row: a new date, or done.
+  const lateTask = (item: HomeItem) => {
+    if (item.flag !== 'Overdue' || !item.issueId || !workspaceId) return null;
+    const issue = issues.find((i) => i.id === item.issueId);
+    return issue && canChangeTask(issue, uid, capabilities, projects) ? issue : null;
+  };
+  // Work waiting for your review gets its two decisions: approve, or send back.
+  const reviewTask = (item: HomeItem) => {
+    if (item.flag !== 'Waiting for your review' || !item.issueId || !workspaceId) return null;
+    const issue = issues.find((i) => i.id === item.issueId);
+    return issue && isTaskReviewer(issue, uid, capabilities, projects) ? issue : null;
+  };
+
   const list = (items: HomeItem[], more: { label: (n: number) => string; view: 'issues' | 'eod' }, empty: string) =>
     items.length === 0 ? (
       <EmptyState>{empty}</EmptyState>
     ) : (
       <>
-        {items.slice(0, LIST_LIMIT).map((item) => (
-          <Row
-            key={item.key}
+        {items.slice(0, LIST_LIMIT).map((item) => {
+          const late = lateTask(item);
+          const toReview = late ? null : reviewTask(item);
+          return (
+            <Row
+              key={item.key}
             mark={item.mark}
             title={item.title}
             meta={[
@@ -379,9 +430,25 @@ export default function HomeView({
               item.note ? `“${item.note}”` : null,
             ]}
             side={item.side}
+            actions={
+              late && workspaceId ? (
+                <LateTaskActions
+                  issue={late}
+                  workspaceId={workspaceId}
+                  user={currentUser}
+                  members={members}
+                  projects={projects}
+                  timeZone={timeZone}
+                  sendsForReview={needsReviewFrom(late) && !isTaskReviewer(late, uid, capabilities, projects)}
+                />
+              ) : toReview && workspaceId ? (
+                <ReviewActions issue={toReview} workspaceId={workspaceId} user={currentUser} timeZone={timeZone} />
+              ) : undefined
+            }
             onClick={() => openItem(item)}
           />
-        ))}
+          );
+        })}
         {items.length > LIST_LIMIT && (
           <TextButton onClick={() => onOpenView(more.view)} sx={{ mt: 1, ml: -1 }}>
             {more.label(items.length - LIST_LIMIT)}

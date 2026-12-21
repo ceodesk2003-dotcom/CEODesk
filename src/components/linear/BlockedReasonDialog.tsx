@@ -36,8 +36,9 @@ export async function saveBlockedReason(params: {
 
 /**
  * Asks once, when a task is marked Blocked: "What's blocking it?". The answer
- * is optional. It is saved as a comment on the task, so the people on the task,
- * the daily report and GodsEye see the same reason. Escape cancels the change.
+ * is required: the leads who are told need it to help. It is saved as a
+ * comment on the task, so the people on the task, the daily report and
+ * GodsEye see the same reason. Escape cancels the change.
  */
 export default function BlockedReasonDialog({
   open,
@@ -48,15 +49,21 @@ export default function BlockedReasonDialog({
   open: boolean;
   /** "CEO-3 Verify the reset email" */
   taskLabel: string;
-  /** reason is '' when it was left empty. */
+  /** Called only with a reason. */
   onBlock: (reason: string) => void;
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState('');
+  const [tried, setTried] = useState(false);
   const titleId = React.useId();
+  const errorId = React.useId();
   useEffect(() => {
-    if (open) setReason('');
+    if (open) {
+      setReason('');
+      setTried(false);
+    }
   }, [open]);
+  const missing = tried && !reason.trim();
 
   return (
     <Modal open={open} onClose={onCancel}>
@@ -75,6 +82,10 @@ export default function BlockedReasonDialog({
           component="form"
           onSubmit={(e: React.FormEvent) => {
             e.preventDefault();
+            if (!reason.trim()) {
+              setTried(true);
+              return;
+            }
             onBlock(reason.trim());
           }}
         >
@@ -83,11 +94,18 @@ export default function BlockedReasonDialog({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="For example: waiting for access to the staging inbox"
-            sx={{ ...quietFieldSx, mt: 2.5 }}
+            slotProps={{ input: { 'aria-required': true, 'aria-invalid': missing, 'aria-describedby': missing ? errorId : undefined } }}
+            sx={{ ...quietFieldSx, mt: 2.5, ...(missing ? { boxShadow: `inset 0 -1px 0 ${t.colors.risk}` } : {}) }}
           />
-          <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-            Everyone on the task sees it, and it goes into your daily report.
-          </Typography>
+          {missing ? (
+            <Typography id={errorId} role="alert" sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.risk }}>
+              Write what’s blocking it.
+            </Typography>
+          ) : (
+            <Typography sx={{ mt: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+              Your team lead is told. Everyone on the task sees it, and it goes into your daily report.
+            </Typography>
+          )}
           <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1 }}>
             <TextButton onClick={onCancel}>Cancel</TextButton>
             <Button size="sm" type="submit" sx={{ ...primaryButtonSx, minHeight: 34, px: 2 }}>

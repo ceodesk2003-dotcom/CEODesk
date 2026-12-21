@@ -72,6 +72,7 @@ const INCLUDED = [
   'Your Google Drive documents, organised by team',
   'Ask questions about your company’s work and get answers, with links to where they came from',
   'Each person sees what their role needs, from the CEO to the newest hire',
+  'We handle the mess of details behind the scenes so your team sees what matters and can act',
 ];
 
 /** True once the element has scrolled into view (and stays true). */
@@ -288,53 +289,191 @@ function BenefitVisual({ index }: { index: number }) {
   );
 }
 
+type DemoMode = 'morning' | 'blocked' | 'priya' | 'reports';
+
+const DEMO_CHIPS: { id: DemoMode; label: string }[] = [
+  { id: 'morning', label: 'Morning view' },
+  { id: 'blocked', label: 'blocked payments' },
+  { id: 'priya', label: 'Priya' },
+  { id: 'reports', label: 'reports yesterday' },
+];
+
 function HomePreview() {
+  const [mode, setMode] = useState<DemoMode>('morning');
+  const [unblocked, setUnblocked] = useState(false);
+
   return (
-    <figure className={styles.screen} aria-label="Example of the CEODesk morning page">
-      <p className={styles.sGreeting}>Hi Ravi,</p>
-      <p className={styles.sBriefing}>
-        Six tasks were closed yesterday and four people shared updates. Two things need you, most urgently{' '}
-        <span className={styles.bright}>Priya</span>, who is <span className={styles.risk}>blocked</span> on the
-        payments release.
-      </p>
-
-      <p className={styles.sLabel}>Needs you</p>
-      <div className={styles.sRow}>
-        <span className={`${styles.sMark} ${styles.markRisk}`} />
-        <span>
-          Payments release
-          <span className={styles.sMeta}>
-            Priya Shah <span className={styles.risk}>Blocked</span>
-          </span>
-        </span>
-      </div>
-      <div className={styles.sRow}>
-        <span className={`${styles.sMark} ${styles.markRisk}`} />
-        <span>
-          Checkout fails on saved cards
-          <span className={styles.sMeta}>
-            Arjun Mehta <span>Due today</span>
-          </span>
-        </span>
+    <figure className={styles.screen} aria-label="Interactive example of the CEODesk morning page">
+      <div className={styles.demoChips} role="tablist" aria-label="Try a view">
+        {DEMO_CHIPS.map((c) => {
+          const active = mode === c.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`${styles.demoChip} ${active ? styles.demoChipActive : ''}`}
+              onClick={() => setMode(c.id)}
+            >
+              {c.label}
+            </button>
+          );
+        })}
       </div>
 
-      <p className={styles.sLabel}>Yesterday</p>
-      <div className={styles.sRow}>
-        <span className={`${styles.sMark} ${styles.markDone}`} />
-        <span>
-          Invoice export shipped
-          <span className={styles.sMeta}>Meera Iyer</span>
-        </span>
-      </div>
+      {mode === 'morning' && (
+        <div className={styles.demoPane}>
+          <p className={styles.sGreeting}>Hi Ravi,</p>
+          <p className={styles.sBriefing}>
+            Six tasks were closed yesterday and four people shared updates. Two things need you, most urgently{' '}
+            <span className={styles.bright}>Priya</span>, who is{' '}
+            <span className={unblocked ? styles.bright : styles.risk}>{unblocked ? 'back in progress' : 'blocked'}</span>{' '}
+            on the payments release.
+          </p>
 
-      <p className={styles.sLabel}>Today</p>
-      <div className={styles.sRow}>
-        <span className={`${styles.sMark} ${styles.markPlan}`} />
-        <span>
-          Finish the refunds screen
-          <span className={styles.sMeta}>Kabir Rao</span>
-        </span>
-      </div>
+          <p className={styles.sLabel}>Needs you</p>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${unblocked ? styles.markDone : styles.markRisk}`} />
+            <span>
+              Payments release
+              <span className={styles.sMeta}>
+                Priya Shah{' '}
+                <span className={unblocked ? undefined : styles.risk}>{unblocked ? 'Unblocked' : 'Blocked'}</span>
+              </span>
+            </span>
+          </div>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markRisk}`} />
+            <span>
+              Checkout fails on saved cards
+              <span className={styles.sMeta}>
+                Arjun Mehta <span>Due today</span>
+              </span>
+            </span>
+          </div>
+
+          <p className={styles.sLabel}>Yesterday</p>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markDone}`} />
+            <span>
+              Invoice export shipped
+              <span className={styles.sMeta}>Meera Iyer</span>
+            </span>
+          </div>
+
+          <p className={styles.sLabel}>Today</p>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markPlan}`} />
+            <span>
+              Finish the refunds screen
+              <span className={styles.sMeta}>Kabir Rao</span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {mode === 'blocked' && (
+        <div className={styles.demoPane}>
+          <p className={styles.sContext}>Showing: Blocked tasks · Payments</p>
+          <div className={styles.sActionRow}>
+            <div className={styles.sRow}>
+              <span className={`${styles.sMark} ${unblocked ? styles.markDone : styles.markRisk}`} />
+              <span>
+                Payments release
+                <span className={styles.sMeta}>
+                  Priya Shah
+                  <span>{unblocked ? 'Status updated · Lead notified' : 'Waiting on bank approval'}</span>
+                </span>
+              </span>
+            </div>
+            <button
+              type="button"
+              className={`${styles.sActionBtn} ${unblocked ? styles.sActionDone : ''}`}
+              onClick={() => setUnblocked((v) => !v)}
+            >
+              {unblocked ? 'Unblocked' : 'Mark unblocked'}
+            </button>
+          </div>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markRisk}`} />
+            <span>
+              Webhook retry timeout
+              <span className={styles.sMeta}>
+                Arjun Mehta <span className={styles.risk}>Blocked since yesterday</span>
+              </span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {mode === 'priya' && (
+        <div className={styles.demoPane}>
+          <p className={styles.sContext}>Showing: Person · Priya Shah</p>
+          <p className={styles.sGreeting} style={{ fontSize: 28 }}>
+            Priya Shah
+          </p>
+          <p className={styles.sBriefing}>
+            Lead, Payments team. {unblocked ? 'Zero blockers right now.' : '1 blocked task waiting on bank approval.'}
+          </p>
+          <p className={styles.sLabel}>Active tasks</p>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${unblocked ? styles.markDone : styles.markRisk}`} />
+            <span>
+              Payments release
+              <span className={styles.sMeta}>
+                <span style={{ marginLeft: 0 }} className={unblocked ? undefined : styles.risk}>
+                  {unblocked ? 'In progress' : 'Blocked'}
+                </span>
+              </span>
+            </span>
+          </div>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markPlan}`} />
+            <span>
+              Reconciliation export check
+              <span className={styles.sMeta}>
+                <span style={{ marginLeft: 0 }}>Due tomorrow</span>
+              </span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {mode === 'reports' && (
+        <div className={styles.demoPane}>
+          <p className={styles.sContext}>Showing: Daily updates · Yesterday</p>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${unblocked ? styles.markDone : styles.markRisk}`} />
+            <span>
+              Priya Shah — {unblocked ? 'On track' : 'Blocked'}
+              <span className={styles.sMeta}>
+                <span style={{ marginLeft: 0 }}>
+                  {unblocked ? 'Approval received; resuming release.' : 'Waiting on bank approval for payments release.'}
+                </span>
+              </span>
+            </span>
+          </div>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markDone}`} />
+            <span>
+              Meera Iyer — On track
+              <span className={styles.sMeta}>
+                <span style={{ marginLeft: 0 }}>Shipped invoice export. Starting refunds QA tomorrow.</span>
+              </span>
+            </span>
+          </div>
+          <div className={styles.sRow}>
+            <span className={`${styles.sMark} ${styles.markDone}`} />
+            <span>
+              Kabir Rao — On track
+              <span className={styles.sMeta}>
+                <span style={{ marginLeft: 0 }}>Refunds screen ready for review.</span>
+              </span>
+            </span>
+          </div>
+        </div>
+      )}
     </figure>
   );
 }
@@ -361,8 +500,8 @@ export default function Landing() {
         <header>
           <h1 className={styles.headline}>Your team loses a day every week waiting on answers.</h1>
           <p className={styles.lede}>
-            Who’s on this? Is it done? Where’s the file? Every question stops two people: the one asking and the one who
-            knows.
+            Who’s on this? Is it done? What’s blocked? CEODesk connects the dots so the right person sees what matters
+            and acts — without asking anyone.
           </p>
           <Pings />
         </header>
@@ -411,8 +550,8 @@ export default function Landing() {
             CEODesk is the operating system for your company.
           </h2>
           <p className={styles.story}>
-            Between a plan and the work sit a hundred small delays. CEODesk clears them out of the way, so plans turn into
-            work, not into more meetings.
+            CEODesk connects the dots across your people, tasks, reports, and docs — turning scattered updates into
+            clear context so the right person can decide and move forward.
           </p>
           <Days withCeodesk />
 
@@ -454,7 +593,8 @@ export default function Landing() {
             Keep work moving.
           </h2>
           <p className={styles.story}>
-            Your team didn’t join to send reminders. They joined to build something.{' '}
+            <span className={styles.bright}>Clear context. Faster decisions. No chasing.</span> Your team didn’t join
+            to send reminders. They joined to build something.{' '}
             <span className={styles.bright}>They deserve a product as good as they are.</span>
           </p>
         </section>

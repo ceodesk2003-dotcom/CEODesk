@@ -8,6 +8,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { PersonAvatar, PersonChip } from '../ui/People';
 import TextButton from '../ui/TextButton';
+import { isMenuEscape } from '../ui/menuEscape';
 
 /**
  * The "New project" window. One copy, opened from the Projects page, the top
@@ -40,6 +41,11 @@ export default function NewProjectDialog({
   const [newLeadId, setNewLeadId] = useState('');
   const [newMemberIds, setNewMemberIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
+  // Every project belongs to one team, so a team lead follows it (ontology, part 1).
+  const [triedNoTeam, setTriedNoTeam] = useState(false);
+  useEffect(() => {
+    if (!open) setTriedNoTeam(false);
+  }, [open]);
   const myUid: string = currentUser?.uid || '';
   // The lead follows the chosen team's lead until you pick one yourself.
   const leadPicked = useRef(false);
@@ -112,6 +118,10 @@ export default function NewProjectDialog({
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !currentWorkspace?.id || creating) return;
+    if (!initialDepartmentId && !newDeptId) {
+      setTriedNoTeam(true);
+      return;
+    }
     setCreating(true);
     try {
       const effectiveLeadId = newLeadId || currentUser?.uid || null;
@@ -120,7 +130,7 @@ export default function NewProjectDialog({
       );
       const created = await createProject({
         workspaceId: currentWorkspace.id,
-        departmentId: initialDepartmentId || newDeptId || null,
+        departmentId: initialDepartmentId || newDeptId,
         name: newName.trim(),
         description: newDesc.trim(),
         leadId: effectiveLeadId,
@@ -149,7 +159,14 @@ export default function NewProjectDialog({
   };
 
   return (
-    <Modal open={open} onClose={() => !creating && onClose()}>
+    <Modal
+      open={open}
+      onClose={(event, reason) => {
+        // Escape on an open menu (Team, Lead, People) closes only that menu.
+        if (isMenuEscape(event, reason)) return;
+        if (!creating) onClose();
+      }}
+    >
       <ModalDialog aria-labelledby="new-project-title" sx={{ width: 560, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0, overflowY: 'auto' }}>
         <form onSubmit={handleCreateProject}>
           <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2 }}>
@@ -203,12 +220,25 @@ export default function NewProjectDialog({
             {!initialDepartmentId && (
               <>
                 <Typography component="span" sx={labelSx}>Team</Typography>
-                <Select variant="plain" size="sm" aria-label="Team" placeholder="Choose a team" value={newDeptId || null} onChange={(_, val) => setNewDeptId((val as string) || '')} sx={{ ...quietFieldSx, ml: 0 }}>
-                  {capabilities?.isManager && <Option value="">No team</Option>}
+                <Select
+                  variant="plain"
+                  size="sm"
+                  aria-label="Team"
+                  placeholder="Choose a team"
+                  value={newDeptId || null}
+                  onChange={(_, val) => setNewDeptId((val as string) || '')}
+                  slotProps={{ button: { 'aria-required': true, 'aria-invalid': triedNoTeam && !newDeptId } }}
+                  sx={{ ...quietFieldSx, ml: 0, ...(triedNoTeam && !newDeptId ? { color: t.colors.risk, boxShadow: `inset 0 -1px 0 ${t.colors.risk}` } : {}) }}
+                >
                   {creatableDepartments.map((d) => (
                     <Option key={d.id} value={d.id}>{d.name}</Option>
                   ))}
                 </Select>
+                {triedNoTeam && !newDeptId && (
+                  <Typography role="alert" sx={{ gridColumn: 2, mt: 0.5, fontSize: t.typography.fontSize.small, color: t.colors.risk }}>
+                    Choose a team.
+                  </Typography>
+                )}
               </>
             )}
             <Typography component="span" sx={labelSx}>Lead</Typography>

@@ -496,9 +496,34 @@ export async function getDepartments(workspaceId) {
 // ==============================================================================
 // A channel is a team ({ departmentId }), a project ({ projectId }) or the
 // whole company ({ company: true }: no team and no project on the message).
+// A private conversation between two people is { conversationId }: its
+// messages live in direct_messages, which only those two can read (migration 61).
 const isCompanyTarget = (channelTarget: any) => typeof channelTarget === 'object' && Boolean(channelTarget?.company);
+const conversationOf = (channelTarget: any): string | null =>
+  typeof channelTarget === 'object' && channelTarget?.conversationId ? String(channelTarget.conversationId) : null;
+/** The table a channel's messages are in. */
+export const messageTableOf = (channelTarget: any) => (conversationOf(channelTarget) ? 'direct_messages' : 'chat_messages');
 
 export async function addChatMessage(workspaceId, channelTarget, dateKey, message) {
+  const conversationId = conversationOf(channelTarget);
+  if (conversationId) {
+    // The database fills the workspace, the sender's name and title.
+    const { data, error } = await supabase
+      .from('direct_messages')
+      .insert({
+        conversation_id: conversationId,
+        sender_id: message.message_by_uid || null,
+        sender_name: message.message_by || 'Member',
+        message: message.message,
+        date_key: dateKey || getTodayDateKey(),
+        ...(message.reply_to_id ? { reply_to_id: message.reply_to_id } : {}),
+      })
+      .select('id')
+      .single();
+    if (error) throw error;
+    return String(data.id);
+  }
+
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const departmentId = isCompanyTarget(channelTarget)
     ? null
@@ -574,13 +599,15 @@ export async function getChatMessages(
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const departmentId = typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget;
 
+  const conversationId = conversationOf(channelTarget);
   const base = (ascending: boolean) => {
     const query = supabase
-      .from('chat_messages')
+      .from(messageTableOf(channelTarget))
       .select('*')
       .eq('workspace_id', workspaceId)
       .order('created_at', { ascending })
       .order('id', { ascending });
+    if (conversationId) return query.eq('conversation_id', conversationId);
     if (isCompanyTarget(channelTarget)) return query.is('department_id', null).is('project_id', null);
     return isProject
       ? query.eq('project_id', channelTarget.projectId)
@@ -627,10 +654,12 @@ export function subscribeToChannelChat(
   const isProject = typeof channelTarget === 'object' && channelTarget?.projectId;
   const targetId = isProject ? channelTarget.projectId : (typeof channelTarget === 'object' ? channelTarget?.departmentId : channelTarget);
   const company = isCompanyTarget(channelTarget);
+  const conversationId = conversationOf(channelTarget);
+  const table = messageTableOf(channelTarget);
   // Live filters can't say "no team and no project", so the company channel
   // listens to the workspace and keeps only messages with neither.
-  const filterCol = company ? 'workspace_id' : isProject ? 'project_id' : 'department_id';
-  const filterId = company ? workspaceId : targetId;
+  const filterCol = conversationId ? 'conversation_id' : company ? 'workspace_id' : isProject ? 'project_id' : 'department_id';
+  const filterId = conversationId || (company ? workspaceId : targetId);
   const isHere = (row: any) => !company || (!row?.department_id && !row?.project_id);
 
   const knownIds = new Set<string>();
@@ -652,7 +681,7 @@ export function subscribeToChannelChat(
     .on('postgres_changes', {
       event: 'INSERT',
       schema: 'public',
-      table: 'chat_messages',
+      table,
       filter: `${filterCol}=eq.${filterId}`,
     }, (payload: any) => {
       if (isHere(payload?.new)) fetchAll();
@@ -660,13 +689,13 @@ export function subscribeToChannelChat(
     .on('postgres_changes', {
       event: 'UPDATE',
       schema: 'public',
-      table: 'chat_messages',
+      table,
       filter: `${filterCol}=eq.${filterId}`,
     }, (payload: any) => {
       if (isHere(payload?.new)) fetchAll();
     })
     // Delete events can't be filtered by channel; reload only if it was here.
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'chat_messages' }, (payload: any) => {
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table }, (payload: any) => {
       if (payload?.old?.id && knownIds.has(payload.old.id)) fetchAll();
     })
     .subscribe();
@@ -1427,6 +1456,23 @@ export async function createIssue({
   assigneeId = null,
   reporterId = null,
   dueDate = null,
+  needsReview = false,
+}: {
+  workspaceId: string;
+  departmentId?: string | null;
+  projectId?: string | null;
+  title: string;
+  description?: string;
+  issueType?: string;
+  status?: string;
+  priority?: string;
+  severity?: string | null;
+  errorSnippet?: string;
+  assigneeId?: string | null;
+  reporterId?: string | null;
+  dueDate?: string | null;
+  /** The creator checks the work before it counts as finished (migration 62). */
+  needsReview?: boolean;
 }) {
   const { data, error } = await supabase
     .from('issues')
@@ -1445,6 +1491,8 @@ export async function createIssue({
       assignee_id: assigneeId || null,
       reporter_id: reporterId || null,
       due_date: dueDate || null,
+      // Only sent when ticked, and never for a task you give yourself.
+      ...(needsReview && assigneeId && assigneeId !== reporterId ? { needs_review: true } : {}),
     })
     .select()
     .single();
@@ -1484,8 +1532,8 @@ export async function deleteIssueComment(commentId: string) {
   return deleteOwn('issue_comments', commentId, 'comment');
 }
 
-export async function deleteChatMessage(messageId: string) {
-  return deleteOwn('chat_messages', messageId, 'message');
+export async function deleteChatMessage(messageId: string, table: 'chat_messages' | 'direct_messages' = 'chat_messages') {
+  return deleteOwn(table, messageId, 'message');
 }
 
 /**
@@ -1505,8 +1553,68 @@ export async function editIssueComment(commentId: string, body: string) {
   return editOwn('issue_comments', commentId, { body: body.trim() }, 'comment');
 }
 
-export async function editChatMessage(messageId: string, message: string) {
-  return editOwn('chat_messages', messageId, { message: message.trim() }, 'message');
+export async function editChatMessage(messageId: string, message: string, table: 'chat_messages' | 'direct_messages' = 'chat_messages') {
+  return editOwn(table, messageId, { message: message.trim() }, 'message');
+}
+
+// ==============================================================================
+// INBOX: private conversations between two people (migration 61)
+// ==============================================================================
+
+export type InboxConversation = {
+  id: string;
+  otherUserId: string;
+  createdAt: string;
+  lastMessage: string | null;
+  lastSenderId: string | null;
+  lastAt: string | null;
+  unread: number;
+};
+
+/** Your conversations, newest first, with the last message and how many are new. */
+export async function getDirectInbox(workspaceId: string): Promise<InboxConversation[]> {
+  const { data, error } = await supabase.rpc('direct_inbox', { p_workspace_id: workspaceId });
+  if (error) throw error;
+  return (data || []).map((row: any) => ({
+    id: String(row.conversation_id),
+    otherUserId: String(row.other_user_id),
+    createdAt: row.created_at,
+    lastMessage: row.last_message ?? null,
+    lastSenderId: row.last_sender_id ?? null,
+    lastAt: row.last_at ?? null,
+    unread: Number(row.unread) || 0,
+  }));
+}
+
+/** Opens your conversation with this person, creating it the first time. Returns its id. */
+export async function startDirectConversation(workspaceId: string, otherUserId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('start_direct_conversation', { p_workspace_id: workspaceId, p_other: otherUserId });
+  if (error) throw error;
+  return String(data);
+}
+
+/**
+ * Calls back when anything changes in your conversations: a new message, an
+ * edit, a delete, or a new conversation. The database only sends you the
+ * rows of your own conversations.
+ */
+export function subscribeToDirectInbox(workspaceId: string, onChange: (row: any) => void) {
+  const channel = supabase
+    .channel(uniqueTopic(`inbox-${workspaceId}`))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `workspace_id=eq.${workspaceId}` }, (p: any) =>
+      onChange(p?.new)
+    )
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'direct_messages', filter: `workspace_id=eq.${workspaceId}` }, (p: any) =>
+      onChange(p?.new)
+    )
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'direct_messages' }, (p: any) => onChange(p?.old))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_conversations', filter: `workspace_id=eq.${workspaceId}` }, (p: any) =>
+      onChange(p?.new)
+    )
+    .subscribe();
+  return () => {
+    supabase.removeChannel(channel);
+  };
 }
 
 export function subscribeToWorkspaceIssues(workspaceId, callback) {
@@ -1968,6 +2076,41 @@ export async function getLatestEodReportDate(workspaceId: string, beforeDate: st
     .limit(1);
   if (error) return null;
   return data?.[0]?.report_date || null;
+}
+
+/**
+ * What reviewers last asked to change, per task: the newest "Changes asked: …"
+ * comment of each task given. For the owner's Home row.
+ */
+export async function getChangesAskedNotes(issueIds: string[]): Promise<Record<string, string>> {
+  if (issueIds.length === 0) return {};
+  const { data, error } = await supabase
+    .from('issue_comments')
+    .select('issue_id, body, created_at')
+    .in('issue_id', issueIds)
+    .like('body', 'Changes asked: %')
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  const out: Record<string, string> = {};
+  for (const row of data || []) {
+    if (out[row.issue_id]) continue;
+    const words = String(row.body || '').slice('Changes asked: '.length).trim();
+    if (words) out[row.issue_id] = words;
+  }
+  return out;
+}
+
+/** One task's status changes, oldest first: for its review history. */
+export async function getTaskStatusHistory(issueId: string) {
+  const { data, error } = await supabase
+    .from('issue_status_events')
+    .select('from_status, to_status, actor_id, created_at')
+    .eq('issue_id', issueId)
+    .order('created_at', { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return data || [];
 }
 
 /** Status changes since `sinceIso`, newest first (needs migration 23). */

@@ -1,4 +1,5 @@
 import Box from '@mui/joy/Box';
+import KeyboardArrowDownRounded from '@mui/icons-material/KeyboardArrowDownRounded';
 
 /**
  * The small coloured dot next to a task's status. While a change is being
@@ -42,3 +43,22 @@ export const savingText = (
     Saving
   </Box>
 );
+
+/**
+ * The arrow on a status menu. It shows only where the status can be changed:
+ * people who can't change a task see the status as plain text, with no menu
+ * and no arrow. It turns over while the menu is open.
+ */
+export const statusMenuArrow = <KeyboardArrowDownRounded aria-hidden sx={{ fontSize: 16 }} />;
+
+/** Styles for a status menu that carries `statusMenuArrow`. */
+export const statusMenuArrowSx = {
+  '& .MuiSelect-indicator': {
+    opacity: 0.6,
+    ml: 0.25,
+    transition: 'transform 150ms ease, opacity 120ms ease',
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+  },
+  '&:hover .MuiSelect-indicator, &.Mui-focused .MuiSelect-indicator': { opacity: 1 },
+  '&.Mui-expanded .MuiSelect-indicator': { transform: 'rotate(180deg)' },
+} as const;

@@ -29,7 +29,7 @@ export const PRIORITIES = ['urgent', 'high', 'medium', 'low'] as const;
 export const MOODS = ['on_track', 'at_risk', 'blocked'] as const;
 export const ROLES = ['admin', 'lead', 'member'] as const;
 export const HOME_ACTIONS = ['create_task', 'create_todo', 'create_team', 'create_project', 'write_report', 'invite'] as const;
-export const HOME_PAGES = ['notifications', 'issues', 'eod', 'todos', 'teams', 'projects', 'documents', 'company', 'team', 'godseye'] as const;
+export const HOME_PAGES = ['notifications', 'inbox', 'issues', 'eod', 'todos', 'teams', 'projects', 'documents', 'company', 'team', 'godseye'] as const;
 export const DATE_RANGES = ['today', 'yesterday', 'this_week', 'last_week', 'last_7_days', 'this_month', 'last_month', 'last_30_days', 'next_7_days'] as const;
 export const DATE_FIELDS = ['created', 'finished', 'due'] as const;
 
@@ -305,7 +305,9 @@ const URGENT_RE = /\b(urgent|high priority|critical)\b/;
 const PAGE_WORDS: Record<string, HomePage> = {
   notifications: 'notifications',
   notification: 'notifications',
-  inbox: 'notifications',
+  inbox: 'inbox',
+  messages: 'inbox',
+  'direct messages': 'inbox',
   alerts: 'notifications',
   docs: 'documents',
   documents: 'documents',

@@ -10,6 +10,7 @@ import { linearTokens as t } from '../../../theme/linearTheme';
 export type NavView =
   | 'home'
   | 'notifications'
+  | 'inbox'
   | 'teams'
   | 'teamview'
   | 'issues'

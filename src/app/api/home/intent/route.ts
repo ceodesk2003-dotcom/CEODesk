@@ -235,6 +235,7 @@ const ACTIONS: Record<HomeAction, [string, string]> = {
 };
 const PAGE_TEXT: Record<HomePage, string> = {
   notifications: 'Notifications (alerts, mentions)',
+  inbox: 'Inbox (their private one-to-one conversations)',
   issues: 'The full Tasks page',
   eod: 'The Reports page',
   todos: 'Their own private to-do list',

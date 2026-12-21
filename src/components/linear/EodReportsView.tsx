@@ -319,8 +319,9 @@ export default function EodReportsView({
       if (mood === 'blocked' || mood === 'at_risk') {
         const actorName = currentUser?.name || currentUser?.email || 'Team member';
         const statusLabel = mood === 'blocked' ? 'blocked' : 'at risk';
-        // Whoever can help, closest first: the person's team lead(s), the lead
-        // of each project they ticked, then the CEO and admins. Each person once.
+        // Only the leads who can help: the person's team lead(s) and the lead of
+        // each project they ticked, each once. The CEO and admins still see it on
+        // Home; they are not told (decided 2026-12-20, same as a blocked task).
         const everyone = allMembers || members;
         const myTeamIds: string[] = me?.departmentIds || (me?.departmentId ? [me.departmentId] : []);
         const tickedNames = tickedProjects.map((id) => projectMap[id]?.name).filter(Boolean);
@@ -332,7 +333,6 @@ export default function EodReportsView({
           const leadId = projectMap[id]?.lead_id;
           if (leadId) recipients.add(leadId);
         });
-        everyone.filter((m) => m.role === 'ceo' || m.role === 'admin').forEach((m) => recipients.add(m.uid));
         recipients.delete(uid);
         for (const recipient of Array.from(recipients)) {
           createNotification({

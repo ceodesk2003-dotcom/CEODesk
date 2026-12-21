@@ -5,7 +5,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Box, Typography, Select, Option, Dropdown, MenuButton, Menu, MenuItem, ListDivider, ListItemDecorator } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
 import { linearTokens as t, quietFieldSx } from '../../theme/linearTheme';
-import { subscribeToWorkspaceIssues, updateIssue } from '../../lib/supabaseService';
+import { subscribeToWorkspaceIssues } from '../../lib/supabaseService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import IssueDetailDrawer from './IssueDetailDrawer';
@@ -13,10 +13,12 @@ import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { localDate } from '../../lib/dates';
 import { PersonChip, usePeople } from '../ui/People';
 import TextButton from '../ui/TextButton';
-import { canChangeIssueStatus } from '../../lib/permissions';
-import StatusDot, { savingText } from '../ui/StatusDot';
+import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
+import { approveTask, sendBackTask, sendForReview, setTaskStatus } from '../../lib/taskVerbs';
+import SendBackDialog from './SendBackDialog';
+import StatusDot, { savingText, statusMenuArrow, statusMenuArrowSx } from '../ui/StatusDot';
 import EmptyState from '../ui/EmptyState';
-import BlockedReasonDialog, { saveBlockedReason } from './BlockedReasonDialog';
+import BlockedReasonDialog from './BlockedReasonDialog';
 
 /** Work in the order people act on it: what's moving, what's stuck, what's next, what's over. */
 const STATUS_ORDER = ['in_progress', 'blocked', 'in_review', 'todo', 'backlog', 'done', 'canceled'] as const;
@@ -300,23 +302,18 @@ export default function IssuesWorkspace({
 
   // "Blocked" asks for the reason first (BlockedReasonDialog), then saves both.
   const [blockAsk, setBlockAsk] = useState<any | null>(null);
-  const handleStatusChange = async (issueId: string, nextStatus: string, reason?: string) => {
-    if (nextStatus === 'blocked' && reason === undefined) {
-      setBlockAsk(issues.find((i) => i.id === issueId) || { id: issueId });
-      return;
-    }
+  // A reviewer moving a task out of review says what needs to change first (SendBackDialog).
+  const [sendBackAsk, setSendBackAsk] = useState<any | null>(null);
+
+  /** Shows the new status at once, runs the verb, and keeps or undoes the change. */
+  const runStatusVerb = async (issueId: string, nextStatus: string, verb: () => Promise<void>, failText: string) => {
     setStatusOverrides((prev) => ({ ...prev, [issueId]: { value: nextStatus, saving: true } }));
     let saved = true;
     try {
-      await updateIssue(issueId, { status: nextStatus });
+      await verb();
     } catch (err) {
       saved = false;
-      toast.error(err, "Couldn't change the status.");
-    }
-    if (saved && reason && currentWorkspace?.id) {
-      saveBlockedReason({ workspaceId: currentWorkspace.id, issueId, user: currentUser, reason }).catch((err) =>
-        toast.error(err, "The task is blocked, but the reason wasn't saved.")
-      );
+      toast.error(err, failText);
     }
     // A later change may have replaced this one meanwhile: only touch our own.
     setStatusOverrides((prev) => {
@@ -328,14 +325,66 @@ export default function IssuesWorkspace({
     });
   };
 
+  const handleStatusChange = async (issueId: string, nextStatus: string, reason?: string, newDue?: string | null) => {
+    const issue = issues.find((i) => i.id === issueId);
+    if (!issue || !currentWorkspace?.id) return;
+    const workspaceId = currentWorkspace.id;
+    const current = statusOverrides[issueId]?.value ?? issue.status;
+    // A reviewed task goes through the review verbs, as in the task panel.
+    if (needsReviewFrom(issue)) {
+      const reviewer = isTaskReviewer(issue, uid, capabilities, projects);
+      if (nextStatus === 'in_review' && !reviewer) {
+        return runStatusVerb(issueId, nextStatus, () => sendForReview({ workspaceId, issue, user: currentUser }), "Couldn't send it for review.");
+      }
+      if (nextStatus === 'done' && reviewer) {
+        return runStatusVerb(issueId, nextStatus, () => approveTask({ workspaceId, issue, user: currentUser }), "Couldn't approve it.");
+      }
+      if (current === 'in_review' && reviewer && nextStatus !== 'canceled' && nextStatus !== 'blocked') {
+        if (reason === undefined) {
+          setSendBackAsk(issue);
+          return;
+        }
+        return runStatusVerb(
+          issueId,
+          'in_progress',
+          () =>
+            sendBackTask({ workspaceId, issue, user: currentUser, reason, newDue, onSideError: (err, message) => toast.error(err, message) }),
+          "Couldn't send it back."
+        );
+      }
+    }
+    if (nextStatus === 'blocked' && reason === undefined) {
+      setBlockAsk(issue);
+      return;
+    }
+    // The same verb as the task panel: same rule, same people told.
+    return runStatusVerb(
+      issueId,
+      nextStatus,
+      () =>
+        setTaskStatus({
+          workspaceId,
+          issue,
+          status: nextStatus,
+          reason,
+          user: currentUser,
+          members,
+          projects,
+          onSideError: (err, message) => toast.error(err, message),
+        }),
+      "Couldn't change the status."
+    );
+  };
+
   const statusSelect = (issue: any, compact = false) => {
     const override = statusOverrides[issue.id];
     const shownStatus = override?.value ?? issue.status;
     const saving = Boolean(override?.saving);
     const token = t.colors.status[shownStatus] || t.colors.status.todo;
-    if (!canChangeIssueStatus(issue, uid)) {
+    if (!canChangeTask(issue, uid, capabilities, projects)) {
       return (
-        <Typography sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, minHeight: 32, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+        // pr: the width of the menu arrow, so read-only and changeable status words end at the same edge.
+        <Typography sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, minHeight: 32, pr: '18px', fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
           {dot(token.color)}
           {token.label}
         </Typography>
@@ -358,9 +407,9 @@ export default function IssuesWorkspace({
             {saving && savingText}
           </Box>
         )}
-        // No arrow: its hidden space pushed the text left of the read-only
-        // statuses. The hover background still shows it can be changed.
-        indicator={null}
+        // The arrow says "you can change this". Only people who may change the
+        // task get this menu; everyone else sees plain text with no arrow.
+        indicator={statusMenuArrow}
         slotProps={{ listbox: { placement: 'bottom-end' } }}
         sx={{
           ...quietFieldSx,
@@ -372,9 +421,13 @@ export default function IssuesWorkspace({
           minWidth: 0,
           justifyContent: 'flex-end',
           '& .MuiSelect-button': { justifyContent: 'flex-end', textAlign: 'right', flex: '0 1 auto' },
+          ...statusMenuArrowSx,
         }}
       >
-        {STATUSES.map((s) => (
+        {STATUSES.filter(
+          // The owner of a reviewed task can't pick Finished: they send it for review.
+          (s) => !(s.id === 'done' && shownStatus !== 'done' && needsReviewFrom(issue) && !isTaskReviewer(issue, uid, capabilities, projects))
+        ).map((s) => (
           <Option key={s.id} value={s.id} label={s.label}>
             {dot(s.color)}
             {s.label}
@@ -883,6 +936,19 @@ export default function IssuesWorkspace({
           onHighlightShown={onHighlightShown}
         />
       )}
+
+      <SendBackDialog
+        open={Boolean(sendBackAsk)}
+        taskLabel={[sendBackAsk?.issue_key, sendBackAsk?.title].filter(Boolean).join(' ')}
+        dueDate={sendBackAsk?.due_date || null}
+        minDate={today}
+        onCancel={() => setSendBackAsk(null)}
+        onSendBack={(reason, newDue) => {
+          const id = sendBackAsk?.id;
+          setSendBackAsk(null);
+          if (id) handleStatusChange(id, 'in_progress', reason, newDue);
+        }}
+      />
 
       <BlockedReasonDialog
         open={Boolean(blockAsk)}

@@ -12,11 +12,16 @@ import {
   Modal,
   ModalDialog,
   Input,
+  Checkbox,
 } from '@mui/joy';
 import { linearTokens, quietFieldSx, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
-import { canChangeIssueStatus } from '../../lib/permissions';
-import StatusDot, { savingText } from '../ui/StatusDot';
+import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
+import { approveTask, sendBackTask, sendForReview, setTaskStatus, shortDate, tellDueDateMoved } from '../../lib/taskVerbs';
+import SendBackDialog from './SendBackDialog';
+import { getTaskStatusHistory } from '../../lib/supabaseService';
+import { localDate } from '../../lib/dates';
+import StatusDot, { savingText, statusMenuArrow, statusMenuArrowSx } from '../ui/StatusDot';
 import ConfirmDialog from '../ConfirmDialog';
 import InlineEdit, { EditedMark, useEditWindow } from '../ui/InlineEdit';
 import { SendKey } from '../ui/AskLine';
@@ -48,8 +53,9 @@ import {
 } from './MentionSupport';
 import { matchesHighlightSnippet } from '../../lib/highlightMatch';
 import { personLabels } from '../../lib/people';
-import BlockedReasonDialog, { saveBlockedReason } from './BlockedReasonDialog';
+import BlockedReasonDialog from './BlockedReasonDialog';
 import TaskPlacementDialog from './TaskPlacementDialog';
+import { isMenuEscape } from '../ui/menuEscape';
 
 interface IssueDetailDrawerProps {
   issue: any | null;
@@ -87,15 +93,31 @@ export default function IssueDetailDrawer({
       setOptimisticStatus(null);
     }
   }, [issue?.status, optimisticStatus]);
-  // Only the task's owner (with no owner, its creator) changes the status.
-  const canEditStatus = canChangeIssueStatus(issue, currentUser?.uid || currentUser?.id);
-  const creatorId = issue?.reporter_id || issue?.created_by;
-  const canEditAllFields = Boolean(
-    capabilities?.canManageWorkspace ||
-    (creatorId && currentUser?.uid && creatorId === currentUser.uid)
-  );
+  // Owner, creator, the task's team lead and project lead, CEO and admins
+  // change a task; everyone else who sees it may comment (ontology, part 5).
+  const canChange = canChangeTask(issue, currentUser?.uid || currentUser?.id, capabilities, projects);
+  const canEditStatus = canChange;
+  const canEditAllFields = canChange;
   // Only the person who created a task can delete it (migration 28).
   const myId = currentUser?.uid || currentUser?.id || null;
+  // Review (migration 62): a reviewed task is finished by a reviewer, not its owner.
+  const reviewed = needsReviewFrom(issue);
+  const reviewer = isTaskReviewer(issue, myId, capabilities, projects);
+  const givenToSomeoneElse = Boolean(issue?.assignee_id && issue.assignee_id !== (issue?.reporter_id || issue?.created_by));
+  const [askSendBack, setAskSendBack] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [history, setHistory] = useState<any[]>([]);
+  useEffect(() => {
+    setHistory([]);
+    if (!issue?.id) return;
+    let stopped = false;
+    getTaskStatusHistory(issue.id)
+      .then((rows) => !stopped && setHistory(rows))
+      .catch(console.error);
+    return () => {
+      stopped = true;
+    };
+  }, [issue?.id, issue?.status]);
   const canDelete = Boolean(myId && issue?.reporter_id && issue.reporter_id === myId);
   const [comments, setComments] = useState<any[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
@@ -216,10 +238,12 @@ export default function IssueDetailDrawer({
   }, [issueOpen]);
 
   const handlePanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete || placing) return;
+    if (e.defaultPrevented || confirmDeleteOpen || commentToDelete || placing || askSendBack || askBlockReason) return;
     if (e.key === 'Escape') {
       // Let Escape dismiss the mention list first.
       if (mentionTrigger && mentionSuggestions.length > 0) return;
+      // An open menu (status, for example) closes on its own: one Escape, one layer.
+      if (isMenuEscape(e, 'escapeKeyDown')) return;
       e.stopPropagation();
       handleClose();
       return;
@@ -309,18 +333,76 @@ export default function IssueDetailDrawer({
   const statusSaving = Boolean(optimisticStatus?.saving);
   const statusToken = linearTokens.colors.status[shownStatus] || linearTokens.colors.status.todo;
 
+  /** Runs one review verb with the status shown at once, as for any status change. */
+  const runReview = async (value: string, verb: () => Promise<void>, failText: string) => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    setOptimisticStatus({ value, saving: true });
+    let saved = true;
+    try {
+      await verb();
+    } catch (err) {
+      saved = false;
+      toast.error(err, failText);
+    } finally {
+      setReviewBusy(false);
+    }
+    setOptimisticStatus((prev) => (prev?.value !== value ? prev : saved ? { value, saving: false } : null));
+  };
+  const doSendForReview = () =>
+    currentWorkspace?.id &&
+    runReview('in_review', () => sendForReview({ workspaceId: currentWorkspace.id, issue, user: currentUser }), "Couldn't send it for review.");
+  const doApprove = () =>
+    currentWorkspace?.id &&
+    runReview('done', () => approveTask({ workspaceId: currentWorkspace.id, issue, user: currentUser }), "Couldn't approve it.");
+  const doSendBack = (reason: string, newDue: string | null) =>
+    currentWorkspace?.id &&
+    runReview(
+      'in_progress',
+      () =>
+        sendBackTask({
+          workspaceId: currentWorkspace.id,
+          issue,
+          user: currentUser,
+          reason,
+          newDue,
+          onSideError: (err, message) => toast.error(err, message),
+        }),
+      "Couldn't send it back."
+    );
+
   const handleStatusChange = async (value: string, reason?: string) => {
     if (value === shownStatus) return;
+    // A reviewed task goes through the review verbs, so the right people are told.
+    if (reviewed) {
+      if (value === 'in_review' && !reviewer) return void doSendForReview();
+      if (value === 'done' && reviewer) return void doApprove();
+      if (shownStatus === 'in_review' && reviewer && value !== 'canceled' && value !== 'blocked') {
+        setAskSendBack(true);
+        return;
+      }
+    }
     if (value === 'blocked' && reason === undefined) {
       setAskBlockReason(true);
       return;
     }
+    if (!currentWorkspace?.id) return;
     setOptimisticStatus({ value, saving: true });
-    const saved = await handleFieldChange('status', value);
-    if (saved && reason && currentWorkspace?.id) {
-      saveBlockedReason({ workspaceId: currentWorkspace.id, issueId: issue.id, user: currentUser, reason }).catch((err) =>
-        toast.error(err, "The task is blocked, but the reason wasn't saved.")
-      );
+    let saved = true;
+    try {
+      await setTaskStatus({
+        workspaceId: currentWorkspace.id,
+        issue,
+        status: value,
+        reason,
+        user: currentUser,
+        members,
+        projects,
+        onSideError: (err, message) => toast.error(err, message),
+      });
+    } catch (err) {
+      saved = false;
+      toast.error(err, "Couldn't change the status.");
     }
     // A later change may have replaced this one meanwhile: only touch our own.
     setOptimisticStatus((prev) =>
@@ -331,7 +413,8 @@ export default function IssueDetailDrawer({
   /** Saves one field. Returns false (after showing why) if it wasn't saved. */
   const handleFieldChange = async (field: string, value: any): Promise<boolean> => {
     try {
-      await updateIssue(issue.id, { [field]: value || null });
+      // A yes/no field keeps its false; an emptied text field becomes null.
+      await updateIssue(issue.id, { [field]: typeof value === 'boolean' ? value : value || null });
       const actorId = currentUser?.uid || currentUser?.id || null;
       const actorName = currentUser?.name || currentUser?.email || 'Someone';
 
@@ -348,22 +431,6 @@ export default function IssueDetailDrawer({
         }).catch(console.error);
       }
 
-      if (field === 'status' && (value === 'done' || value === 'blocked') && currentWorkspace?.id) {
-        const statusLabel = value === 'done' ? 'Finished' : 'Blocked';
-        const targets = Array.from(new Set([issue.reporter_id, issue.assignee_id].filter(Boolean)));
-        for (const targetUid of targets) {
-          createNotification({
-            workspaceId: currentWorkspace.id,
-            userId: targetUid,
-            actorId,
-            type: 'issue_status',
-            title: `${actorName} marked ${issue.issue_key} as ${statusLabel}`,
-            body: issue.title,
-            targetView: 'issues',
-            targetId: issue.id,
-          }).catch(console.error);
-        }
-      }
       return true;
     } catch (err) {
       const FIELD_LABELS: Record<string, string> = {
@@ -372,6 +439,8 @@ export default function IssueDetailDrawer({
         department_id: 'team',
         project_id: 'project',
         description: 'description',
+        due_date: 'due date',
+        needs_review: 'review setting',
       };
       toast.error(err, `Couldn't change the ${FIELD_LABELS[field] || field}.`);
       return false;
@@ -512,7 +581,18 @@ export default function IssueDetailDrawer({
   };
 
   const t = linearTokens;
-  const statusOptions = Object.values(t.colors.status);
+  // The owner of a reviewed task can't pick Finished: they send it for review.
+  const statusOptions = Object.values(t.colors.status).filter((s: any) => !(reviewed && !reviewer && s.id === 'done' && shownStatus !== 'done'));
+  // "Sent for review 18 Dec · Sent back 19 Dec · Approved 20 Dec"
+  const reviewSteps = history
+    .map((h: any) => {
+      const day = shortDate(String(h.created_at).slice(0, 10));
+      if (h.to_status === 'in_review') return `Sent for review ${day}`;
+      if (h.from_status === 'in_review' && h.to_status === 'done') return `Approved ${day}`;
+      if (h.from_status === 'in_review' && h.to_status !== 'canceled') return `Sent back ${day}`;
+      return null;
+    })
+    .filter(Boolean) as string[];
   const assignedBy = personLabel(issue.reporter_id || issue.created_by);
   const labelSx = {
     fontSize: t.typography.fontSize.small,
@@ -648,6 +728,8 @@ export default function IssueDetailDrawer({
                   onChange={(e, val) => e && val && handleStatusChange(val as string)}
                   aria-label="Status"
                   aria-busy={statusSaving}
+                  // Only people who may change the task get this menu and its arrow.
+                  indicator={statusMenuArrow}
                   renderValue={(o) => (
                     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
                       {statusDot(statusToken.color, statusSaving)}
@@ -655,7 +737,7 @@ export default function IssueDetailDrawer({
                       {statusSaving && savingText}
                     </Box>
                   )}
-                  sx={quietFieldSx}
+                  sx={{ ...quietFieldSx, ...statusMenuArrowSx, width: 'fit-content' }}
                 >
                   {statusOptions.map((s) => (
                     <Option key={s.id} value={s.id} label={s.label}>
@@ -671,6 +753,44 @@ export default function IssueDetailDrawer({
                 </Typography>
               )}
             </Property>
+
+            {givenToSomeoneElse && (reviewed || reviewer) && (
+              <Property label="Review">
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, minHeight: 32 }}>
+                  {reviewer && shownStatus !== 'done' && shownStatus !== 'canceled' ? (
+                    <Checkbox
+                      size="sm"
+                      label="Needs review"
+                      checked={Boolean(issue.needs_review)}
+                      onChange={(e) => handleFieldChange('needs_review', e.target.checked)}
+                      sx={{ color: t.colors.textSecondary, fontSize: t.typography.fontSize.small, mr: 1 }}
+                    />
+                  ) : (
+                    <Typography sx={{ ...valueTextSx, color: t.colors.textSecondary }}>{reviewed ? 'Needed' : 'Not needed'}</Typography>
+                  )}
+                  {reviewed && !reviewer && canEditStatus && !['in_review', 'done', 'canceled'].includes(shownStatus) && (
+                    <TextButton onClick={() => doSendForReview()} disabled={reviewBusy}>
+                      Send for review
+                    </TextButton>
+                  )}
+                  {reviewed && reviewer && shownStatus === 'in_review' && (
+                    <>
+                      <TextButton onClick={() => doApprove()} disabled={reviewBusy}>
+                        Approve
+                      </TextButton>
+                      <TextButton onClick={() => setAskSendBack(true)} disabled={reviewBusy}>
+                        Send back
+                      </TextButton>
+                    </>
+                  )}
+                </Box>
+                {reviewSteps.length > 0 && (
+                  <Typography sx={{ fontSize: t.typography.fontSize.small, color: t.colors.textTertiary, lineHeight: 1.6 }}>
+                    {reviewSteps.join(' · ')}
+                  </Typography>
+                )}
+              </Property>
+            )}
 
             <Property label="Assigned to">
               {canEditAllFields ? (
@@ -734,6 +854,10 @@ export default function IssueDetailDrawer({
                   id={`due-${issue.id}`}
                   saved={issue.due_date || ''}
                   onSave={(value) => handleFieldChange('due_date', value)}
+                  // One notice to the creator per visit to the field, old date to final date.
+                  onFinish={(from, to) =>
+                    currentWorkspace?.id && tellDueDateMoved({ workspaceId: currentWorkspace.id, issue, from, to, user: currentUser })
+                  }
                   sx={{ ...quietFieldSx, colorScheme: 'dark', width: 'fit-content', minWidth: 160 }}
                 />
               ) : (
@@ -1170,6 +1294,18 @@ export default function IssueDetailDrawer({
         </ModalDialog>
       </Modal>
 
+      <SendBackDialog
+        open={askSendBack}
+        taskLabel={`${issue.issue_key || ''} ${issue.title || ''}`.trim()}
+        dueDate={issue.due_date || null}
+        minDate={localDate(timeZone, 0)}
+        onCancel={() => setAskSendBack(false)}
+        onSendBack={(reason, newDue) => {
+          setAskSendBack(false);
+          void doSendBack(reason, newDue);
+        }}
+      />
+
       <BlockedReasonDialog
         open={askBlockReason}
         taskLabel={`${issue.issue_key || ''} ${issue.title || ''}`.trim()}
@@ -1326,14 +1462,50 @@ function PlaceButton({ label, onClick, children }: { label: string; onClick: () 
   );
 }
 
-function DueDateField({ id, saved, onSave, sx }: { id: string; saved: string; onSave: (value: string) => void; sx?: any }) {
+function DueDateField({
+  id,
+  saved,
+  onSave,
+  onFinish,
+  sx,
+}: {
+  id: string;
+  saved: string;
+  /** Resolves false when the date wasn't saved. */
+  onSave: (value: string) => Promise<boolean> | void;
+  /** Once, when you leave the field (or the panel closes): the date before and the final date. */
+  onFinish?: (from: string | null, to: string) => void;
+  sx?: any;
+}) {
   const [draft, setDraft] = useState(saved);
   // Follow the saved value when it changes elsewhere (another session, a reload).
   useEffect(() => setDraft(saved), [saved]);
+  // The date when you entered the field, and the last one saved since.
+  const startRef = useRef<string | null>(null);
+  const lastSavedRef = useRef<string | null>(null);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  const finish = () => {
+    const from = startRef.current;
+    const to = lastSavedRef.current;
+    startRef.current = null;
+    lastSavedRef.current = null;
+    if (to && to !== from) onFinishRef.current?.(from || null, to);
+  };
+  // Closing the panel while still in the field still sends the one notice.
+  useEffect(() => () => finish(), []); // eslint-disable-line react-hooks/exhaustive-deps
   // A due date is required, so a set one can be moved but not removed.
   const commit = (value: string) => {
     if (value === saved) return;
-    if (value === '' ? !saved : isSensibleDate(value)) onSave(value);
+    if (value === '' ? !saved : isSensibleDate(value)) {
+      if (startRef.current === null) startRef.current = saved || '';
+      const before = lastSavedRef.current;
+      lastSavedRef.current = value;
+      // A date that failed to save is never announced.
+      Promise.resolve(onSave(value)).then((ok) => {
+        if (ok === false && lastSavedRef.current === value) lastSavedRef.current = before;
+      });
+    }
   };
   return (
     <Input
@@ -1347,9 +1519,13 @@ function DueDateField({ id, saved, onSave, sx }: { id: string; saved: string; on
         setDraft(value);
         if (value !== '' && isSensibleDate(value)) commit(value);
       }}
+      onFocus={() => {
+        if (startRef.current === null) startRef.current = saved || '';
+      }}
       onBlur={() => {
         if (draft !== '' && isSensibleDate(draft)) commit(draft);
         else setDraft(saved);
+        finish();
       }}
       sx={sx}
     />

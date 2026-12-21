@@ -7,6 +7,7 @@ import TextButton from '../ui/TextButton';
 import { PersonChip } from '../ui/People';
 import { personLabels } from '../../lib/people';
 import { useTaskPlacement } from './useTaskPlacement';
+import { isMenuEscape } from '../ui/menuEscape';
 
 /**
  * Change who owns a task, its team and its project, together, with the same
@@ -90,7 +91,7 @@ export default function TaskPlacementDialog({
   const fieldSx = { ...quietFieldSx, ml: 0, width: '100%' };
 
   return (
-    <Modal open={open} onClose={() => !saving && onClose()}>
+    <Modal open={open} onClose={(event, reason) => !isMenuEscape(event, reason) && !saving && onClose()}>
       <ModalDialog aria-labelledby="placement-heading" sx={{ width: 480, maxWidth: '94vw', p: { xs: 2.5, sm: 3.5 }, gap: 0 }}>
         <Box
           component="form"

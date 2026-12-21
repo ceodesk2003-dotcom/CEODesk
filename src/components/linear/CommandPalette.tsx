@@ -225,7 +225,8 @@ export default function CommandPalette({
     const list: Command[] = [
       { id: 'home', label: 'Home', words: ['start', 'briefing', 'today', 'overview', 'dashboard'], shortcut: 'home', run: view('home') },
       { id: 'create_issue', label: 'New task', words: ['create task', 'add task', 'new issue', 'assign work'], shortcut: 'newTask', run: action(onTriggerCreateIssue), show: canCreate },
-      { id: 'notifications', label: 'Notifications', words: ['alerts', 'inbox', 'mentions'], shortcut: 'notifications', run: view('notifications') },
+      { id: 'inbox', label: 'Inbox', words: ['inbox', 'messages', 'direct message', 'dm', 'private', 'chat with', 'message someone'], run: view('inbox') },
+      { id: 'notifications', label: 'Notifications', words: ['alerts', 'mentions'], shortcut: 'notifications', run: view('notifications') },
       { id: 'issues', label: 'Tasks', words: ['issues', 'work', 'my tasks', 'assigned'], shortcut: 'tasks', run: view('issues') },
       { id: 'todos', label: 'To-do', words: ['todo', 'todos', 'to-do', 'to-dos', 'my list', 'reminders'], run: view('todos') },
       { id: 'bugs', label: 'Errors', words: ['bugs', 'crash', 'problems'], run: view('bugs') },

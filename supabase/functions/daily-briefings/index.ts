@@ -60,7 +60,7 @@ Rules: use only the facts given. Never guess causes, feelings or outcomes, and n
 
 Items with an id (t1, r1, …): when you mention one, wrap the words that name it as [[id|words]], for example "you [[t1|fixed the login redirect loop]]". Mark each item at most once. Keep names of people, {day} and ** outside the brackets.
 
-Fields: role is manager (whole company), lead (their teams) or member (their own work). done: n tasks finished, you = by the reader, teams = [team, count], top = {id, what} of the main ones. reports: n people who sent an end-of-day report, you = whether the reader did, notes = {id, who, what they reported}. needs: n waiting in total; top = most urgent, each {id, why, kind, what, who} where who null means no owner; more = counts of the rest by reason. plans: n people with a plan for today, yours = the reader's plan {id, what}. why is one of blocked, at_risk, critical_bug, high_bug (say "high-severity bug"), overdue, due_today, urgent, urgent_no_owner (urgent and nobody owns it). A need with kind "report" is someone saying in their end-of-day report that they are blocked or at risk, and what is what they wrote; say it that way ("Sunny reported memory spikes on two large district jobs as a risk", "you reported being blocked by a 14% checkout failure rate"), never "a blocked report".
+Fields: role is manager (whole company), lead (their teams) or member (their own work). done: n tasks finished, you = by the reader, teams = [team, count], top = {id, what} of the main ones. reports: n people who sent an end-of-day report, you = whether the reader did, notes = {id, who, what they reported}. needs: n waiting in total; top = most urgent, each {id, why, kind, what, who} where who null means no owner; more = counts of the rest by reason. plans: n people with a plan for today, yours = the reader's plan {id, what}. why is one of blocked, at_risk, critical_bug, high_bug (say "high-severity bug"), overdue, due_today, urgent, urgent_no_owner (urgent and nobody owns it), review (work someone finished and sent to the reader to check), changes_asked (the reader's work came back from review with changes to make). A need with kind "report" is someone saying in their end-of-day report that they are blocked or at risk, and what is what they wrote; say it that way ("Sunny reported memory spikes on two large district jobs as a risk", "you reported being blocked by a 14% checkout failure rate"), never "a blocked report".
 
 Example: "{day}, the team closed three tasks, including [[t1|the Stripe webhook fix]], and two people sent reports. **Two things need you**, most urgently Priya's [[t2|blocked checkout migration]]; a critical bug is also waiting."
 
@@ -168,7 +168,7 @@ async function loadWorkspace(db: SupabaseClient, workspaceId: string, sinceDate:
     all((a, b) =>
       db
         .from('issues')
-        .select('id, title, status, priority, severity, issue_type, assignee_id, reporter_id, department_id, project_id, due_date, completed_at')
+        .select('id, title, status, priority, severity, issue_type, assignee_id, reporter_id, department_id, project_id, due_date, completed_at, needs_review, changes_asked_at')
         .eq('workspace_id', workspaceId)
         .or(`status.not.in.(done,canceled),completed_at.gte.${sinceIso}`)
         .order('id')

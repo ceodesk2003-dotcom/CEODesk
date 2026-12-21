@@ -41,6 +41,7 @@ const LIST_LIMIT = 40;
 /** The app's own names for its pages, used on "Open …" buttons. */
 const PAGE_NAME: Record<HomePage, string> = {
   notifications: 'Notifications',
+  inbox: 'Inbox',
   issues: 'Tasks',
   eod: 'My report',
   todos: 'To-do',

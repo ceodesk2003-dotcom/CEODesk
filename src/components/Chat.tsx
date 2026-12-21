@@ -15,6 +15,7 @@ import {
   createNotificationsForMentions,
   subscribeToChannelChat,
   markChannelRead,
+  messageTableOf,
 } from '../lib/supabaseService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -136,6 +137,7 @@ const Chat = ({
   department,
   project,
   company = false,
+  direct,
   workspaceId,
   highlightSnippet = null,
   onHighlightShown,
@@ -145,29 +147,36 @@ const Chat = ({
   project?: any;
   /** The whole company's channel: everyone in the workspace reads and posts. */
   company?: boolean;
+  /** A private conversation with one person: only the two of you read it. */
+  direct?: { conversationId: string; name: string };
   workspaceId?: any;
   highlightSnippet?: string | null;
   onHighlightShown?: () => void;
   /** Side padding, so messages line up with the page around them. */
   gutter?: Record<string, number>;
 }) => {
-  const channelTarget = company
+  const channelTarget = direct?.conversationId
+    ? { conversationId: direct.conversationId }
+    : company
     ? { company: true }
     : project?.id
     ? { projectId: project.id }
     : department?.id
     ? { departmentId: department.id }
     : null;
-  const channelKey = company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `dept:${department.id}` : '';
+  const channelKey = direct?.conversationId ? `dm:${direct.conversationId}` : company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `dept:${department.id}` : '';
   /** The channel's name in channel_reads. */
-  const readKey = company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `team:${department.id}` : '';
+  const readKey = direct?.conversationId ? `dm:${direct.conversationId}` : company ? 'company' : project?.id ? `project:${project.id}` : department?.id ? `team:${department.id}` : '';
   // Says which kind of channel this is, so a message never goes to the wrong place.
-  const channelLabel = company
+  const channelLabel = direct
+    ? direct.name
+    : company
     ? 'everyone (company)'
     : project?.id
     ? `${project.name || 'this project'} (project)`
     : `${department?.name || 'this team'} (team)`;
   const channelName = company ? 'Company' : channelLabel;
+  const messageTable = messageTableOf(channelTarget);
 
   const { currentUser, currentWorkspace } = useAuth();
   const toast = useToast();
@@ -315,7 +324,7 @@ const Chat = ({
     if (!messageToDelete || deletingMessage) return;
     setDeletingMessage(true);
     try {
-      await deleteChatMessage(messageToDelete.id);
+      await deleteChatMessage(messageToDelete.id, messageTable);
       const goneId = messageToDelete.id;
       setMessages((prev) => {
         const next = prev.filter((m) => m.id !== goneId);
@@ -333,7 +342,7 @@ const Chat = ({
 
   const saveEdit = async (message: ChatMessage, text: string) => {
     try {
-      const row = await editChatMessage(message.id, text);
+      const row = await editChatMessage(message.id, text, messageTable);
       setMessages((prev) => {
         const next = prev.map((m) => (m.id === message.id ? { ...m, message: row.message, edited_at: row.edited_at } : m));
         if (workspaceId && channelKey) getWorkspaceCache(workspaceId).chats[channelKey] = next;
@@ -430,7 +439,9 @@ const Chat = ({
       toast.error(err, "Couldn't send your message. Use Retry under it to try again.");
       return;
     }
-    if (wsId) {
+    // A private conversation tells no one else: the other person sees it in
+    // their Inbox, and a mention must never point a third person at it.
+    if (wsId && !direct) {
       createNotificationsForMentions({
         workspaceId: wsId,
         text: p.text,
@@ -521,7 +532,7 @@ const Chat = ({
               </Box>
             )}
             {items.length === 0 ? (
-              <EmptyChannel company={company} label={channelLabel} />
+              <EmptyChannel company={company} direct={Boolean(direct)} label={channelLabel} />
             ) : (
               items.map((item) =>
                 item.kind === 'date' ? (
@@ -578,7 +589,7 @@ const Chat = ({
       </Box>
 
       <Composer
-        placeholder={`Message ${channelLabel}. @ to mention, # for a task`}
+        placeholder={direct ? `Message ${channelLabel}. # for a task` : `Message ${channelLabel}. @ to mention, # for a task`}
         members={mentionMembers}
         issues={mentionIssues}
         currentUserId={myUid}
@@ -627,14 +638,20 @@ function CenteredNote({ children }: { children: React.ReactNode }) {
   );
 }
 
-function EmptyChannel({ company, label }: { company: boolean; label: string }) {
+function EmptyChannel({ company, direct = false, label }: { company: boolean; direct?: boolean; label: string }) {
   return (
     <Box sx={{ pb: 3 }}>
       <Typography sx={{ color: t.colors.textPrimary, fontSize: t.typography.fontSize.regular, fontWeight: t.typography.weights.medium, mb: 0.5 }}>
-        {company ? 'Everyone in the workspace reads this channel.' : `This is the start of the channel for ${label}.`}
+        {direct
+          ? `Only you and ${label} can read this conversation.`
+          : company
+          ? 'Everyone in the workspace reads this channel.'
+          : `This is the start of the channel for ${label}.`}
       </Typography>
       <Typography level="body-sm" sx={{ color: t.colors.textTertiary }}>
-        Share an update, ask a question, or mention a teammate or doc with @ and a task with #.
+        {direct
+          ? 'Not your team, not the CEO, not GodsEye. Point to a task with #.'
+          : 'Share an update, ask a question, or mention a teammate or doc with @ and a task with #.'}
       </Typography>
     </Box>
   );

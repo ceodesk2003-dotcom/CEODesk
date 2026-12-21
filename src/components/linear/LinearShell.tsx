@@ -47,6 +47,9 @@ import AddTeammateModal from '../AddTeammateModal';
 import ProfileNameModal from './ProfileNameModal';
 import { PeopleProvider } from '../ui/People';
 import TodosView from '../todos/TodosView';
+import InboxView from '../inbox/InboxView';
+import { useInbox } from '../inbox/useInbox';
+import { OPEN_INBOX_EVENT } from '../../lib/inboxEvents';
 import ConfirmDialog, { ConfirmTarget } from '../ConfirmDialog';
 import { useToast } from '../../contexts/ToastContext';
 import NewProjectDialog from './NewProjectDialog';
@@ -94,11 +97,12 @@ function preloadPages() {
 
 import { pressable } from '@/lib/a11y';
 
-type ActiveView = 'home' | 'notifications' | 'teams' | 'issues' | 'bugs' | 'projects' | 'projectview' | 'teamview' | 'company' | 'eod' | 'todos' | 'godseye' | 'documents' | 'team';
+type ActiveView = 'home' | 'notifications' | 'inbox' | 'teams' | 'issues' | 'bugs' | 'projects' | 'projectview' | 'teamview' | 'company' | 'eod' | 'todos' | 'godseye' | 'documents' | 'team';
 
 const VIEW_TITLES: Record<ActiveView, string> = {
   home: 'Home',
   notifications: 'Notifications',
+  inbox: 'Inbox',
   teams: 'Teams',
   issues: 'Tasks',
   bugs: 'Errors',
@@ -113,7 +117,7 @@ const VIEW_TITLES: Record<ActiveView, string> = {
   team: 'People',
 };
 
-const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'todos', 'godseye', 'documents', 'team'];
+const VALID_VIEWS: ActiveView[] = ['home', 'notifications', 'inbox', 'teams', 'issues', 'bugs', 'projects', 'projectview', 'teamview', 'company', 'eod', 'todos', 'godseye', 'documents', 'team'];
 const TEAM_TABS = ['tasks', 'channel', 'docs', 'reports', 'people'] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 
@@ -318,6 +322,10 @@ export default function LinearShell() {
   // Words from the Home search ("new to-do call the bank"), ready in the To-do page's add box
   // once: the page takes them and they are forgotten, so a later visit starts empty.
   const [todoDraft, setTodoDraft] = useState<{ text: string; n: number }>({ text: '', n: 0 });
+  // Private conversations, for the Inbox page and its count in the navigation.
+  const inbox = useInbox(currentWorkspace?.id, currentUser?.uid || currentUser?.id);
+  /** Someone to open a conversation with when the Inbox opens. */
+  const [inboxWith, setInboxWith] = useState<string | null>(null);
   const [newTask, setNewTask] = useState<{
     type: 'feature' | 'bug';
     title?: string;
@@ -814,6 +822,18 @@ export default function LinearShell() {
   }, []);
 
   /** Where a notification (in the list or the live banner) leads. */
+  // "Message <name>" anywhere in the app opens the Inbox at that conversation.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const uid = (e as CustomEvent<{ uid: string }>).detail?.uid;
+      if (!uid) return;
+      setInboxWith(uid);
+      openView('inbox');
+    };
+    window.addEventListener(OPEN_INBOX_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_INBOX_EVENT, onOpen);
+  }, [openView]);
+
   const routeNotification = (n: any) => {
     if (n.target_view === 'issues') {
       if (n.target_id) openIssue(n.target_id);
@@ -943,6 +963,7 @@ export default function LinearShell() {
           [
             { view: 'home', label: 'Home', shortcut: 'home' },
             { view: 'notifications', label: 'Notifications', count: unreadNotificationsCount, shortcut: 'notifications', show: !locked.has('notifications') },
+            { view: 'inbox', label: 'Inbox', count: inbox.unread },
             {
               view: 'issues',
               label: 'Tasks',
@@ -1067,7 +1088,7 @@ export default function LinearShell() {
           </Box>
         )}
         {/* Where you are, quietly. Hidden on small screens, where the top bar says it. */}
-        {!['home', 'teams', 'teamview', 'projectview', 'issues', 'bugs', 'projects', 'eod', 'todos', 'notifications', 'company', 'documents', 'team'].includes(shownView) && (
+        {!['home', 'teams', 'teamview', 'projectview', 'issues', 'bugs', 'projects', 'eod', 'todos', 'notifications', 'inbox', 'company', 'documents', 'team'].includes(shownView) && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -1216,6 +1237,19 @@ export default function LinearShell() {
               onOpenProject={openProject}
               onOpenCreateTeam={() => setShowCreateTeamModal(true)}
               loading={loadingProjects}
+            />
+          )}
+
+          {shownView === 'inbox' && currentWorkspace?.id && (currentUser?.uid || currentUser?.id) && (
+            <InboxView
+              workspaceId={currentWorkspace.id}
+              uid={String(currentUser?.uid || currentUser?.id)}
+              members={members}
+              conversations={inbox.conversations}
+              status={inbox.status}
+              onReload={inbox.reload}
+              openWith={inboxWith}
+              onOpenWithUsed={() => setInboxWith(null)}
             />
           )}
 
