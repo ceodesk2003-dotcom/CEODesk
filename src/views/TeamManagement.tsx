@@ -143,8 +143,10 @@ const TeamManagement = ({
   const myUid: string | undefined = currentUser?.uid || currentUser?.id;
   const masterAdminId = getMasterAdminId(currentWorkspace);
   // Master admin and CEO: full control. Admins: run everything except appointing admins/CEOs.
-  const isTopLevel = Boolean(capabilities?.isTopLevel);
-  const isManager = Boolean(capabilities?.isManager);
+  // The demo company is view-only here: people, roles and the workspace stay as built.
+  const isDemo = Boolean(currentWorkspace?.isDemo);
+  const isTopLevel = Boolean(capabilities?.isTopLevel) && !isDemo;
+  const isManager = Boolean(capabilities?.isManager) && !isDemo;
   const iAmCeo = capabilities?.role === 'ceo';
   const workspaceName = currentWorkspace?.companyName || currentWorkspace?.name || 'this workspace';
 

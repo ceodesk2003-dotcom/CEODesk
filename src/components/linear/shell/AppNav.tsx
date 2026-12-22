@@ -48,6 +48,11 @@ export type NavLink = {
   onSelectItem?: (id: string) => void;
   /** Said in the list when there are no items (and there is no add action). */
   emptyText?: string;
+  /** A row under the places that opens the page of all of them ("All teams"), with a mouse or a finger as well as the shortcut. */
+  allLabel?: string;
+  onOpenAll?: () => void;
+  /** That page is the one open now. */
+  allActive?: boolean;
   /** The last row of the list: creates a new place ("New project"). Only for people who can. */
   addLabel?: string;
   onAdd?: () => void;
@@ -91,7 +96,6 @@ export default function AppNav({
   workspaceName,
   accessLabel,
   menu,
-  onOpenPalette,
   onNewTask,
   placesLoading = false,
 }: {
@@ -104,8 +108,6 @@ export default function AppNav({
   workspaceName: string;
   accessLabel?: string | null;
   menu: MenuEntry[];
-  /** Shows "Search" at the top of the nav, with its shortcut. */
-  onOpenPalette?: () => void;
   /** The one place that creates tasks, in every page. Left out for people who can't. */
   onNewTask?: () => void;
   /**
@@ -255,14 +257,6 @@ export default function AppNav({
             </Typography>
           </Box>
           {/* "New task" lives at the top right of the page on wide screens (LinearShell). */}
-          {onOpenPalette && (
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
-              <Box component="button" type="button" onClick={onOpenPalette} sx={linkSx(false)}>
-                Search
-                {navKbd('palette')}
-              </Box>
-            </Box>
-          )}
           {placesLoading && <NavItemsSkeleton count={7} />}
           {!placesLoading && visibleGroups.map((group, gi) => (
             <Box key={gi}>
@@ -364,6 +358,19 @@ export default function AppNav({
                               </Box>
                             </li>
                           ))}
+                          {l.onOpenAll && l.allLabel && (
+                            <li>
+                              <Box
+                                component="button"
+                                type="button"
+                                aria-current={l.allActive ? 'page' : undefined}
+                                onClick={l.onOpenAll}
+                                sx={{ ...linkSx(Boolean(l.allActive)), minHeight: 30, fontSize: t.typography.fontSize.small, letterSpacing: t.typography.tracking.small }}
+                              >
+                                {l.allLabel}
+                              </Box>
+                            </li>
+                          )}
                           {l.onAdd && !l.loading && (
                             <li>
                               <Box
@@ -549,6 +556,19 @@ export default function AppNav({
                         )}
                       </MenuItem>
                     )),
+                    ...(l.onOpenAll && l.allLabel
+                      ? [
+                          <MenuItem
+                            key={`all-${l.view}`}
+                            selected={Boolean(l.allActive)}
+                            aria-current={l.allActive ? 'page' : undefined}
+                            onClick={l.onOpenAll}
+                            sx={{ minHeight: 44 }}
+                          >
+                            {l.allLabel}
+                          </MenuItem>,
+                        ]
+                      : []),
                     ...(l.onAdd && !l.loading
                       ? [
                           <MenuItem key={`add-${l.view}`} onClick={l.onAdd} sx={{ minHeight: 44, gap: 1, color: t.colors.textTertiary }}>

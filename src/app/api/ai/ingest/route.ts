@@ -110,6 +110,9 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
+    if (ctx.isDemo) {
+      return NextResponse.json({ error: 'Adding documents is turned off in the demo.' }, { status: 403 });
+    }
 
     const { data: linkRow } = await supabaseAdmin
       .from('google_drive_links')

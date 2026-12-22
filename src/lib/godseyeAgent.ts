@@ -371,6 +371,52 @@ export function firstSentence(text: string): string {
   return (m ? m[0] : text.split('\n')[0]).trim();
 }
 
+/** Letters to change to turn one word into the other (small words only). */
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length];
+}
+
+/**
+ * People's names exactly as the records spell them. The model sometimes
+ * misspells half of a full name ("Meers Pillai" for Meera Pillai, retest 40).
+ * When one half matches a person exactly and the other half is one or two
+ * letters off, the record's spelling is used. Anything else is left alone.
+ */
+export function fixPersonNames(text: string, fullNames: string[]): string {
+  let out = text;
+  for (const full of fullNames) {
+    const parts = full.trim().split(/\s+/);
+    if (parts.length !== 2) continue;
+    const [first, last] = parts;
+    if (first.length < 3 || last.length < 3) continue;
+    const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const fix = (re: RegExp, keep: 'first' | 'last') =>
+      (out = out.replace(re, (whole, word: string) => {
+        const target = keep === 'first' ? last : first;
+        if (word === target) return whole;
+        const d = editDistance(word.toLowerCase(), target.toLowerCase());
+        if (d > (target.length >= 6 ? 2 : 1)) return whole;
+        // Another real person with that spelling: not a typo.
+        if (fullNames.some((n) => n === (keep === 'first' ? `${first} ${word}` : `${word} ${last}`))) return whole;
+        return full.trim();
+      }));
+    fix(new RegExp(`\\b${esc(first)}\\s+(\\p{L}+)`, 'gu'), 'first');
+    fix(new RegExp(`(\\p{L}+)\\s+${esc(last)}\\b`, 'gu'), 'last');
+  }
+  return out;
+}
+
 /**
  * The checks the code makes on every answer, so they never depend on the model:
  * plain dates, the dates of "last week", a "not found" answer is one sentence,
@@ -1259,7 +1305,7 @@ export async function runGodsEyeAgent(
     };
   };
 
-  const memorySources = memoryItems.slice(0, 6).map(({ item: m, relevance }: any) => {
+  const toMemorySource = ({ item: m, relevance }: any) => {
     const { snippet, extractedChannel, extractedAuthor } = cleanMemorySnippet(m.content);
     const rawTitle = String(m.channelLabel || '');
     const isInternalKey = /^(dept|proj|issue|eod|godseye|workspace):/i.test(rawTitle);
@@ -1280,7 +1326,24 @@ export async function runGodsEyeAgent(
       _relevance: relevance,
       _at: m.createdAtUtc || null,
     };
-  });
+  };
+  const memorySources = memoryItems.slice(0, 6).map(toMemorySource);
+
+  // A task the answer names (CEO-130) is one of its sources, however few of the
+  // question's words its records share: one card for each, so every point can be checked.
+  const namedKeys = Array.from(
+    new Set((String(finalState.final_response || '').match(/\b[A-Z]{2,6}-\d+\b/g) || []).map((k) => k.toUpperCase()))
+  );
+  const namedSources = namedKeys
+    .map((key) => {
+      const hasKey = new RegExp(`\\b${key}\\b`, 'i');
+      const found = (finalState.retrieved_memory?.items || [])
+        .filter((m: any) => m.sourceType !== 'godseye_chat' && hasKey.test(String(m.channelLabel || '')))
+        // The newest record of that task says where it stands now.
+        .sort((a: any, b: any) => new Date(b.createdAtUtc || 0).getTime() - new Date(a.createdAtUtc || 0).getTime())[0];
+      return found ? toMemorySource({ item: found, relevance: 0 }) : null;
+    })
+    .filter(Boolean) as any[];
 
   const cleanDocSnippet = (raw: string): string => {
     return String(raw || '')
@@ -1366,19 +1429,36 @@ export async function runGodsEyeAgent(
     ? workSources
     : foundNothing
     ? []
-    : ranked
-        .filter((src: any) => isBroadQuery || (src._relevance || 0) >= best * 0.6)
-        .slice(0, 6)
+    : Array.from(
+        new Map(
+          [...namedSources, ...ranked.filter((src: any) => isBroadQuery || (src._relevance || 0) >= best * 0.6)].map(
+            (src: any) => [src.id, src] as const
+          )
+        ).values()
+      )
+        .slice(0, Math.max(6, namedSources.length))
         .map(({ _relevance, _at, _nameHit, ...rest }: any) => rest);
 
+  // People's names as the records spell them.
+  const { data: memberRows } = await supabase
+    .from('workspace_members')
+    .select('profiles(first_name, last_name)')
+    .eq('workspace_id', context.workspaceId);
+  const fullNames = (memberRows || [])
+    .map((r: any) => [r.profiles?.first_name, r.profiles?.last_name].filter(Boolean).join(' ').trim())
+    .filter(Boolean);
+
   return {
-    response: finishAnswer(
-      String(finalState.final_response || ''),
-      range,
-      foundNothing,
-      finalState.person_work || null,
-      finalState.asked_person || null,
-      finalState.team_names || []
+    response: fixPersonNames(
+      finishAnswer(
+        String(finalState.final_response || ''),
+        range,
+        foundNothing,
+        finalState.person_work || null,
+        finalState.asked_person || null,
+        finalState.team_names || []
+      ),
+      fullNames
     ),
     sources: combinedSources,
     // Every document the answer was given, shown as a source or not, plus

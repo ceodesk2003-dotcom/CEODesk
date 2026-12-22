@@ -15,7 +15,6 @@ import TextButton from '../ui/TextButton';
 import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
 import AskGodsEye from './AskGodsEye';
-import HomeSearch from './HomeSearch';
 import HomeDynamicSlot from './HomeDynamicSlot';
 import { useHomeIntent } from './useHomeIntent';
 import type { HomePage, TaskPrefill } from '../../lib/home/intent';
@@ -68,6 +67,8 @@ export default function HomeView({
   onCreateProject,
   onOpenPage,
   onOpenTarget,
+  searchQuery = '',
+  searchSubmitRef,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -111,6 +112,10 @@ export default function HomeView({
   onOpenPage: (page: HomePage) => void;
   /** Opens a task, person, team, project, message, report, doc, or GodsEye with a question. */
   onOpenTarget: (target: SearchTarget) => void;
+  /** Words searched from the bar at the bottom: Home answers them in place of the briefing. */
+  searchQuery?: string;
+  /** Filled with Home's action for that answer (Search pressed again on the same words). */
+  searchSubmitRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const { currentWorkspace, currentUser, timeZone, capabilities } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
@@ -160,9 +165,9 @@ export default function HomeView({
       ? 'Today'
       : `Due ${new Date(`${due}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
 
-  // --- Search: what you type replaces the briefing area below -----------------
-  // Rules show a first view at once; the AI reads the words when typing pauses.
-  const [query, setQuery] = useState('');
+  // --- Search: words searched from the bar replace the briefing area below ----
+  // Rules show a first view at once; the AI reads the words as soon as they arrive.
+  const query = searchQuery;
   const active = query.trim().length > 0;
   const named = useMemo(
     () => ({
@@ -203,6 +208,13 @@ export default function HomeView({
     enterPending.current = false;
     submitRef.current?.();
   }, [waiting, result]);
+  useEffect(() => {
+    if (!searchSubmitRef) return;
+    searchSubmitRef.current = submit;
+    return () => {
+      searchSubmitRef.current = null;
+    };
+  });
 
   // What reviewers asked to change on your tasks that came back: shown under their rows.
   const sentBackIds = useMemo(
@@ -432,12 +444,15 @@ export default function HomeView({
     return issue && isTaskReviewer(issue, uid, capabilities, projects) ? issue : null;
   };
 
-  const list = (items: HomeItem[], more: { label: (n: number) => string; view: 'issues' | 'eod' }, empty: string) =>
+  // "and N more" opens the rest of that list right here: another page would
+  // filter differently and could show other rows (retest 40, H1 and H2).
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const list = (items: HomeItem[], more: { label: (n: number) => string; key: string }, empty: string) =>
     items.length === 0 ? (
       <EmptyState>{empty}</EmptyState>
     ) : (
       <>
-        {items.slice(0, LIST_LIMIT).map((item) => {
+        {(expanded[more.key] ? items : items.slice(0, LIST_LIMIT)).map((item) => {
           const late = lateTask(item);
           const toReview = late ? null : reviewTask(item);
           return (
@@ -483,8 +498,12 @@ export default function HomeView({
           );
         })}
         {items.length > LIST_LIMIT && (
-          <TextButton onClick={() => onOpenView(more.view)} sx={{ mt: 1, ml: -1 }}>
-            {more.label(items.length - LIST_LIMIT)}
+          <TextButton
+            aria-expanded={Boolean(expanded[more.key])}
+            onClick={() => setExpanded((prev) => ({ ...prev, [more.key]: !prev[more.key] }))}
+            sx={{ mt: 1, ml: -1 }}
+          >
+            {expanded[more.key] ? 'Show fewer' : more.label(items.length - LIST_LIMIT)}
           </TextButton>
         )}
       </>
@@ -517,9 +536,8 @@ export default function HomeView({
           Hi {firstName},
         </Typography>
 
-        <HomeSearch value={query} onChange={setQuery} onClear={() => setQuery('')} onSubmit={submit} />
-
         {active ? (
+          <Box sx={{ mt: { xs: 4, md: 5 } }}>
           <HomeDynamicSlot
             query={query}
             uid={uid}
@@ -543,6 +561,7 @@ export default function HomeView({
             onOpenTarget={onOpenTarget}
             onOpenReport={(report) => setOpenReport(report)}
           />
+          </Box>
         ) : (
           <>
         {!guide && !setup && !setupLoading && daily.status === 'loading' && <BriefingSkeleton />}
@@ -622,11 +641,11 @@ export default function HomeView({
                   {`and ${dueTodos.length - LIST_LIMIT} more to-dos`}
                 </TextButton>
               )}
-              {home.todayTasks.length > 0 && list(home.todayTasks, { label: (n) => `and ${n} more due today`, view: 'issues' }, '')}
+              {home.todayTasks.length > 0 && list(home.todayTasks, { label: (n) => `and ${n} more due today`, key: 'todayTasks' }, '')}
               {home.planned.length > 0 &&
                 list(
                   home.planned,
-                  { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, view: 'eod' },
+                  { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, key: 'planned' },
                   ''
                 )}
               {todayEmpty && (
@@ -641,12 +660,12 @@ export default function HomeView({
           </Box>
           <Box sx={{ ...fade(shown && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-needs" label="Needs you">
-              {list(home.needs, { label: (n) => `and ${n} more waiting`, view: 'issues' }, 'Nothing needs you right now.')}
+              {list(home.needs, { label: (n) => `and ${n} more waiting`, key: 'needs' }, 'Nothing needs you right now.')}
             </Section>
           </Box>
           <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
             <Section id="home-yesterday" label={home.lastDayLabel}>
-              {list(home.yesterday, { label: (n) => `and ${n} more`, view: 'eod' }, `Nothing was finished or reported ${when}.`)}
+              {list(home.yesterday, { label: (n) => `and ${n} more`, key: 'yesterday' }, `Nothing was finished or reported ${when}.`)}
             </Section>
           </Box>
 

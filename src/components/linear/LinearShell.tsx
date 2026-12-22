@@ -37,7 +37,7 @@ import IssuesWorkspace from './IssuesWorkspace';
 import ShortcutsDialog from './ShortcutsDialog';
 import { OPEN_DOC_EVENT } from '../../lib/linkedDocs';
 import { OPEN_TARGET_EVENT } from '../../lib/openTarget';
-import CommandPalette from './CommandPalette';
+import SearchBar from './CommandPalette';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
 import { canReportBug, openBugReport } from '../../lib/bugReport';
@@ -55,6 +55,7 @@ import { useToast } from '../../contexts/ToastContext';
 import NewProjectDialog from './NewProjectDialog';
 import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
+import DemoBar, { DEMO_BAR_HEIGHT, type DemoRole } from './shell/DemoBar';
 import type { SearchTarget } from './CommandPalette';
 import { PROJECT_TABS, type ProjectTab } from './projectTabs';
 import IssueDetailDrawer from './IssueDetailDrawer';
@@ -146,7 +147,7 @@ function readLocation() {
 }
 
 export default function LinearShell() {
-  const { currentWorkspace, currentUser, capabilities, signOut, workspaces } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, signOut, workspaces, userProfile } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   // Master admin, CEO and admins run the whole workspace. Everyone else (team
@@ -154,12 +155,20 @@ export default function LinearShell() {
   const isManager = Boolean(capabilities?.isManager);
   const teamScoped = !isManager;
   const runsTeams = isManager || Boolean(capabilities?.isLead);
+  // The shared demo company: no inviting, no renaming yourself (see DemoBar).
+  const isDemo = Boolean(currentWorkspace?.isDemo);
 
   // Role-based initial view from centralized capabilities or URL parameters
   const [activeView, setActiveView] = useState<ActiveView>(
     () => readLocation().view || 'home'
   );
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  // Search, at the bottom of every main page: in use or not, and its words.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  // The words Home answers on the page (the Search button pressed on Home).
+  const [homeQuery, setHomeQuery] = useState('');
+  // Home's own action for its answer (Search pressed again on the same words).
+  const homeSearchSubmitRef = useRef<(() => void) | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [showTeammateModal, setShowTeammateModal] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
@@ -291,6 +300,12 @@ export default function LinearShell() {
   // Once the steps are known, the address follows.
   const viewBlocked = locked.has(activeView as any);
   const shownView: ActiveView = viewBlocked ? 'home' : activeView;
+  // Home's answer belongs to Home: leaving the page puts the search back to empty.
+  useEffect(() => {
+    if (shownView === 'home' || !homeQuery) return;
+    setHomeQuery('');
+    setSearchText('');
+  }, [shownView, homeQuery]);
   useLayoutEffect(() => {
     if (stepsKnown && viewBlocked) {
       setActiveView('home');
@@ -919,19 +934,27 @@ export default function LinearShell() {
   const pageAction: { label: string; run: () => void; title?: string } | null =
     shownView === 'projects' && capabilities?.canCreateProject && !locked.has('projects')
       ? { label: 'New project', run: () => setNewProjectOpen(true) }
-      : shownView === 'teams' && isManager && !locked.has('teams')
+      : shownView === 'teams' && isManager && !isDemo && !locked.has('teams')
       ? { label: 'New team', run: () => setShowCreateTeamModal(true) }
       : canCreateTask
       ? { label: 'New task', run: openNewTask, title: `New task (${shortcutText(shortcutFor('newTask', isMacOS()))})` }
       : null;
 
+  // Leave the demo: forget the pass, sign out on this browser, back to the demo's door.
+  const leaveDemo = async () => {
+    await fetch('/api/demo/enter', { method: 'DELETE' }).catch(() => {});
+    await signOut().catch(() => {});
+    window.location.assign('/demo');
+  };
+
   return (
     <PeopleProvider members={members}>
+    {isDemo && <DemoBar current={(userProfile?.demo_role as DemoRole) || null} onLeave={leaveDemo} />}
     <Box
       sx={{
         display: 'flex',
         flexDirection: { xs: 'column', md: 'row' },
-        height: '100dvh',
+        height: isDemo ? `calc(100dvh - ${DEMO_BAR_HEIGHT}px)` : '100dvh',
         // 100% rather than 100vw: vw counts a visible scrollbar and overflows.
         width: '100%',
         bgcolor: linearTokens.colors.canvas,
@@ -1009,9 +1032,13 @@ export default function LinearShell() {
               },
               loading: loadingDepartments,
               emptyText: 'You’re not in a team yet.',
+              // Admins and up have a page of every team; this row is its door.
+              allLabel: 'All teams',
+              onOpenAll: isManager && !locked.has('teams') ? () => openView('teams') : undefined,
+              allActive: shownView === 'teams',
               addLabel: 'New team',
               // Always the last row for people who can make one, so the second team is as easy as the first.
-              onAdd: isManager && !locked.has('teams') ? () => setShowCreateTeamModal(true) : undefined,
+              onAdd: isManager && !isDemo && !locked.has('teams') ? () => setShowCreateTeamModal(true) : undefined,
             },
             {
               view: 'projects',
@@ -1032,6 +1059,10 @@ export default function LinearShell() {
               onSelectItem: (id: string) => openProject(id),
               loading: loadingProjects,
               emptyText: 'You’re not on a project yet.',
+              // Every project, finished ones too, on one page.
+              allLabel: 'All projects',
+              onOpenAll: () => openView('projects'),
+              allActive: shownView === 'projects',
               // Always the last row for people who can start one; it opens the window in place.
               addLabel: 'New project',
               onAdd: capabilities?.canCreateProject && !locked.has('projects') ? () => setNewProjectOpen(true) : undefined,
@@ -1050,22 +1081,55 @@ export default function LinearShell() {
             show: Boolean(capabilities?.canManageWorkspace),
           },
           // Team leads invite members into the teams they lead (the window limits the choices).
-          { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
+          { id: 'invite', label: 'Invite people', run: () => setShowTeammateModal(true), show: !isDemo && Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
           'divider',
-          { id: 'profile', label: 'Your name', run: () => setProfileNameOpen(true) },
-          { id: 'palette', label: 'Search', shortcut: 'palette', run: () => setCommandPaletteOpen(true), phoneOnly: true },
+          { id: 'profile', label: 'Your name', run: () => setProfileNameOpen(true), show: !isDemo },
           { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: 'shortcuts', run: () => setShortcutsOpen(true) },
-          { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection?choose=1') },
+          { id: 'switch', label: 'Switch workspace', run: () => navigate('/workspace/selection?choose=1'), show: !isDemo },
           { id: 'bug', label: 'Report a bug', run: () => void openBugReport(), show: canReportBug() },
           'divider',
-          { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
+          isDemo
+            ? { id: 'signout', label: 'Leave demo', run: () => void leaveDemo() }
+            : { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
         ]}
-        onOpenPalette={() => setCommandPaletteOpen(true)}
         onNewTask={canCreateTask ? openNewTask : undefined}
       />
 
       {/* Main Content Canvas */}
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
+        {/* Search: floats at the bottom of every main page. Pages with their own message box
+            at the bottom keep it there; ⌘K still brings the search up over them. */}
+        <SearchBar
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          value={searchText}
+          onValueChange={(v) => {
+            setSearchText(v);
+            if (!v.trim()) setHomeQuery('');
+          }}
+          onSearch={(q) => {
+            if (shownView !== 'home') return false;
+            if (q === homeQuery) homeSearchSubmitRef.current?.();
+            else setHomeQuery(q);
+            return true;
+          }}
+          hiddenAtRest={
+            shownView === 'inbox' ||
+            shownView === 'company' ||
+            shownView === 'godseye' ||
+            (shownView === 'teamview' && teamTab === 'channel') ||
+            (shownView === 'projectview' && projectTab === 'channel')
+          }
+          onSelectView={(view: ActiveView) => openView(view)}
+          onOpenInvite={isDemo ? undefined : () => setShowTeammateModal(true)}
+          onAskGodsEye={() => openView('godseye')}
+          onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          hidden={lockedList}
+          onTriggerCreateIssue={openNewTask}
+          data={searchData}
+          onOpen={openSearchTarget}
+        />
         {/* The page's one main action, top right, on the same line as "CEODesk" in the
             sidebar: "New project" on Projects, "New team" on Teams, "New task" everywhere
             else (⌘A still makes a task on every page). Wide screens; phones have their own. */}
@@ -1185,13 +1249,15 @@ export default function LinearShell() {
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
               onOpenReport={(report) => void openReport(report)}
-              onInvite={capabilities?.canManageWorkspace || capabilities?.isLead ? () => setShowTeammateModal(true) : undefined}
+              onInvite={!isDemo && (capabilities?.canManageWorkspace || capabilities?.isLead) ? () => setShowTeammateModal(true) : undefined}
               canCreateProject={Boolean(capabilities?.canCreateProject) && !locked.has('projects')}
               onCreateProject={() => setNewProjectOpen(true)}
               hiddenPages={homeHiddenPages}
               searchData={searchData}
               onOpenPage={(page) => openView(page)}
               onOpenTarget={openSearchTarget}
+              searchQuery={homeQuery}
+              searchSubmitRef={homeSearchSubmitRef}
             />
           )}
 
@@ -1233,9 +1299,13 @@ export default function LinearShell() {
               projects={visibleProjects}
               departments={visibleDepartments}
               members={visibleMembers}
+              // Every team and person, only to name a project's team and lead when they are
+              // outside your own team (Rohan on Platform's Signal Pilot).
+              allDepartments={departments}
+              allMembers={members}
               externalIssues={visibleIssues}
               onOpenProject={openProject}
-              onOpenCreateTeam={() => setShowCreateTeamModal(true)}
+              onOpenCreateTeam={isDemo ? undefined : () => setShowCreateTeamModal(true)}
               loading={loadingProjects}
             />
           )}
@@ -1293,9 +1363,10 @@ export default function LinearShell() {
               onOpenProject={openProject}
               onOpenIssue={openIssue}
               onOpenMembers={() => setActiveView('team')}
-              onRenameTeam={isManager ? handleRenameTeam : undefined}
-              onDeleteTeam={isManager ? handleDeleteTeam : undefined}
-              onCreateTeam={isManager ? () => setShowCreateTeamModal(true) : undefined}
+              // The demo's teams stay as built: no rename, delete or new team.
+              onRenameTeam={isManager && !isDemo ? handleRenameTeam : undefined}
+              onDeleteTeam={isManager && !isDemo ? handleDeleteTeam : undefined}
+              onCreateTeam={isManager && !isDemo ? () => setShowCreateTeamModal(true) : undefined}
               loadingIssues={loadingIssues}
               onIssueDeleted={handleIssueDeleted}
               onRefreshMembers={refreshMembers}
@@ -1314,7 +1385,7 @@ export default function LinearShell() {
               issues={visibleIssues}
               loading={loadingDepartments}
               onOpenTeam={(team: any) => openTeam(team)}
-              onCreateTeam={() => setShowCreateTeamModal(true)}
+              onCreateTeam={isDemo ? undefined : () => setShowCreateTeamModal(true)}
             />
           )}
 
@@ -1481,7 +1552,7 @@ export default function LinearShell() {
                 initialDepartments={visibleDepartments}
                 initialInvitations={invitations}
                 onOpenCreateTeam={() => setShowCreateTeamModal(true)}
-                onOpenInvite={() => setShowTeammateModal(true)}
+                onOpenInvite={isDemo ? undefined : () => setShowTeammateModal(true)}
                 onDeleteTeam={handleDeleteTeam}
                 onMemberChanged={(uid, patch) => {
                   // Patch the full list: admins only see part of it on this screen.
@@ -1614,19 +1685,6 @@ export default function LinearShell() {
         canGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
         hidden={lockedList}
       />
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={(shouldOpen) => setCommandPaletteOpen(shouldOpen || false)}
-        onSelectView={(view: ActiveView) => openView(view)}
-        onOpenInvite={() => setShowTeammateModal(true)}
-        onAskGodsEye={() => openView('godseye')}
-        onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-        hidden={lockedList}
-        onTriggerCreateIssue={openNewTask}
-        data={searchData}
-        onOpen={openSearchTarget}
-      />
 
       <QuickIssueModal
         open={Boolean(newTask)}
@@ -1673,7 +1731,7 @@ export default function LinearShell() {
         onClose={() => setNewProjectOpen(false)}
         departments={visibleDepartments}
         members={visibleMembers}
-        onOpenCreateTeam={() => setShowCreateTeamModal(true)}
+        onOpenCreateTeam={isDemo ? undefined : () => setShowCreateTeamModal(true)}
         onCreated={(project: any) => project?.id && openProject(project.id)}
       />
 

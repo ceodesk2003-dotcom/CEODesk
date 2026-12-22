@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children?: React.ReactNode }) {
           if (serverUserErr || !serverUserCheck?.user) {
             hydratedUserIdRef.current = null;
             clearSessionCache();
-            await supabase.auth.signOut().catch(() => {});
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
             setCurrentUser(null);
             setUserProfile(null);
             setWorkspaces({});

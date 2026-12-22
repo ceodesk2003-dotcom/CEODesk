@@ -148,6 +148,9 @@ export async function POST(request: NextRequest) {
     if (!ctx.isMember) {
       return NextResponse.json({ error: 'You are not a member of this workspace.' }, { status: 403 });
     }
+    if (ctx.isDemo) {
+      return NextResponse.json({ error: 'Adding documents is turned off in the demo.' }, { status: 403 });
+    }
 
     const saved = [];
     for (const item of items) {

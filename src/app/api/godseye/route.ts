@@ -10,6 +10,17 @@ const ANSWERS_PER_HOUR = 60;
 /** A question, not a document: long pastes cost a lot and belong in Docs. */
 const MAX_QUESTION_CHARS = 4000;
 
+/** The demo company's questions for the whole company, per day. */
+const DEMO_QUESTIONS_PER_DAY = 10;
+
+/** Midnight in India (UTC+5:30, no daylight saving), when the demo is rebuilt. */
+function startOfIndiaDay(now = new Date()): Date {
+  const offset = 330 * 60 * 1000;
+  const india = new Date(now.getTime() + offset);
+  india.setUTCHours(0, 0, 0, 0);
+  return new Date(india.getTime() - offset);
+}
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -61,6 +72,23 @@ export async function POST(req: NextRequest) {
         { error: 'You’ve asked GodsEye a lot in the last hour. Try again in a few minutes.' },
         { status: 429 }
       );
+    }
+
+    // The demo company shares DEMO_QUESTIONS_PER_DAY among all its visitors (India day).
+    const { data: ws } = await supabaseAdmin.from('workspaces').select('is_demo').eq('id', workspaceId).maybeSingle();
+    if (ws?.is_demo) {
+      const { count: todaysAnswers } = await supabaseAdmin
+        .from('ai_usage_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('workspace_id', workspaceId)
+        .eq('operation_type', 'chat_answer')
+        .gte('created_at', startOfIndiaDay().toISOString());
+      if ((todaysAnswers || 0) >= DEMO_QUESTIONS_PER_DAY) {
+        return NextResponse.json(
+          { error: 'The demo’s questions for today are used up. They come back at midnight, India time.' },
+          { status: 429 }
+        );
+      }
     }
 
     // Add new chats, comments and reports to GodsEye's memory first, so the

@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Modal, ModalDialog, Input, Box, Typography } from '@mui/joy';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Box, Typography, Textarea } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
 import { isEditableTarget, isModPressed, isOverlayOpen, type ShortcutId } from '../../lib/keyboardShortcuts';
@@ -22,6 +22,8 @@ import ChatBubbleOutlineRounded from '@mui/icons-material/ChatBubbleOutlineRound
 import AssignmentOutlined from '@mui/icons-material/AssignmentOutlined';
 import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
 import ModeCommentOutlined from '@mui/icons-material/ModeCommentOutlined';
+import SearchRounded from '@mui/icons-material/SearchRounded';
+import CloseRounded from '@mui/icons-material/CloseRounded';
 import { SEARCH_EXAMPLES } from '../../lib/search/examples';
 import { useTypedExamples } from '../../lib/search/useTypedExamples';
 import {
@@ -75,13 +77,17 @@ const COMMAND_ICON: Record<string, SearchRowIcon> = {
 const NO_SEARCH_DATA: SearchData = { issues: [], people: [], teams: [], projects: [] };
 
 /**
- * ⌘K: search. Finds pages and actions, people, teams, projects and tasks by
+ * Search: a bar at the bottom of every main page. Finds pages and actions, people, teams, projects and tasks by
  * name as you type (typos forgiven), then words inside tasks, comments,
  * messages, reports and docs from the server. Filter words ("blocked", "my",
  * a team's name, "last week") narrow it. Only what you can open is found.
  *
+ * Tapping the field (or ⌘K) lifts the bar above the keyboard, outlines the
+ * field and grows the Search button in; results rise above it as you type.
+ * Tapping anywhere else, or Esc, puts it back.
+ *
  * Global keys handled here:
- *   ⌘K / Shift+Space  open or close this palette
+ *   ⌘K                open or close the search
  *   C                 new task          ⌘E  report an error
  *   /                 Ask GodsEye
  *   ?                 Keyboard shortcuts
@@ -90,10 +96,37 @@ const NO_SEARCH_DATA: SearchData = { issues: [], people: [], teams: [], projects
  *   (Ctrl instead of ⌘ on Windows and Linux.)
  */
 const NO_HIDDEN: string[] = [];
+// One curve and one length for the whole morph, so the parts move as one.
+const MORPH = '250ms cubic-bezier(0.23, 1, 0.32, 1)';
+// How far the bar sits from the bottom edge, at rest.
+const BAR_GAP = 16;
 
-export default function CommandPalette({
+/** How much of the window the on-screen keyboard covers (0 with no keyboard), and the height left. */
+function useKeyboardInset() {
+  const [view, setView] = useState({ inset: 0, height: 0 });
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const measure = () =>
+      setView({ inset: Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)), height: Math.round(vv.height) });
+    measure();
+    vv.addEventListener('resize', measure);
+    vv.addEventListener('scroll', measure);
+    return () => {
+      vv.removeEventListener('resize', measure);
+      vv.removeEventListener('scroll', measure);
+    };
+  }, []);
+  return view;
+}
+
+export default function SearchBar({
   open,
-  onClose,
+  onOpenChange,
+  value,
+  onValueChange,
+  onSearch,
+  hiddenAtRest = false,
   onSelectView,
   onTriggerCreateIssue,
   onOpenInvite,
@@ -104,8 +137,18 @@ export default function CommandPalette({
   data = NO_SEARCH_DATA,
   onOpen,
 }: {
+  /** The bar is in use: lifted, outlined, with its results showing. */
   open: boolean;
-  onClose: (shouldOpen?: boolean) => void;
+  onOpenChange: (open: boolean) => void;
+  value: string;
+  onValueChange: (value: string) => void;
+  /**
+   * The Search button (or Enter with no result picked). Return true when the
+   * page answered it itself (Home shows its answer); otherwise the top result opens.
+   */
+  onSearch?: (query: string) => boolean;
+  /** Pages with their own message box at the bottom: the bar shows only while in use (⌘K). */
+  hiddenAtRest?: boolean;
   onSelectView: (view: any) => void;
   onTriggerCreateIssue?: () => void;
   onOpenInvite?: () => void;
@@ -118,13 +161,23 @@ export default function CommandPalette({
   onOpen?: (target: SearchTarget) => void;
 }) {
   const { capabilities } = useAuth();
-  const [search, setSearch] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const search = value;
+  const setSearch = onValueChange;
+  // -1: no result picked yet, so Enter searches. Arrow keys pick one; Enter then opens it.
+  const [selectedIndex, setSelectedIndex] = useState(-1);
+  const pickedByKey = useRef(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const keyboard = useKeyboardInset();
 
   const canCreate = Boolean(capabilities?.canCreateIssue) && !hidden.includes('issues');
   // Everyone has Projects in the sidebar; the page itself decides who may create or edit.
   const seesProjects = !hidden.includes('projects');
   const canGodsEye = Boolean(capabilities?.canUseGodsEye) && !hidden.includes('godseye');
+
+  // onOpenChange(false) is how every part of this file closes the bar.
+  const onClose = useCallback((shouldOpen?: boolean) => onOpenChange(Boolean(shouldOpen)), [onOpenChange]);
 
   useEffect(() => {
     const go = (view: string) => {
@@ -136,16 +189,10 @@ export default function CommandPalette({
     const handleKeyDown = (e: KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
 
-      // Open / close the palette
+      // Open / close the search
       if (isModPressed(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         onClose(!open);
-        return;
-      }
-
-      if (e.key === 'Escape' && open) {
-        e.preventDefault();
-        onClose(false);
         return;
       }
 
@@ -207,19 +254,41 @@ export default function CommandPalette({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenShortcuts, canCreate, seesProjects, canGodsEye, hidden]);
 
-  const close = () => onClose(false);
+  // A result leads somewhere: the bar settles and forgets the words.
+  const close = useCallback(() => {
+    onClose(false);
+    setSearch('');
+  }, [onClose, setSearch]);
 
+  // In use: the field has the keyboard, and the results start at the top.
+  // Put back: it lets go of it and shows the start of the words.
   useEffect(() => {
-    if (!open) setSearch('');
+    if (open) {
+      inputRef.current?.focus();
+      if (listRef.current) listRef.current.scrollTop = 0;
+    } else {
+      inputRef.current?.blur();
+      if (inputRef.current) inputRef.current.scrollTop = 0;
+    }
   }, [open]);
+
+  // Tapping anywhere else puts the bar back.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (barRef.current && !barRef.current.contains(e.target as Node)) onClose(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [open, onClose]);
 
   const commands: Command[] = useMemo(() => {
     const view = (view: string) => () => {
-      onClose(false);
+      close();
       onSelectView(view);
     };
     const action = (fn?: () => void) => () => {
-      onClose(false);
+      close();
       fn?.();
     };
     const list: Command[] = [
@@ -243,14 +312,15 @@ export default function CommandPalette({
         run: view('team'),
         show: Boolean(capabilities?.canManageWorkspace),
       },
-      { id: 'invite', label: 'Invite people', words: ['add people', 'add member', 'teammate', 'invite'], run: action(onOpenInvite), show: Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
+      { id: 'invite', label: 'Invite people', words: ['add people', 'add member', 'teammate', 'invite'], run: action(onOpenInvite), show: Boolean(onOpenInvite) && Boolean(capabilities?.canManageWorkspace || capabilities?.isLead) },
       { id: 'switch', label: 'Switch workspace', words: ['change workspace', 'other workspace', 'company'], run: action(onSwitchWorkspace), show: Boolean(onSwitchWorkspace) },
       { id: 'shortcuts', label: 'Keyboard shortcuts', words: ['keys', 'hotkeys', 'help'], shortcut: 'shortcuts', run: action(onOpenShortcuts), show: Boolean(onOpenShortcuts) },
     ];
     return list.filter((c) => c.show !== false && !hidden.includes(c.id));
-  }, [hidden, onClose, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, seesProjects, canGodsEye, capabilities?.canManageWorkspace, capabilities?.isTopLevel, capabilities?.isLead, onOpenShortcuts]);
+  }, [hidden, close, onSelectView, onTriggerCreateIssue, onAskGodsEye, onOpenInvite, onSwitchWorkspace, canCreate, seesProjects, canGodsEye, capabilities?.canManageWorkspace, capabilities?.isTopLevel, capabilities?.isLead, onOpenShortcuts]);
 
   const query = search.trim();
+  const hasText = query.length > 0;
   const searchCommands: SearchCommand[] = useMemo(
     () => commands.map((c) => ({ id: c.id, label: c.label, words: c.words, shortcut: c.shortcut, icon: COMMAND_ICON[c.id] || 'page', run: c.run })),
     [commands]
@@ -266,179 +336,375 @@ export default function CommandPalette({
     onDone: close,
   });
 
-  // While the box is empty, example searches type themselves into it, to show
-  // what search can find. Typing anything stops them.
+  // While the field is empty and in use, example searches type themselves into
+  // it, to show what search can find. Typing anything stops them.
   const typedExample = useTypedExamples(SEARCH_EXAMPLES, open && !search);
-  // The usual sentence shows until the first example starts, then never flashes back between examples.
-  const [examplesStarted, setExamplesStarted] = useState(false);
-  useEffect(() => {
-    if (typedExample) setExamplesStarted(true);
-  }, [typedExample]);
-  useEffect(() => {
-    if (!open) setExamplesStarted(false);
-  }, [open]);
 
   useEffect(() => {
-    setSelectedIndex(0);
+    setSelectedIndex(-1);
+    pickedByKey.current = false;
   }, [search, open]);
-  const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    if (pickedByKey.current) listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
+
+  // The Search button: the page answers it (Home), or the top result opens.
+  const runSearch = () => {
+    if (!hasText) return;
+    if (onSearch?.(query)) {
+      onClose(false);
+      return;
+    }
+    rows[0]?.run();
+  };
+
+  // Lifted above the on-screen keyboard while in use; the results get the room left above it.
+  const lift = open ? keyboard.inset : 0;
+  const resultsMax = keyboard.height ? `min(56vh, ${Math.max(160, keyboard.height - keyboard.inset - 140)}px)` : '56vh';
+  const shown = open || !hiddenAtRest;
 
   let index = -1;
   return (
-    // Opened from the keyboard many times a day: no entrance animation, it must feel instant.
-    <Modal open={open} onClose={close} slotProps={{ backdrop: { sx: { animation: 'none' } } }}>
-      <ModalDialog
-        aria-label="Search"
-        sx={{
-          animation: 'none',
-          width: 640,
-          maxWidth: '94vw',
-          maxHeight: '72vh',
-          p: 0,
-          overflow: 'hidden',
-          top: '18vh',
-          transform: 'translateX(-50%)',
-        }}
-      >
-        <Input
-          autoFocus
-          variant="plain"
-          placeholder={examplesStarted ? typedExample : 'Search tasks, people, messages, docs, or go to a page'}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          slotProps={{
-            input: {
-              'aria-label': 'Search',
-              role: 'combobox',
-              'aria-expanded': true,
-              'aria-controls': 'search-results',
-              'aria-activedescendant': rows[selectedIndex] ? `search-${rows[selectedIndex].key}` : undefined,
-            },
-          }}
-          onKeyDown={(e) => {
-            if (!rows.length) return;
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setSelectedIndex((i) => (i + 1) % rows.length);
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setSelectedIndex((i) => (i - 1 + rows.length) % rows.length);
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              (rows[selectedIndex] || rows[0]).run();
-            }
-          }}
+    <>
+      {/* The page fades into the bar: solid at the bottom, clear at the top, so lists soften as they pass under it. */}
+      {!hiddenAtRest && (
+        <Box
+          aria-hidden
           sx={{
-            px: 2.5,
-            py: 2,
-            bgcolor: 'transparent',
-            fontSize: t.typography.fontSize.body,
-            letterSpacing: t.typography.tracking.body,
-            // The box is part of the dialog, not a field inside it: no border or
-            // rounded corners of its own, just a line under it.
-            borderRadius: 0,
-            border: 'none',
-            borderBottom: `1px solid ${t.colors.borderSubtle}`,
-            '--Input-focusedThickness': '0px',
-            '&:hover, &.Mui-focused, &:focus-within': { borderColor: t.colors.borderSubtle },
-            // Room for letters that hang below the line (g, p, y).
-            '& input': { lineHeight: 1.5 },
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 112,
+            zIndex: 4,
+            pointerEvents: 'none',
+            background: `linear-gradient(to top, ${t.colors.canvas} 0%, ${t.colors.canvas} 38%, rgba(14, 14, 16, 0) 100%)`,
           }}
         />
-        {parsed.label && (
-          <Typography sx={{ px: 2.5, pt: 1.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-            {parsed.label}
-            {parsed.text ? ` with “${parsed.text}”` : ''}
-          </Typography>
-        )}
-        <Box ref={listRef} id="search-results" role="listbox" aria-label="Results" sx={{ overflowY: 'auto', px: 1, pt: 1, pb: 1 }}>
-          {resultCount === 0 && query ? (
-            <Typography sx={{ px: 1.5, py: 1.5, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
-              {searching ? 'Searching…' : failed ? 'Search didn’t finish. Check your connection and type again.' : `Nothing matches “${query}”.`}
+      )}
+      <Box
+        ref={barRef}
+        role="search"
+        aria-hidden={!shown || undefined}
+        inert={!shown || undefined}
+        onBlur={(e: React.FocusEvent) => {
+          // Tabbing out of the bar puts it back too.
+          if (open && e.relatedTarget && barRef.current && !barRef.current.contains(e.relatedTarget as Node)) onClose(false);
+        }}
+        sx={{
+          position: 'absolute',
+          left: '50%',
+          bottom: BAR_GAP,
+          width: { xs: 'calc(100% - 24px)', sm: 'min(680px, calc(100% - 48px))' },
+          zIndex: 5,
+          transform: `translate(-50%, ${-lift}px)`,
+          opacity: shown ? 1 : 0,
+          visibility: shown ? 'visible' : 'hidden',
+          transition: `transform ${MORPH}, opacity ${MORPH}, visibility 0s linear ${shown ? '0s' : '250ms'}`,
+          '@media (prefers-reduced-motion: reduce)': { transition: 'opacity 150ms ease' },
+        }}
+      >
+        {/* Results rise above the bar while it's in use. */}
+        <Box
+          sx={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 'calc(100% + 8px)',
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: resultsMax,
+            bgcolor: t.colors.elevated,
+            border: `1px solid ${t.colors.borderSubtle}`,
+            borderRadius: '14px',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
+            overflow: 'hidden',
+            opacity: open ? 1 : 0,
+            transform: open ? 'none' : 'translateY(8px) scale(0.98)',
+            transformOrigin: 'bottom center',
+            visibility: open ? 'visible' : 'hidden',
+            pointerEvents: open ? 'auto' : 'none',
+            transition: `opacity ${MORPH}, transform ${MORPH}, visibility 0s linear ${open ? '0s' : '250ms'}`,
+            '@media (prefers-reduced-motion: reduce)': { transform: 'none', transition: 'opacity 150ms ease' },
+          }}
+        >
+          {parsed.label && (
+            <Typography sx={{ px: 2.5, pt: 1.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+              {parsed.label}
+              {parsed.text ? ` with “${parsed.text}”` : ''}
             </Typography>
-          ) : null}
-          {groups.map((g, gi) => (
-            <Box key={`${g.title}-${gi}`} role="group" aria-label={g.title || undefined} sx={{ mt: gi === 0 ? 0 : 1 }}>
-              {g.title && (
-                <Typography sx={{ px: 1.5, pt: 1, pb: 0.5, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
-                  {g.title}
-                </Typography>
-              )}
-              {g.rows.map((row) => {
-                index += 1;
-                const idx = index;
-                const selected = idx === selectedIndex;
-                const Icon = ICONS[row.icon];
-                return (
-                  <Box
-                    key={row.key}
-                    id={`search-${row.key}`}
-                    role="option"
-                    aria-selected={selected}
-                    onClick={row.run}
-                    onMouseMove={() => selectedIndex !== idx && setSelectedIndex(idx)}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 2,
-                      px: 1.5,
-                      py: row.meta || row.snippet ? 0.875 : 0,
-                      minHeight: 40,
-                      borderRadius: t.radii.sm,
-                      cursor: 'pointer',
-                      bgcolor: selected ? t.colors.active : 'transparent',
-                    }}
-                  >
-                    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, minWidth: 0 }}>
-                      {/* Sits on the name's line, so rows with a passage keep it beside the name. */}
-                      <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', height: '1.5em', fontSize: t.typography.fontSize.regular, flexShrink: 0 }}>
-                        <Icon sx={{ fontSize: 16, color: selected ? t.colors.textSecondary : t.colors.textTertiary }} />
+          )}
+          <Box
+            ref={listRef}
+            id="search-results"
+            role="listbox"
+            aria-label="Results"
+            // Choosing a result keeps the keyboard on the field.
+            onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
+            sx={{ overflowY: 'auto', overscrollBehavior: 'contain', px: 1, py: 1 }}
+          >
+            {resultCount === 0 && query ? (
+              <Typography sx={{ px: 1.5, py: 1.5, fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
+                {searching ? 'Searching…' : failed ? 'Search didn’t finish. Check your connection and type again.' : `Nothing matches “${query}”.`}
+              </Typography>
+            ) : null}
+            {groups.map((g, gi) => (
+              <Box key={`${g.title}-${gi}`} role="group" aria-label={g.title || undefined} sx={{ mt: gi === 0 ? 0 : 1 }}>
+                {g.title && (
+                  <Typography sx={{ px: 1.5, pt: 1, pb: 0.5, fontSize: t.typography.fontSize.mini, color: t.colors.textTertiary }}>
+                    {g.title}
+                  </Typography>
+                )}
+                {g.rows.map((row) => {
+                  index += 1;
+                  const idx = index;
+                  const selected = idx === selectedIndex;
+                  const Icon = ICONS[row.icon];
+                  return (
+                    <Box
+                      key={row.key}
+                      id={`search-${row.key}`}
+                      role="option"
+                      aria-selected={selected}
+                      onClick={row.run}
+                      onMouseMove={() => {
+                        if (selectedIndex === idx) return;
+                        pickedByKey.current = false;
+                        setSelectedIndex(idx);
+                      }}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 2,
+                        px: 1.5,
+                        py: row.meta || row.snippet ? 0.875 : 0,
+                        minHeight: 40,
+                        borderRadius: t.radii.sm,
+                        cursor: 'pointer',
+                        bgcolor: selected ? t.colors.active : 'transparent',
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, minWidth: 0 }}>
+                        {/* Sits on the name's line, so rows with a passage keep it beside the name. */}
+                        <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', height: '1.5em', fontSize: t.typography.fontSize.regular, flexShrink: 0 }}>
+                          <Icon sx={{ fontSize: 16, color: selected ? t.colors.textSecondary : t.colors.textTertiary }} />
+                        </Box>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography
+                            noWrap
+                            sx={{
+                              fontSize: t.typography.fontSize.regular,
+                              letterSpacing: t.typography.tracking.regular,
+                              color: selected ? t.colors.textPrimary : t.colors.textSecondary,
+                            }}
+                          >
+                            {row.label}
+                          </Typography>
+                          {row.snippet && (
+                            <Typography
+                              sx={{
+                                mt: 0.25,
+                                fontSize: t.typography.fontSize.small,
+                                color: t.colors.textTertiary,
+                                display: '-webkit-box',
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: 'vertical',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <Snippet text={row.snippet} />
+                            </Typography>
+                          )}
+                          {row.meta && (
+                            <Typography noWrap sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                              {row.meta}
+                            </Typography>
+                          )}
+                        </Box>
                       </Box>
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography
-                        noWrap
-                        sx={{
-                          fontSize: t.typography.fontSize.regular,
-                          letterSpacing: t.typography.tracking.regular,
-                          color: selected ? t.colors.textPrimary : t.colors.textSecondary,
-                        }}
-                      >
-                        {row.label}
-                      </Typography>
-                      {row.snippet && (
-                        <Typography
-                          sx={{
-                            mt: 0.25,
-                            fontSize: t.typography.fontSize.small,
-                            color: t.colors.textTertiary,
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          <Snippet text={row.snippet} />
-                        </Typography>
-                      )}
-                      {row.meta && (
-                        <Typography noWrap sx={{ mt: 0.25, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                          {row.meta}
-                        </Typography>
-                      )}
+                      {row.shortcut && <Kbd id={row.shortcut} />}
                     </Box>
-                    </Box>
-                    {row.shortcut && <Kbd id={row.shortcut} />}
-                  </Box>
-                );
-              })}
-            </Box>
-          ))}
+                  );
+                })}
+              </Box>
+            ))}
+          </Box>
         </Box>
-      </ModalDialog>
-    </Modal>
+
+        {/* The bar: the field, and the Search button that grows in while it's in use. */}
+        <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: open ? 1 : 0, transition: `gap ${MORPH}` }}>
+          <Box
+            onClick={() => !open && onClose(true)}
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 1.25,
+              px: 2,
+              py: '11px',
+              minHeight: 46,
+              bgcolor: t.colors.elevated,
+              borderRadius: '23px',
+              border: '1px solid',
+              borderColor: open ? t.colors.accentBorder : 'transparent',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+              cursor: 'text',
+              transition: `border-color ${MORPH}`,
+            }}
+          >
+            <SearchRounded aria-hidden sx={{ mt: '2px', fontSize: 18, flexShrink: 0, color: t.colors.textTertiary }} />
+            <Textarea
+              variant="plain"
+              minRows={1}
+              // In use it grows to four lines; at rest the words keep to one.
+              maxRows={open ? 4 : 1}
+              value={search}
+              onChange={(e) => setSearch(e.target.value.replace(/\n/g, ' '))}
+              onFocus={() => !open && onClose(true)}
+              placeholder={open && typedExample ? typedExample : 'Search'}
+              slotProps={{
+                textarea: {
+                  ref: inputRef,
+                  'aria-label': 'Search tasks, people, messages, reports, docs and pages',
+                  role: 'combobox',
+                  'aria-expanded': open,
+                  'aria-controls': 'search-results',
+                  'aria-activedescendant': rows[selectedIndex] ? `search-${rows[selectedIndex].key}` : undefined,
+                  enterKeyHint: 'search',
+                  autoComplete: 'off',
+                  autoCorrect: 'off',
+                  spellCheck: false,
+                } as any,
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onClose(false);
+                } else if (e.key === 'ArrowDown' && rows.length) {
+                  e.preventDefault();
+                  pickedByKey.current = true;
+                  setSelectedIndex((i) => (i + 1) % rows.length);
+                } else if (e.key === 'ArrowUp' && rows.length) {
+                  e.preventDefault();
+                  pickedByKey.current = true;
+                  setSelectedIndex((i) => (i <= 0 ? rows.length - 1 : i - 1));
+                } else if (e.key === 'Enter') {
+                  // One line of words: Enter searches, or opens the result picked with the arrows.
+                  e.preventDefault();
+                  if (pickedByKey.current && rows[selectedIndex]) rows[selectedIndex].run();
+                  else runSearch();
+                }
+              }}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                p: 0,
+                minHeight: 0,
+                bgcolor: 'transparent',
+                boxShadow: 'none',
+                fontSize: t.typography.fontSize.body,
+                letterSpacing: t.typography.tracking.body,
+                lineHeight: 1.45,
+                color: t.colors.textPrimary,
+                '--Textarea-focusedThickness': '0px',
+                '--Textarea-paddingBlock': '0px',
+                '--Textarea-paddingInline': '0px',
+                '&:hover': { bgcolor: 'transparent' },
+                '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
+              }}
+            />
+            {/* At rest with words in it (Home's answer is showing): a × to clear them. */}
+            {!open && hasText ? (
+              <Box
+                component="button"
+                type="button"
+                aria-label="Clear search"
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  setSearch('');
+                }}
+                sx={{
+                  all: 'unset',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  width: 24,
+                  height: 24,
+                  mt: '-1px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  color: t.colors.textTertiary,
+                  transition: 'color 160ms ease, background-color 160ms ease',
+                  '&:hover': { color: t.colors.textPrimary, bgcolor: t.colors.hover },
+                  '&:focus-visible': { outline: `2px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+                }}
+              >
+                <CloseRounded sx={{ fontSize: 16 }} />
+              </Box>
+            ) : (
+              // At rest, its shortcut; it fades out as the field comes into use.
+              <Kbd
+                id="palette"
+                sx={{
+                  mt: '1px',
+                  flexShrink: 0,
+                  opacity: open ? 0 : 1,
+                  transform: open ? 'scale(0.9)' : 'none',
+                  transition: `opacity ${MORPH}, transform ${MORPH}`,
+                }}
+              />
+            )}
+          </Box>
+          {/* Grows in while the bar is in use; dim until there are words to search for. */}
+          <Box
+            aria-hidden={!open || undefined}
+            inert={!open || undefined}
+            sx={{
+              flexShrink: 0,
+              maxWidth: open ? 120 : 0,
+              opacity: open ? 1 : 0,
+              transform: open ? 'scale(1)' : 'scale(0.85)',
+              transformOrigin: 'right center',
+              overflow: 'hidden',
+              transition: `max-width ${MORPH}, opacity ${MORPH}, transform ${MORPH}`,
+              '@media (prefers-reduced-motion: reduce)': { transform: 'none', transition: 'opacity 150ms ease' },
+            }}
+          >
+            <Box
+              component="button"
+              type="button"
+              aria-disabled={!hasText || undefined}
+              onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
+              onClick={runSearch}
+              sx={{
+                all: 'unset',
+                boxSizing: 'border-box',
+                height: 48,
+                px: 2.25,
+                display: 'inline-flex',
+                alignItems: 'center',
+                borderRadius: '23px',
+                whiteSpace: 'nowrap',
+                fontSize: t.typography.fontSize.regular,
+                letterSpacing: t.typography.tracking.regular,
+                fontWeight: t.typography.weights.medium,
+                cursor: hasText ? 'pointer' : 'default',
+                bgcolor: hasText ? t.colors.buttonPrimaryBg : t.colors.elevated,
+                color: hasText ? t.colors.buttonPrimaryText : t.colors.textTertiary,
+                transition: `background-color ${MORPH}, color ${MORPH}`,
+                '&:hover': hasText ? { bgcolor: t.colors.buttonPrimaryHover } : undefined,
+                '&:focus-visible': { outline: `2px solid ${t.colors.focusRing}`, outlineOffset: 2 },
+              }}
+            >
+              Search
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    </>
   );
 }

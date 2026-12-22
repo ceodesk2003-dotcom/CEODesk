@@ -169,6 +169,10 @@ export default function PrivacyPage() {
             company’s workspace, such as tasks and reports, belongs to that company and may stay in its workspace.
           </li>
           <li>Error reports are kept by Sentry for a limited time and then deleted.</li>
+          <li>
+            If you try the demo company, we keep your internet address for one day after a wrong demo password, to
+            limit guessing. Anything you change in the demo is undone every night.
+          </li>
         </ul>
       </LegalSection>
 
@@ -190,6 +194,7 @@ export default function PrivacyPage() {
             whether you have already seen today’s briefing appear.
           </li>
           <li>While you accept an invitation, the invitation details, until you finish.</li>
+          <li>If you open the demo company, a cookie that lets you switch person for 8 hours without the password again.</li>
         </ul>
         <p>We do not use advertising or analytics cookies.</p>
       </LegalSection>

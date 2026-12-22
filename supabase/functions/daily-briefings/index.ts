@@ -229,12 +229,15 @@ async function run(db: SupabaseClient, options: { force?: boolean; userId?: stri
 
   // Who is due: 00:30–03:00 where they are, with no briefing for today yet.
   const memberships = await all<any>((a, b) => db.from('workspace_members').select('workspace_id, user_id').order('id').range(a, b));
-  const tzRows = await all<any>((a, b) => db.from('profiles').select('id, timezone').order('id').range(a, b));
+  const tzRows = await all<any>((a, b) => db.from('profiles').select('id, timezone, is_demo, demo_role').order('id').range(a, b));
   const tzOf = new Map(tzRows.map((p) => [p.id, isValidTimeZone(p.timezone) ? p.timezone : FALLBACK_TIMEZONE]));
+  // Demo people no visitor can sign in as never read a briefing: don't write one.
+  const neverReads = new Set(tzRows.filter((p) => p.is_demo && !p.demo_role).map((p) => p.id));
 
   const candidates: Due[] = [];
   for (const m of memberships) {
     if (options.userId && m.user_id !== options.userId) continue;
+    if (neverReads.has(m.user_id)) continue;
     const timeZone = tzOf.get(m.user_id) || FALLBACK_TIMEZONE;
     const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
     if (!options.force && (clock < '00:30' || clock >= '03:00')) continue;

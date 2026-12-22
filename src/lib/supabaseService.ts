@@ -12,7 +12,9 @@ export const getTodayDateKey = () => new Date().toISOString().split('T')[0];
 // ==============================================================================
 
 export async function signOutUser() {
-  const { error } = await supabase.auth.signOut();
+  // This browser only: demo visitors share accounts, and a global sign-out
+  // would end every other visitor's session too.
+  const { error } = await supabase.auth.signOut({ scope: 'local' });
   if (error) throw error;
   return true;
 }
@@ -332,6 +334,8 @@ export async function getWorkspaceDetails(workspaceId) {
     CeoUid: data.ceo_id,
     createdByUid: data.created_by,
     masterAdminUid: data.master_admin_id || data.created_by || null,
+    /** The shared demo company (Drishti Labs), rebuilt every night. */
+    isDemo: Boolean(data.is_demo),
     Departments: (departments || []).map(d => ({
       id: d.id,
       name: d.name,

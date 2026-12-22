@@ -29,6 +29,8 @@ export async function getUserWorkspaceAccessContext(
   /** Every team and project id in this workspace, to validate ids sent by a client. */
   workspaceDeptIds: Set<string>;
   workspaceProjIds: Set<string>;
+  /** The shared demo company: nothing is added from outside it (no Drive links, no uploads). */
+  isDemo: boolean;
 }> {
   const [
     { data: ws },
@@ -121,6 +123,7 @@ export async function getUserWorkspaceAccessContext(
     projDeptMap,
     workspaceDeptIds,
     workspaceProjIds,
+    isDemo: Boolean(ws?.is_demo),
   };
 }
 

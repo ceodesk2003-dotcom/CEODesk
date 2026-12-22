@@ -38,6 +38,9 @@ interface ProjectsViewProps {
   projects?: any[];
   departments?: any[];
   members?: any[];
+  /** Every team and person in the workspace, only for naming a project's team and lead. */
+  allDepartments?: any[];
+  allMembers?: any[];
   externalIssues?: any[];
   initialDepartmentId?: string | null;
   /** Opens the project's own page. */
@@ -51,6 +54,8 @@ export default function ProjectsView({
   projects = [],
   departments = [],
   members = [],
+  allDepartments,
+  allMembers,
   externalIssues,
   initialDepartmentId = null,
   onOpenProject,
@@ -97,15 +102,15 @@ export default function ProjectsView({
 
   const deptMap = useMemo(() => {
     const map: Record<string, any> = {};
-    departments.forEach((d) => { map[d.id] = d; });
+    (allDepartments || departments).forEach((d) => { map[d.id] = d; });
     return map;
-  }, [departments]);
+  }, [allDepartments, departments]);
 
   const memberMap = useMemo(() => {
     const map: Record<string, any> = {};
-    members.forEach((m) => { map[m.uid] = m; });
+    (allMembers || members).forEach((m) => { map[m.uid] = m; });
     return map;
-  }, [members]);
+  }, [allMembers, members]);
 
   const canRunTeam = (deptId: string | null | undefined) => Boolean(capabilities?.canRunTeam?.(deptId));
   // Teams this person may create projects in: every team for managers, led teams for leads.
@@ -182,9 +187,8 @@ export default function ProjectsView({
   const t = linearTokens;
   const embedded = Boolean(initialDepartmentId);
   const isOpen = (i: any) => i.status !== 'done' && i.status !== 'canceled';
-  const scopeIssues = embedded
-    ? issues.filter((i) => visibleProjects.some((p) => p.id === i.project_id))
-    : issues;
+  // The sentence adds up the rows below it: only the tasks of the projects listed.
+  const scopeIssues = issues.filter((i) => visibleProjects.some((p) => p.id === i.project_id));
   const openTotal = scopeIssues.filter(isOpen).length;
   const blockedTotal = scopeIssues.filter((i) => i.status === 'blocked').length;
   const errorTotal = scopeIssues.filter((i) => i.issue_type === 'bug' && isOpen(i)).length;
