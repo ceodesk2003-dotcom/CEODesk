@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { Box, Button, Typography } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 
@@ -49,6 +50,7 @@ export default function AuthLayout({
   onBack,
   navItems = [],
   width = 400,
+  legal = false,
 }: {
   title: string;
   intro?: React.ReactNode;
@@ -60,6 +62,8 @@ export default function AuthLayout({
   navItems?: AuthNavItem[];
   /** Width of the content column. */
   width?: number;
+  /** Show that continuing means agreeing to the Terms and the Privacy Policy (sign-in, sign-up). */
+  legal?: boolean;
 }) {
   const items: AuthNavItem[] = [...(onBack ? [{ label: 'Back', onClick: onBack }] : []), ...navItems];
   return (
@@ -147,6 +151,22 @@ export default function AuthLayout({
             <Box sx={{ mt: 3, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 0.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
               {footer}
             </Box>
+          )}
+          {legal && (
+            <Typography
+              sx={{
+                mt: 6,
+                fontSize: t.typography.fontSize.small,
+                lineHeight: 1.6,
+                color: t.colors.textTertiary,
+                '& a': { color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3 },
+                '@media (hover: hover)': { '& a:hover': { color: t.colors.textPrimary } },
+                '& a:focus-visible': { outline: `1px solid ${t.colors.textSecondary}`, outlineOffset: 2, borderRadius: '2px' },
+              }}
+            >
+              By continuing with Google, you agree to the <Link href="/terms">Terms of Service</Link> and the{' '}
+              <Link href="/privacy">Privacy Policy</Link>.
+            </Typography>
           )}
         </Box>
       </Box>

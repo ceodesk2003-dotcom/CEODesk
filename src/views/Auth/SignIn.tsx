@@ -60,6 +60,7 @@ function SignIn() {
         intro="Continue with the Google account you use for CEODesk."
         error={error}
         onBack={() => navigate('/')}
+        legal
         footer={
           <>
             No account yet?

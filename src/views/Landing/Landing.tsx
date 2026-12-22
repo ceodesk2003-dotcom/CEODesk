@@ -631,6 +631,12 @@ export default function Landing() {
           </p>
         </section>
       </main>
+
+      <footer className={styles.footer}>
+        <span>CEODesk</span>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </footer>
     </div>
   );
 }

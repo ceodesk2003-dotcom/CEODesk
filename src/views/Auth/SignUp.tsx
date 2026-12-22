@@ -136,6 +136,7 @@ const SignUp = () => {
         intro={intro}
         error={inviteDeclined ? undefined : error}
         onBack={() => navigate('/')}
+        legal
         footer={
           <>
             Already have an account?
