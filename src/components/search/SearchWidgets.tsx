@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Button } from '@mui/joy';
-import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
+import { Box } from '@mui/joy';
+import { linearTokens as t } from '../../theme/linearTheme';
 import IssuesWorkspace from '../linear/IssuesWorkspace';
 import { RowListSkeleton } from '../linear/ShimmerSkeleton';
 import EmptyState from '../ui/EmptyState';
@@ -12,7 +12,7 @@ import TextButton from '../ui/TextButton';
 import { PersonChip } from '../ui/People';
 import { getEodReportsBetween } from '../../lib/supabaseService';
 import { dateInTimeZone } from '../../lib/dates';
-import { Snippet, useWorkspaceSearch, type SearchData, type SearchTarget } from '../../lib/search/useWorkspaceSearch';
+import type { SearchTarget } from '../../lib/search/useWorkspaceSearch';
 import {
   OPEN_STATUSES,
   addDays,
@@ -23,23 +23,19 @@ import {
   filterTeams,
   rangeDays,
   type HomePage,
-  type HomeResult,
   type HomeWidget,
   type PeopleQuery,
   type ProjectQuery,
   type ReportQuery,
-  type TaskPrefill,
   type TaskQuery,
   type TeamQuery,
 } from '../../lib/home/intent';
-import { FilterChips, MOOD_LABEL, peopleChips, projectChips, reportChips, taskChips, teamChips, type Names } from './HomeFilters';
-
-export type { TaskPrefill } from '../../lib/home/intent';
+import { FilterChips, MOOD_LABEL, peopleChips, projectChips, reportChips, taskChips, teamChips, type Names } from '../home/HomeFilters';
 
 const LIST_LIMIT = 40;
 
 /** The app's own names for its pages, used on "Open …" buttons. */
-const PAGE_NAME: Record<HomePage, string> = {
+export const PAGE_NAME: Record<HomePage, string> = {
   notifications: 'Notifications',
   inbox: 'Inbox',
   issues: 'Tasks',
@@ -53,12 +49,19 @@ const PAGE_NAME: Record<HomePage, string> = {
   godseye: 'GodsEye',
 };
 
-type ButtonWidget = Extract<HomeWidget, { kind: 'action' | 'page' | 'ask' }>;
-const isButton = (w: HomeWidget): w is ButtonWidget => w.kind === 'action' || w.kind === 'page' || w.kind === 'ask';
+export type ButtonWidget = Extract<HomeWidget, { kind: 'action' | 'page' | 'ask' }>;
+export const isButton = (w: HomeWidget): w is ButtonWidget => w.kind === 'action' || w.kind === 'page' || w.kind === 'ask';
 
-type Shared = {
+/**
+ * What every list widget gets. The lists it shows come from what the person
+ * may see (issues, projects, people, teams); members and departments are the
+ * whole workspace, only to name who and which team.
+ */
+export type WidgetShared = {
   issues: any[];
   projects: any[];
+  people: any[];
+  teams: any[];
   departments: any[];
   members: any[];
   names: Names;
@@ -68,213 +71,16 @@ type Shared = {
   personName: (uid?: string | null) => string | undefined;
   onOpenPage: (page: HomePage) => void;
   onOpenTarget: (target: SearchTarget) => void;
+  /** Something else on the page has results: an empty list stays out of the way. */
+  hideIfEmpty?: boolean;
 };
 
-/**
- * What Home shows while there are words in the search: up to three of the
- * app's own widgets, chosen from the words. Nothing is written for the person:
- * each widget carries its fixed name, its settings as controls they can change
- * or remove, and the records. Actions are plain buttons that open the usual form.
- *
- * `submitRef` receives what Enter does.
- */
-export default function HomeDynamicSlot({
-  query,
-  uid,
-  result,
-  waiting,
-  issues,
-  projects,
-  departments,
-  members,
-  workspaceId,
-  timeZone,
-  searchData,
-  hidden,
-  submitRef,
-  onAddTask,
-  onAddTodo,
-  onCreateTeam,
-  onCreateProject,
-  onInvite,
-  onOpenPage,
-  onOpenTarget,
-  onOpenReport,
-}: {
-  query: string;
-  uid?: string | null;
-  result: HomeResult;
-  waiting: boolean;
-  issues: any[];
-  projects: any[];
-  departments: any[];
-  members: any[];
-  workspaceId?: string;
-  timeZone: string;
-  searchData: SearchData;
-  hidden: string[];
-  submitRef: React.MutableRefObject<(() => void) | null>;
-  onAddTask: (prefill?: TaskPrefill) => void;
-  /** Opens the To-do page with these words in its add box. */
-  onAddTodo: (title: string) => void;
-  onCreateTeam: () => void;
-  onCreateProject?: () => void;
-  onInvite?: () => void;
-  onOpenPage: (page: HomePage) => void;
-  onOpenTarget: (target: SearchTarget) => void;
-  /** Opens a report in Home's side panel. */
-  onOpenReport: (report: any) => void;
-}) {
-  const widgets = result.widgets;
-  const names = useMemo<Names>(
-    () => ({
-      teams: departments.map((d) => ({ id: d.id, name: d.name })).filter((x) => x.id && x.name),
-      projects: projects.map((p) => ({ id: p.id, name: p.name })).filter((x) => x.id && x.name),
-      people: members.map((m) => ({ id: m.uid, name: m.name })).filter((x) => x.id && x.name),
-      me: uid,
-    }),
-    [departments, projects, members, uid]
-  );
-  const shared: Shared = {
-    issues,
-    projects,
-    departments,
-    members,
-    names,
-    timeZone,
-    hidden,
-    teamName: (id) => (id ? departments.find((d) => d.id === id)?.name : undefined),
-    personName: (uid) => (uid ? members.find((m) => m.uid === uid)?.name : undefined),
-    onOpenPage,
-    onOpenTarget,
-  };
+export const buttonKey = (w: ButtonWidget) => (w.kind === 'action' ? `${w.action}:${w.task?.type || ''}` : w.kind === 'page' ? `page:${w.page}` : 'ask');
 
-  // One search at a time: the first search widget, if any.
-  const searchWidget = widgets.find((w): w is Extract<HomeWidget, { kind: 'search' }> => w.kind === 'search');
-  const search = useWorkspaceSearch({
-    query: searchWidget ? searchWidget.text || query : '',
-    // Runs while the AI reads too: if the AI keeps the search, the results are already there.
-    enabled: Boolean(searchWidget),
-    data: searchData,
-    hidden,
-    kinds: searchWidget?.kinds,
-    onOpen: onOpenTarget,
-  });
-
-  const run = (w: ButtonWidget) => () => {
-    if (w.kind === 'page') return onOpenPage(w.page);
-    if (w.kind === 'ask') return onOpenTarget({ type: 'ask', question: w.question || query, send: true });
-    if (w.action === 'create_task') onAddTask(w.task);
-    else if (w.action === 'create_todo') onAddTodo(w.task?.title || '');
-    else if (w.action === 'create_team') onCreateTeam();
-    else if (w.action === 'create_project') onCreateProject?.();
-    else if (w.action === 'write_report') onOpenPage('eod');
-    else if (w.action === 'invite') onInvite?.();
-  };
-
-  // --- What Enter does: the first widget's main thing, if it has exactly one ----------------
-  const first = widgets[0];
-  submitRef.current =
-    waiting || !first
-      ? null
-      : isButton(first)
-        ? run(first)
-        : first.kind === 'search'
-          ? search.rows[0]?.run || null
-          : singleTarget(first, shared);
-
-  if (waiting) {
-    return (
-      <Slot>
-        <RowListSkeleton rows={3} avatar={false} />
-      </Slot>
-    );
-  }
-
-  // Buttons next to each other share one row.
-  const blocks: (HomeWidget | ButtonWidget[])[] = [];
-  widgets.forEach((w) => {
-    const last = blocks[blocks.length - 1];
-    if (isButton(w) && Array.isArray(last)) last.push(w);
-    else blocks.push(isButton(w) ? [w] : w);
-  });
-
-  return (
-    <Box sx={{ mt: 3, maxWidth: 760 }}>
-      {blocks.map((b, i) => {
-        const gap = { mt: i === 0 ? 0 : 6 };
-        if (Array.isArray(b)) {
-          return (
-            <Slot key={`buttons:${b.map(buttonKey).join(',')}`} sx={gap}>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
-                {b.map((w, j) =>
-                  j === 0 ? (
-                    <Button key={buttonKey(w)} onClick={run(w)} sx={primaryButtonSx}>
-                      {buttonText(w, PAGE_NAME)}
-                    </Button>
-                  ) : (
-                    <TextButton key={buttonKey(w)} onClick={run(w)}>
-                      {buttonText(w, PAGE_NAME)}
-                    </TextButton>
-                  )
-                )}
-              </Box>
-            </Slot>
-          );
-        }
-        // Keyed by kind and place, so the widget settles in once and not on every keystroke.
-        // The inner key resets the widget's controls when the search asks for something else.
-        const key = `${i}:${b.kind}`;
-        switch (b.kind) {
-          case 'tasks':
-            return (
-              <Slot key={key} sx={gap}>
-                <TasksWidget key={JSON.stringify(b.q)} initial={b.q} {...shared} />
-              </Slot>
-            );
-          case 'reports':
-            return (
-              <Slot key={key} sx={gap}>
-                <ReportsWidget key={JSON.stringify(b.q)} initial={b.q} workspaceId={workspaceId} onOpenReport={onOpenReport} {...shared} />
-              </Slot>
-            );
-          case 'people':
-            return (
-              <Slot key={key} sx={gap}>
-                <PeopleWidget key={JSON.stringify(b.q)} initial={b.q} {...shared} />
-              </Slot>
-            );
-          case 'projects':
-            return (
-              <Slot key={key} sx={gap}>
-                <ProjectsWidget key={JSON.stringify(b.q)} initial={b.q} {...shared} />
-              </Slot>
-            );
-          case 'teams':
-            return (
-              <Slot key={key} sx={gap}>
-                <TeamsWidget key={JSON.stringify(b.q)} initial={b.q} {...shared} />
-              </Slot>
-            );
-          case 'search':
-            return (
-              <Slot key={key} sx={gap}>
-                <SearchWidget search={search} kinds={b.kinds} />
-              </Slot>
-            );
-          default:
-            return null;
-        }
-      })}
-    </Box>
-  );
-}
-
-const buttonKey = (w: ButtonWidget) => (w.kind === 'action' ? `${w.action}:${w.task?.type || ''}` : w.kind === 'page' ? `page:${w.page}` : 'ask');
-
-function buttonText(w: ButtonWidget, pageName: Record<HomePage, string>): string {
+/** The app's own name for a button: never written by the AI. */
+export function buttonText(w: ButtonWidget): string {
   if (w.kind === 'ask') return 'Ask GodsEye';
-  if (w.kind === 'page') return w.page === 'godseye' ? 'Ask GodsEye' : `Open ${pageName[w.page]}`;
+  if (w.kind === 'page') return w.page === 'godseye' ? 'Ask GodsEye' : `Open ${PAGE_NAME[w.page]}`;
   switch (w.action) {
     case 'create_task':
       return w.task?.type === 'bug' ? 'New error' : 'New task';
@@ -291,30 +97,30 @@ function buttonText(w: ButtonWidget, pageName: Record<HomePage, string>): string
   }
 }
 
-/** Enter on a list opens its only row (as first asked for), and does nothing otherwise. */
-function singleTarget(w: HomeWidget, s: Shared): (() => void) | null {
-  if (w.kind === 'people') {
-    const list = filterPeople(s.members, s.projects, w.q);
-    return list.length === 1 ? () => s.onOpenTarget({ type: 'person', uid: list[0].uid }) : null;
+/** How many rows a list widget starts with (null: it loads its own, like reports). */
+export function widgetCount(w: HomeWidget, s: WidgetShared): number | null {
+  switch (w.kind) {
+    case 'tasks':
+      return filterTasks(s.issues, w.q, s.timeZone).length;
+    case 'people':
+      return filterPeople(s.people, s.projects, w.q).length;
+    case 'projects':
+      return filterProjects(s.projects, w.q).length;
+    case 'teams':
+      return filterTeams(s.teams, s.members, w.q).length;
+    default:
+      return null;
   }
-  if (w.kind === 'projects') {
-    const list = filterProjects(s.projects, w.q);
-    return list.length === 1 ? () => s.onOpenTarget({ type: 'project', projectId: list[0].id, tab: 'tasks' }) : null;
-  }
-  if (w.kind === 'teams') {
-    const list = filterTeams(s.departments, s.members, w.q);
-    return list.length === 1 ? () => s.onOpenTarget({ type: 'team', teamId: list[0].id, tab: 'tasks' }) : null;
-  }
-  return null;
 }
 
 const openCount = (list: any[]) => list.filter((i) => OPEN_STATUSES.includes(i.status)).length;
 
 // --- Widgets ------------------------------------------------------------------------------
 
-function TasksWidget({ initial, issues, projects, departments, members, names, timeZone }: Shared & { initial: TaskQuery }) {
+export function TasksWidget({ initial, issues, projects, departments, members, names, timeZone, hideIfEmpty }: WidgetShared & { initial: TaskQuery }) {
   const [q, setQ] = useState(initial);
   const tasks = useMemo(() => filterTasks(issues, q, timeZone), [issues, q, timeZone]);
+  if (hideIfEmpty && tasks.length === 0) return null;
   return (
     <Section label="Tasks" sx={{ mt: 0 }}>
       <FilterChips chips={taskChips(q, setQ, names)} />
@@ -337,7 +143,7 @@ function TasksWidget({ initial, issues, projects, departments, members, names, t
   );
 }
 
-function ReportsWidget({
+export function ReportsWidget({
   initial,
   workspaceId,
   onOpenReport,
@@ -347,10 +153,19 @@ function ReportsWidget({
   teamName,
   personName,
   onOpenPage,
-}: Shared & { initial: ReportQuery; workspaceId?: string; onOpenReport: (report: any) => void }) {
+  hideIfEmpty,
+  onCount,
+}: WidgetShared & { initial: ReportQuery; workspaceId?: string; onOpenReport: (report: any) => void; onCount?: (n: number | null) => void }) {
   const [q, setQ] = useState(initial);
   const reports = useReports(workspaceId, q, timeZone);
   const shown = useMemo(() => (reports.rows ? filterReports(reports.rows, q, timeZone) : []), [reports.rows, q, timeZone]);
+  // The page needs to know when this list has rows (it loads its own).
+  const count = reports.rows ? shown.length : null;
+  useEffect(() => {
+    onCount?.(count);
+  }, [count, onCount]);
+  // Still loading, or nothing found, while other things on the page have results: stay out of the way.
+  if (hideIfEmpty && (shown.length === 0 || !reports.rows)) return null;
   const byDay = groupBy(shown.slice(0, LIST_LIMIT), (r) => r.report_date);
   return (
     <Section label="Reports" sx={{ mt: 0 }}>
@@ -391,9 +206,10 @@ function ReportsWidget({
   );
 }
 
-function PeopleWidget({ initial, issues, members, projects, names, teamName, onOpenTarget }: Shared & { initial: PeopleQuery }) {
+export function PeopleWidget({ initial, issues, people: visible, projects, names, teamName, onOpenTarget, hideIfEmpty }: WidgetShared & { initial: PeopleQuery }) {
   const [q, setQ] = useState(initial);
-  const people = useMemo(() => filterPeople(members, projects, q), [members, projects, q]);
+  const people = useMemo(() => filterPeople(visible, projects, q), [visible, projects, q]);
+  if (hideIfEmpty && people.length === 0) return null;
   return (
     <Section label="People" sx={{ mt: 0 }}>
       <FilterChips chips={peopleChips(q, setQ, names)} />
@@ -426,9 +242,10 @@ function PeopleWidget({ initial, issues, members, projects, names, teamName, onO
   );
 }
 
-function ProjectsWidget({ initial, issues, projects, names, teamName, personName, onOpenTarget }: Shared & { initial: ProjectQuery }) {
+export function ProjectsWidget({ initial, issues, projects, names, teamName, personName, onOpenTarget, hideIfEmpty }: WidgetShared & { initial: ProjectQuery }) {
   const [q, setQ] = useState(initial);
   const list = useMemo(() => filterProjects(projects, q), [projects, q]);
+  if (hideIfEmpty && list.length === 0) return null;
   return (
     <Section label="Projects" sx={{ mt: 0 }}>
       <FilterChips chips={projectChips(q, setQ, names)} />
@@ -464,9 +281,10 @@ function ProjectsWidget({ initial, issues, projects, names, teamName, personName
   );
 }
 
-function TeamsWidget({ initial, issues, departments, members, names, onOpenTarget }: Shared & { initial: TeamQuery }) {
+export function TeamsWidget({ initial, issues, teams, members, names, onOpenTarget, hideIfEmpty }: WidgetShared & { initial: TeamQuery }) {
   const [q, setQ] = useState(initial);
-  const list = useMemo(() => filterTeams(departments, members, q), [departments, members, q]);
+  const list = useMemo(() => filterTeams(teams, members, q), [teams, members, q]);
+  if (hideIfEmpty && list.length === 0) return null;
   return (
     <Section label="Teams" sx={{ mt: 0 }}>
       <FilterChips chips={teamChips(q, setQ, names)} />
@@ -491,58 +309,10 @@ function TeamsWidget({ initial, issues, departments, members, names, onOpenTarge
   );
 }
 
-const SEARCH_NAME: Record<string, string> = { doc: 'Docs', message: 'Messages', comment: 'Comments', report: 'Reports', task: 'Tasks' };
-
-function SearchWidget({ search, kinds }: { search: ReturnType<typeof useWorkspaceSearch>; kinds?: string[] }) {
-  const name = kinds?.length === 1 ? SEARCH_NAME[kinds[0]] || 'Results' : 'Results';
-  const nothing = !search.searching && search.resultCount === 0;
-  if (search.searching && search.resultCount === 0) {
-    return (
-      <Section label={name} sx={{ mt: 0 }}>
-        <RowListSkeleton rows={3} avatar={false} />
-      </Section>
-    );
-  }
-  if (nothing) {
-    return (
-      <Section label={name} sx={{ mt: 0 }}>
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
-          <EmptyState>{search.failed ? 'Search didn’t finish' : 'Nothing found'}</EmptyState>
-        </Box>
-      </Section>
-    );
-  }
-  return (
-    <>
-      {search.groups.map((g, gi) => (
-        <Section key={`${g.title}-${gi}`} label={g.title || name} sx={{ mt: gi === 0 ? 0 : 4 }}>
-          {g.rows.map((row) => (
-            <Row
-              key={row.key}
-              title={
-                <>
-                  {row.label}
-                  {row.snippet ? (
-                    <Box component="span" sx={{ display: 'block', mt: 0.5, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-                      <Snippet text={row.snippet} />
-                    </Box>
-                  ) : null}
-                </>
-              }
-              meta={[row.meta]}
-              onClick={row.run}
-            />
-          ))}
-        </Section>
-      ))}
-    </>
-  );
-}
-
 // --- Pieces -------------------------------------------------------------------------------
 
 /** A widget settles in, so a swap doesn't snap. Its key decides when this plays. */
-function Slot({ children, sx }: { children: React.ReactNode; sx?: object }) {
+export function Slot({ children, sx }: { children: React.ReactNode; sx?: object }) {
   return (
     <Box
       sx={{

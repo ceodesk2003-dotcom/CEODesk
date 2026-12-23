@@ -90,7 +90,8 @@ export type HomeWidget =
   | { kind: 'page'; page: HomePage }
   | { kind: 'ask'; question: string };
 
-export const MAX_WIDGETS = 3;
+/** Every related component, most related first (the search page shows them all). */
+export const MAX_WIDGETS = 6;
 
 export type HomeResult = {
   /** Most relevant first; at most MAX_WIDGETS. */
@@ -395,7 +396,7 @@ export function topicWords(query: string, ctx: Pick<HomeIntentContext, 'uid' | '
     [...ctx.people, ...ctx.teams, ...ctx.projects].flatMap((n) => normalize(n.name).split(' ')).filter((w) => w.length >= 3)
   );
   const noise =
-    /^(tasks?|issues?|bugs?|errors?|to-?dos?|todos|reports?|updates?|people|members|projects?|teams?|docs?|documents?|messages?|show|me|my|mine|all|open|blocked|stuck|done|finished|pending|overdue|late|urgent|unassigned|today|yesterday|this|last|next|week|month|days|at|risk|on|track|for|in|of|by|from|with|about|the|a|an|and|what|which|who|is|are|did|do|does|has|have|was|were|any|some|please)$/;
+    /^(tasks?|issues?|bugs?|errors?|to-?dos?|todos|reports?|updates?|people|members|projects?|teams?|docs?|documents?|messages?|show|me|my|mine|all|open|blocked|stuck|done|finished|pending|overdue|late|urgent|unassigned|today|yesterday|this|last|next|week|month|days|at|risk|on|track|for|in|of|by|from|with|about|the|a|an|and|what|which|who|whom|whose|why|how|when|where|is|are|am|be|been|did|do|does|has|have|was|were|will|would|should|could|can|it|its|there|any|some|please)$/;
   return parsed.text
     .split(' ')
     .filter((w) => w && !names.has(w) && !noise.test(w) && !/^\d+$/.test(w))
@@ -417,6 +418,9 @@ export function classifyHome(raw: string, ctx: HomeIntentContext): HomeResult {
   const bare = lower.replace(/^(open|go to|goto|show|show me|take me to|view)\s+/, '').replace(/^(my|the)\s+/, '').trim();
   const isQuestion = /\?\s*$/.test(query) || QUESTION_START_RE.test(lower);
   const range = rangeIn(lower);
+
+  // A task's key ("CEO-114") names one task exactly: its record, no AI (run 46 check: the AI buried it under a list).
+  if (/^[a-z]{2,6}-?\d+$/i.test(query)) return one({ kind: 'search', text: query, kinds: ['task'] });
 
   // --- Do something: a button that opens the usual form ---------------------------
   if (ctx.canInvite && INVITE_RE.test(lower)) return one({ kind: 'action', action: 'invite' });

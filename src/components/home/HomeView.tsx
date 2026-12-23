@@ -1,7 +1,7 @@
 'use client';
 
 import { BriefingSkeleton, RowListSkeleton } from '../linear/ShimmerSkeleton';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
@@ -15,10 +15,7 @@ import TextButton from '../ui/TextButton';
 import SidePanel from '../ui/SidePanel';
 import Briefing from './Briefing';
 import AskGodsEye from './AskGodsEye';
-import HomeDynamicSlot from './HomeDynamicSlot';
-import { useHomeIntent } from './useHomeIntent';
-import type { HomePage, TaskPrefill } from '../../lib/home/intent';
-import type { SearchData, SearchTarget } from '../../lib/search/useWorkspaceSearch';
+import type { HomePage } from '../../lib/home/intent';
 import { askSuggestionsFor } from '../../lib/home/askSuggestions';
 import { useHomeReports } from './useHomeReports';
 import { useDailyBriefing } from './useDailyBriefing';
@@ -26,6 +23,7 @@ import HomeTodoRow from './HomeTodoRow';
 import LateTaskActions from './LateTaskActions';
 import ReviewActions from './ReviewActions';
 import { getChangesAskedNotes } from '../../lib/supabaseService';
+import { useDemoVisitorName } from '../linear/shell/DemoWelcome';
 import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
 import { useMyTodos } from '../todos/useMyTodos';
 import { dateInTimeZone, isOnLocalDate } from '../../lib/dates';
@@ -54,21 +52,16 @@ export default function HomeView({
   canCreateTask = true,
   canCreateProject = false,
   hiddenPages = [],
-  searchData,
   setup,
   setupLoading = false,
   onCreateTeam,
   onAddTask,
-  onAddTodo,
   onOpenIssue,
   onOpenView,
   onOpenReport,
   onInvite,
   onCreateProject,
   onOpenPage,
-  onOpenTarget,
-  searchQuery = '',
-  searchSubmitRef,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -90,17 +83,13 @@ export default function HomeView({
   canCreateProject?: boolean;
   /** Pages the person can't open (not allowed, or not set up yet): search never offers them. */
   hiddenPages?: string[];
-  /** What the search looks through: the tasks, people, teams and projects the person can see. */
-  searchData: SearchData;
   /** The new workspace's next first step, for the people who run it; null once set up. */
   setup: Exclude<SetupStep, 'done'> | null;
   /** The workspace's first steps aren't known yet: show nothing below the greeting rather than guess. */
   setupLoading?: boolean;
   onCreateTeam: () => void;
-  /** Opens the new-task form, optionally seeded from the search. */
-  onAddTask: (prefill?: TaskPrefill) => void;
-  /** Opens the To-do page with these words ready to add. */
-  onAddTodo: (title: string) => void;
+  /** Opens the new-task form (the first-steps guide). */
+  onAddTask: () => void;
   onOpenIssue: (issueId: string) => void;
   onOpenView: (view: 'issues' | 'eod' | 'godseye') => void;
   /** Opens the Reports page at this report and points it out. */
@@ -110,16 +99,13 @@ export default function HomeView({
   onCreateProject?: () => void;
   /** Opens a page of the app. */
   onOpenPage: (page: HomePage) => void;
-  /** Opens a task, person, team, project, message, report, doc, or GodsEye with a question. */
-  onOpenTarget: (target: SearchTarget) => void;
-  /** Words searched from the bar at the bottom: Home answers them in place of the briefing. */
-  searchQuery?: string;
-  /** Filled with Home's action for that answer (Search pressed again on the same words). */
-  searchSubmitRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const { currentWorkspace, currentUser, timeZone, capabilities } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
-  const firstName = String(currentUser?.firstname || currentUser?.name || '').trim().split(/\s+/)[0] || 'there';
+  // In the demo, greet the visitor by the name they gave, not the shared demo account's.
+  const visitorName = useDemoVisitorName(Boolean(currentWorkspace?.isDemo));
+  const firstName =
+    visitorName || String(currentUser?.firstname || currentUser?.name || '').trim().split(/\s+/)[0] || 'there';
   const workspaceId = currentWorkspace?.id;
   const { reports, status: reportStatus, retry } = useHomeReports(workspaceId, timeZone);
   const toast = useToast();
@@ -164,57 +150,6 @@ export default function HomeView({
     due === todayLocal
       ? 'Today'
       : `Due ${new Date(`${due}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
-
-  // --- Search: words searched from the bar replace the briefing area below ----
-  // Rules show a first view at once; the AI reads the words as soon as they arrive.
-  const query = searchQuery;
-  const active = query.trim().length > 0;
-  const named = useMemo(
-    () => ({
-      teams: departments.map((d: any) => ({ id: d.id, name: d.name })),
-      projects: projects.map((p: any) => ({ id: p.id, name: p.name })),
-      people: members
-        .map((m: any) => ({ id: m.uid || m.id, name: m.name || `${m.firstname || ''} ${m.lastname || ''}`.trim() }))
-        .filter((m: any) => m.id && m.name),
-      projectTeams: Object.fromEntries(projects.map((p: any) => [p.id, { teamId: p.department_id || null, finished: p.status === 'completed' }])),
-      jobTitles: Object.fromEntries(members.filter((m: any) => m.jobTitle).map((m: any) => [m.uid, String(m.jobTitle)])),
-    }),
-    [departments, projects, members]
-  );
-  const { result, waiting } = useHomeIntent(query, {
-    ...named,
-    uid,
-    workspaceId,
-    timeZone,
-    canUseGodsEye,
-    canInvite: Boolean(onInvite),
-    canCreateTask,
-    canCreateTeam,
-    canCreateProject: canCreateProject && Boolean(onCreateProject),
-    hiddenPages,
-  });
-  const submitRef = useRef<(() => void) | null>(null);
-  // Enter pressed while the AI is still reading: act as soon as it answers.
-  const enterPending = useRef(false);
-  const submit = () => {
-    if (waiting) enterPending.current = true;
-    else submitRef.current?.();
-  };
-  useEffect(() => {
-    enterPending.current = false;
-  }, [query]);
-  useEffect(() => {
-    if (waiting || !enterPending.current) return;
-    enterPending.current = false;
-    submitRef.current?.();
-  }, [waiting, result]);
-  useEffect(() => {
-    if (!searchSubmitRef) return;
-    searchSubmitRef.current = submit;
-    return () => {
-      searchSubmitRef.current = null;
-    };
-  });
 
   // What reviewers asked to change on your tasks that came back: shown under their rows.
   const sentBackIds = useMemo(
@@ -536,34 +471,6 @@ export default function HomeView({
           Hi {firstName},
         </Typography>
 
-        {active ? (
-          <Box sx={{ mt: { xs: 4, md: 5 } }}>
-          <HomeDynamicSlot
-            query={query}
-            uid={uid}
-            result={result}
-            waiting={waiting}
-            issues={issues}
-            projects={projects}
-            departments={departments}
-            members={members}
-            workspaceId={workspaceId}
-            timeZone={timeZone}
-            searchData={searchData}
-            hidden={hiddenPages}
-            submitRef={submitRef}
-            onAddTask={onAddTask}
-            onAddTodo={onAddTodo}
-            onCreateTeam={onCreateTeam}
-            onCreateProject={onCreateProject}
-            onInvite={onInvite}
-            onOpenPage={onOpenPage}
-            onOpenTarget={onOpenTarget}
-            onOpenReport={(report) => setOpenReport(report)}
-          />
-          </Box>
-        ) : (
-          <>
         {!guide && !setup && !setupLoading && daily.status === 'loading' && <BriefingSkeleton />}
         {guide && (
           <>
@@ -678,8 +585,6 @@ export default function HomeView({
             </Box>
           )}
         </Box>
-        )}
-          </>
         )}
       </Box>
 

@@ -38,6 +38,8 @@ import ShortcutsDialog from './ShortcutsDialog';
 import { OPEN_DOC_EVENT } from '../../lib/linkedDocs';
 import { OPEN_TARGET_EVENT } from '../../lib/openTarget';
 import SearchBar from './CommandPalette';
+import SearchResultsView from '../search/SearchResultsView';
+import { useSearchCommands } from '../search/useSearchCommands';
 import TextButton from '../ui/TextButton';
 import EmptyState from '../ui/EmptyState';
 import { canReportBug, openBugReport } from '../../lib/bugReport';
@@ -56,6 +58,8 @@ import NewProjectDialog from './NewProjectDialog';
 import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
 import DemoBar, { DEMO_BAR_HEIGHT, type DemoRole } from './shell/DemoBar';
+import DemoWelcome, { useDemoWelcome, useDemoVisitorName } from './shell/DemoWelcome';
+import DemoRating from './shell/DemoRating';
 import type { SearchTarget } from './CommandPalette';
 import { PROJECT_TABS, type ProjectTab } from './projectTabs';
 import IssueDetailDrawer from './IssueDetailDrawer';
@@ -147,7 +151,7 @@ function readLocation() {
 }
 
 export default function LinearShell() {
-  const { currentWorkspace, currentUser, capabilities, signOut, workspaces, userProfile } = useAuth();
+  const { currentWorkspace, currentUser, capabilities, signOut, workspaces, userProfile, timeZone } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   // Master admin, CEO and admins run the whole workspace. Everyone else (team
@@ -157,6 +161,12 @@ export default function LinearShell() {
   const runsTeams = isManager || Boolean(capabilities?.isLead);
   // The shared demo company: no inviting, no renaming yourself (see DemoBar).
   const isDemo = Boolean(currentWorkspace?.isDemo);
+  // Arriving in the demo as someone: what the company is and who you are in it, once per person per session.
+  const demoRole = isDemo ? ((userProfile?.demo_role as DemoRole) || null) : null;
+  const demoWelcome = useDemoWelcome(demoRole);
+  const visitorName = useDemoVisitorName(isDemo);
+  // Leaving the demo asks first how clear the company became.
+  const [ratingOpen, setRatingOpen] = useState(false);
 
   // Role-based initial view from centralized capabilities or URL parameters
   const [activeView, setActiveView] = useState<ActiveView>(
@@ -165,10 +175,15 @@ export default function LinearShell() {
   // Search, at the bottom of every main page: in use or not, and its words.
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
-  // The words Home answers on the page (the Search button pressed on Home).
-  const [homeQuery, setHomeQuery] = useState('');
-  // Home's own action for its answer (Search pressed again on the same words).
-  const homeSearchSubmitRef = useRef<(() => void) | null>(null);
+  // The words the Search button was pressed on: the search page may now let the AI order them.
+  const [searchSubmitted, setSearchSubmitted] = useState('');
+  const searching = searchText.trim().length > 0;
+  // Ends the search: the page the person was on comes back as they left it.
+  const endSearch = useCallback(() => {
+    setSearchText('');
+    setSearchSubmitted('');
+    setSearchOpen(false);
+  }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [showTeammateModal, setShowTeammateModal] = useState(false);
   const [showCreateTeamModal, setShowCreateTeamModal] = useState(false);
@@ -300,12 +315,6 @@ export default function LinearShell() {
   // Once the steps are known, the address follows.
   const viewBlocked = locked.has(activeView as any);
   const shownView: ActiveView = viewBlocked ? 'home' : activeView;
-  // Home's answer belongs to Home: leaving the page puts the search back to empty.
-  useEffect(() => {
-    if (shownView === 'home' || !homeQuery) return;
-    setHomeQuery('');
-    setSearchText('');
-  }, [shownView, homeQuery]);
   useLayoutEffect(() => {
     if (stepsKnown && viewBlocked) {
       setActiveView('home');
@@ -515,7 +524,18 @@ export default function LinearShell() {
   const canCreateTask = Boolean(capabilities?.canCreateIssue) && !locked.has('issues');
   // New task: go to your tasks, where it will appear, and open the form there.
   // The form starts with the team or project you were looking at.
-  const openNewTask = () => {
+  // Going to another page (from the search page, the sidebar or a link) ends the search there.
+  const placeKey = `${shownView}|${selectedDepartment?.id || ''}|${projectId || ''}|${teamTab}|${projectTab}`;
+  const lastPlace = useRef(placeKey);
+  useEffect(() => {
+    if (lastPlace.current === placeKey) return;
+    lastPlace.current = placeKey;
+    endSearch();
+  }, [placeKey, endSearch]);
+
+  const openNewTask = () => openTaskForm();
+  const openNewError = () => openTaskForm('bug');
+  function openTaskForm(type?: 'bug' | 'feature') {
     if (!canCreateTask) return;
     // The page you're on fills in what it knows: a project's team, and a
     // team's project when the team has exactly one that is still running.
@@ -533,14 +553,14 @@ export default function LinearShell() {
             : null;
     const pageProject = pageProjectId ? visibleProjects.find((p: any) => p.id === pageProjectId) : null;
     const form = {
-      type: shownView === 'bugs' ? 'bug' : 'feature',
+      type: type || (shownView === 'bugs' ? 'bug' : 'feature'),
       departmentId: teamId || pageProject?.department_id || null,
       projectId: pageProjectId,
     } as const;
     // The form opens where you are, and you stay there after saving: a task
     // given to someone else isn't in "Mine", so jumping there hid it.
     setNewTask(form);
-  };
+  }
 
   // Keep the selected team within the teams this person can see.
   useEffect(() => {
@@ -691,8 +711,10 @@ export default function LinearShell() {
       if (opts.team) setSelectedDepartment(opts.team);
       if (opts.tab) setTeamTab(opts.tab);
       setActiveView(target);
+      // Even the page you're on: choosing it shows it, not the search.
+      endSearch();
     },
-    []
+    [endSearch]
   );
 
   // A doc mentioned in a chat or a task: open Docs and point it out.
@@ -775,6 +797,9 @@ export default function LinearShell() {
       people: visibleMembers,
       teams: visibleDepartments,
       projects: visibleProjects,
+      // Only to name who wrote a record you may read; search itself looks through the lists above.
+      allPeople: members,
+      allTeams: departments,
     }),
     // The lists are rebuilt each render; the search window only reads them while open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -823,6 +848,28 @@ export default function LinearShell() {
         return openView('godseye');
     }
   };
+
+  // Everything search can bring: each only for people who may use it, each opening as it does from its own page.
+  const searchInvite = !isDemo && (capabilities?.canManageWorkspace || capabilities?.isLead) ? () => setShowTeammateModal(true) : undefined;
+  const searchNewTeam = isManager && !isDemo && !locked.has('teams') ? () => setShowCreateTeamModal(true) : undefined;
+  const searchNewProject = capabilities?.canCreateProject && !locked.has('projects') ? () => setNewProjectOpen(true) : undefined;
+  const searchCommands = useSearchCommands({
+    hidden: lockedList,
+    done: endSearch,
+    onSelectView: (view: ActiveView) => openView(view),
+    onNewTask: canCreateTask ? openNewTask : undefined,
+    onNewError: canCreateTask ? openNewError : undefined,
+    onNewTodo: () => {
+      setTodoDraft((d) => ({ text: '', n: d.n + 1 }));
+      openView('todos');
+    },
+    onNewProject: searchNewProject,
+    onNewTeam: searchNewTeam,
+    onOpenInvite: searchInvite,
+    onAskGodsEye: () => openView('godseye'),
+    onSwitchWorkspace: () => navigate('/workspace/selection?choose=1'),
+    onOpenShortcuts: () => setShortcutsOpen(true),
+  });
 
   // Anything in the app can open a task, message or report the way search does.
   const openSearchTargetRef = useRef(openSearchTarget);
@@ -949,7 +996,11 @@ export default function LinearShell() {
 
   return (
     <PeopleProvider members={members}>
-    {isDemo && <DemoBar current={(userProfile?.demo_role as DemoRole) || null} onLeave={leaveDemo} />}
+    {isDemo && <DemoBar current={(userProfile?.demo_role as DemoRole) || null} onLeave={async () => setRatingOpen(true)} />}
+    {isDemo && demoRole && demoWelcome.open && <DemoWelcome role={demoRole} onClose={demoWelcome.close} />}
+    {isDemo && demoRole && (
+      <DemoRating open={ratingOpen} name={visitorName} role={demoRole} onStay={() => setRatingOpen(false)} onLeave={leaveDemo} />
+    )}
     <Box
       sx={{
         display: 'flex',
@@ -1089,7 +1140,7 @@ export default function LinearShell() {
           { id: 'bug', label: 'Report a bug', run: () => void openBugReport(), show: canReportBug() },
           'divider',
           isDemo
-            ? { id: 'signout', label: 'Leave demo', run: () => void leaveDemo() }
+            ? { id: 'signout', label: 'Leave demo', run: () => setRatingOpen(true) }
             : { id: 'signout', label: 'Sign out', run: () => setSignOutConfirmOpen(true) },
         ]}
         onNewTask={canCreateTask ? openNewTask : undefined}
@@ -1105,31 +1156,61 @@ export default function LinearShell() {
           value={searchText}
           onValueChange={(v) => {
             setSearchText(v);
-            if (!v.trim()) setHomeQuery('');
+            if (!v.trim()) setSearchSubmitted('');
           }}
-          onSearch={(q) => {
-            if (shownView !== 'home') return false;
-            if (q === homeQuery) homeSearchSubmitRef.current?.();
-            else setHomeQuery(q);
-            return true;
-          }}
+          onSearch={setSearchSubmitted}
+          onEnd={endSearch}
+          // While searching, the search page is showing, so the bar stays even here.
           hiddenAtRest={
-            shownView === 'inbox' ||
-            shownView === 'company' ||
-            shownView === 'godseye' ||
-            (shownView === 'teamview' && teamTab === 'channel') ||
-            (shownView === 'projectview' && projectTab === 'channel')
+            !searching &&
+            (shownView === 'inbox' ||
+              shownView === 'company' ||
+              shownView === 'godseye' ||
+              (shownView === 'teamview' && teamTab === 'channel') ||
+              (shownView === 'projectview' && projectTab === 'channel'))
           }
           onSelectView={(view: ActiveView) => openView(view)}
-          onOpenInvite={isDemo ? undefined : () => setShowTeammateModal(true)}
           onAskGodsEye={() => openView('godseye')}
-          onSwitchWorkspace={() => navigate('/workspace/selection?choose=1')}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           hidden={lockedList}
           onTriggerCreateIssue={openNewTask}
-          data={searchData}
-          onOpen={openSearchTarget}
         />
+        {/* While there are words in the search, the search page takes the place of this one. */}
+        {searching && (
+          <SearchResultsView
+            query={searchText}
+            submitted={searchSubmitted.trim() === searchText.trim()}
+            data={searchData}
+            commands={searchCommands}
+            hidden={lockedList}
+            homeHidden={homeHiddenPages}
+            canGodsEye={Boolean(capabilities?.canUseGodsEye) && !locked.has('godseye')}
+            canInvite={Boolean(searchInvite)}
+            canCreateTask={canCreateTask}
+            canCreateTeam={Boolean(searchNewTeam)}
+            canCreateProject={Boolean(searchNewProject)}
+            issues={visibleIssues}
+            projects={visibleProjects}
+            people={visibleMembers}
+            teams={visibleDepartments}
+            members={members}
+            departments={departments}
+            uid={currentUid}
+            workspaceId={currentWorkspace?.id}
+            timeZone={timeZone}
+            onOpenTarget={(target) => {
+              // A task opens over the search page; anything else is a place to go.
+              if (target.type !== 'issue') endSearch();
+              openSearchTarget(target);
+            }}
+            onOpenPage={(page) => openView(page)}
+            onOpenReport={(report) => {
+              endSearch();
+              void openReport({ id: report.id, date: report.report_date, userId: report.user_id, departmentId: report.department_id, projectIds: report.projectIds });
+            }}
+            done={endSearch}
+          />
+        )}
         {/* The page's one main action, top right, on the same line as "CEODesk" in the
             sidebar: "New project" on Projects, "New team" on Teams, "New task" everywhere
             else (⌘A still makes a task on every page). Wide screens; phones have their own. */}
@@ -1181,6 +1262,9 @@ export default function LinearShell() {
         {/* Active View Viewport (Full-bleed, no nested padding clutter) */}
         <Box
           key={shownView}
+          // Under the search page while searching: kept as it was, out of reach until the search ends.
+          inert={searching || undefined}
+          aria-hidden={searching || undefined}
           sx={{
             flex: 1,
             display: 'flex',
@@ -1227,24 +1311,11 @@ export default function LinearShell() {
               setup={isManager && stepsKnown && setup !== 'done' ? setup : null}
               setupLoading={!roleKnown || (isManager && !setupKnown && setup !== 'done')}
               onCreateTeam={() => setShowCreateTeamModal(true)}
-              onAddTodo={(title) => {
-                setTodoDraft((d) => ({ text: title, n: d.n + 1 }));
-                openView('todos');
-              }}
-              onAddTask={(prefill) => {
+              onAddTask={() => {
                 // From the first-steps guide: go to Tasks, where the new task will show.
-                // From the search: the form opens over Home, filled in.
-                if (!prefill) {
-                  setSelectedProjectFilter(null);
-                  setActiveView('issues');
-                }
-                setNewTask({
-                  type: prefill?.type || 'feature',
-                  title: prefill?.title,
-                  assigneeId: prefill?.assigneeId ?? null,
-                  departmentId: prefill?.departmentId ?? null,
-                  projectId: prefill?.projectId ?? null,
-                });
+                setSelectedProjectFilter(null);
+                setActiveView('issues');
+                setNewTask({ type: 'feature', departmentId: null, projectId: null });
               }}
               onOpenIssue={openIssue}
               onOpenView={(view) => openView(view)}
@@ -1253,11 +1324,7 @@ export default function LinearShell() {
               canCreateProject={Boolean(capabilities?.canCreateProject) && !locked.has('projects')}
               onCreateProject={() => setNewProjectOpen(true)}
               hiddenPages={homeHiddenPages}
-              searchData={searchData}
               onOpenPage={(page) => openView(page)}
-              onOpenTarget={openSearchTarget}
-              searchQuery={homeQuery}
-              searchSubmitRef={homeSearchSubmitRef}
             />
           )}
 

@@ -13,6 +13,12 @@ import { Box } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import type { ShortcutId } from '../keyboardShortcuts';
 import { bestScore } from './match';
+
+/** A page by its name, typos allowed; by its other words only when they really match ("priya" is not "private"). */
+function placeScore(label: string, words: string[] | undefined, query: string): number {
+  const byWords = bestScore(words || [], query);
+  return Math.max(bestScore([label], query), byWords >= 70 ? byWords : 0);
+}
 import { parseSearch, type ParsedSearch, type SearchKind } from './filters';
 import { driveUrlFor, useLinkedDocs } from '../linkedDocs';
 import { searchWorkspace, searchWorkspaceMeaning, recordSearchMiss, type SearchRow } from '../supabaseService';
@@ -37,6 +43,12 @@ export type SearchData = {
   people: any[];
   teams: any[];
   projects: any[];
+  /**
+   * Every person and team in the workspace, only to name the author or team of a
+   * record you may read (a report by someone outside your own team). Never searched.
+   */
+  allPeople?: any[];
+  allTeams?: any[];
 };
 
 /** What kind of thing a row is, shown as a small mark before the name. */
@@ -69,7 +81,8 @@ export type SearchResultRow = {
   icon: SearchRowIcon;
   run: () => void;
 };
-export type SearchGroup = { title: string; rows: SearchResultRow[] };
+/** id says what the group holds: 'places' (strong page and action matches), 'more' (weaker ones), 'ask', or a record kind. */
+export type SearchGroup = { title: string; rows: SearchResultRow[]; id?: string };
 
 /** A page or action the caller offers (⌘K lists its own). */
 export type SearchCommand = {
@@ -150,10 +163,10 @@ export function useWorkspaceSearch({
   onDone?: () => void;
 }) {
   const query = rawQuery.trim();
-  const teamName = (id?: string | null) => (id ? data.teams.find((d) => d.id === id)?.name : undefined);
+  const teamName = (id?: string | null) => (id ? (data.allTeams || data.teams).find((d) => d.id === id)?.name : undefined);
   const projectName = (id?: string | null) => (id ? data.projects.find((p) => p.id === id)?.name : undefined);
   const personName = (uid?: string | null) => {
-    const p = uid ? data.people.find((m) => m.uid === uid) : null;
+    const p = uid ? (data.allPeople || data.people).find((m) => m.uid === uid) : null;
     return p ? p.name || p.email : undefined;
   };
   const where = (teamId?: string | null, projectId?: string | null) => projectName(projectId) || teamName(teamId);
@@ -201,7 +214,15 @@ export function useWorkspaceSearch({
   // Not for exact searches (quotes, -word, or), and only once a word or two is typed.
   const [meaning, setMeaning] = useState<{ key: string; rows: SearchRow[] } | null>(null);
   // Meaning needs a phrase: one word alone ("shortcuts") pulls in unrelated rows.
-  const wantsMeaning = wantsServer && parsed.text.trim().split(/\s+/).length >= 2 && !/"|(^|\s)-\S|\sor\s/i.test(query);
+  // A task key ("CEO-114") is an exact name, not a phrase: meaning would pull in look-alikes.
+  // A half-typed last word ("night c") is not meaning yet: wait for 3 letters (run 45 sent six wasted searches).
+  const meaningWords = parsed.text.trim().split(/\s+/);
+  const wantsMeaning =
+    wantsServer &&
+    meaningWords.length >= 2 &&
+    meaningWords[meaningWords.length - 1].length >= 3 &&
+    !/"|(^|\s)-\S|\sor\s/i.test(query) &&
+    !/^\s*[a-z]{2,6}-?\d+\s*$/i.test(query);
   useEffect(() => {
     if (!wantsMeaning || !data.workspaceId) return;
     const controller = new AbortController();
@@ -251,7 +272,7 @@ export function useWorkspaceSearch({
     const only = kinds && kinds.length ? new Set<string>(kinds) : null;
     const wants = (kind: string) => !only || only.has(kind);
     const out: SearchGroup[] = [];
-    const add = (title: string, rows: SearchResultRow[]) => rows.length && out.push({ title, rows });
+    const add = (title: string, rows: SearchResultRow[], id?: string) => rows.length && out.push({ title, rows, id });
     const lockedTeam = hidden.includes('teamview');
     const lockedProject = hidden.includes('projectview');
 
@@ -265,7 +286,7 @@ export function useWorkspaceSearch({
     ] as const;
     const places: { key: string; label: string; shortcut?: ShortcutId; icon: SearchRowIcon; run: () => void; score: number }[] = [];
     if (!only) {
-      commands.forEach((c) => places.push({ key: c.id, label: c.label, shortcut: c.shortcut, icon: c.icon, run: c.run, score: bestScore([c.label, ...(c.words || [])], query) }));
+      commands.forEach((c) => places.push({ key: c.id, label: c.label, shortcut: c.shortcut, icon: c.icon, run: c.run, score: placeScore(c.label, c.words, query) }));
       if (!lockedTeam) {
         data.teams.forEach((d) =>
           tabs.forEach(([tab, word]) => {
@@ -423,16 +444,16 @@ export function useWorkspaceSearch({
     }));
 
     const strongPages = pageRows.filter((p) => p.score >= 80);
-    add('Go to', strongPages);
-    add('Tasks', taskRows);
-    add('People', peopleRows);
-    add('Projects', projectRows);
-    add('Teams', teamRows);
-    add('Messages', messageRows);
-    add('Reports', reportRows);
-    add('Docs', docRows);
-    add('Comments', commentRows);
-    add(strongPages.length ? 'More places' : 'Go to', pageRows.filter((p) => p.score < 80));
+    add('Go to', strongPages, 'places');
+    add('Tasks', taskRows, 'task');
+    add('People', peopleRows, 'person');
+    add('Projects', projectRows, 'project');
+    add('Teams', teamRows, 'team');
+    add('Messages', messageRows, 'message');
+    add('Reports', reportRows, 'report');
+    add('Docs', docRows, 'doc');
+    add('Comments', commentRows, 'comment');
+    add(strongPages.length ? 'More places' : 'Go to', pageRows.filter((p) => p.score < 80), 'more');
     if (canGodsEye && onOpen && query.length >= 3) {
       add('', [
         {
@@ -441,7 +462,7 @@ export function useWorkspaceSearch({
           icon: 'ask',
           run: openTarget({ type: 'ask', question: query }),
         },
-      ]);
+      ], 'ask');
     }
     return out;
     // openTarget, where, teamName, projectName and personName read from props in this render.

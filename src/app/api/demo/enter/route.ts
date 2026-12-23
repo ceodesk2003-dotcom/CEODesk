@@ -22,6 +22,10 @@ function clientIp(req: NextRequest): string {
  * Opens the demo company as one of its three people: the CEO, a team lead or
  * a member. The first time it needs the demo password; after that a pass
  * (an httpOnly cookie, 8 hours) is enough to switch person.
+ *
+ * The phone app (`client: 'app'`) has no cookies: it sends its pass in the
+ * body, gets the pass back to keep, and signs in itself with the one-time
+ * token instead of the server setting session cookies.
  */
 export async function POST(req: NextRequest) {
   let body: any = {};
@@ -32,6 +36,7 @@ export async function POST(req: NextRequest) {
   }
   const role = String(body?.role || '');
   const password = typeof body?.password === 'string' ? body.password : '';
+  const app = body?.client === 'app';
   if (!ROLES.has(role)) {
     return NextResponse.json({ error: 'Choose who to be in the demo.' }, { status: 400 });
   }
@@ -39,7 +44,11 @@ export async function POST(req: NextRequest) {
   const cookieStore = await cookies();
   try {
     let passOk = false;
-    const pass = cookieStore.get(PASS_COOKIE)?.value || '';
+    let pass = app
+      ? typeof body?.pass === 'string'
+        ? body.pass.slice(0, 200)
+        : ''
+      : cookieStore.get(PASS_COOKIE)?.value || '';
     if (pass) {
       const { data } = await supabaseAdmin.rpc('check_demo_pass', { p_token: pass });
       passOk = data === true;
@@ -64,7 +73,8 @@ export async function POST(req: NextRequest) {
       if (!answer.startsWith('ok:')) {
         return NextResponse.json({ error: 'The demo isn’t open right now.' }, { status: 503 });
       }
-      cookieStore.set(PASS_COOKIE, answer.slice(3), {
+      pass = answer.slice(3);
+      if (!app) cookieStore.set(PASS_COOKIE, pass, {
         httpOnly: true,
         sameSite: 'lax',
         secure: process.env.NODE_ENV === 'production',
@@ -83,6 +93,11 @@ export async function POST(req: NextRequest) {
     });
     const tokenHash = link?.properties?.hashed_token;
     if (linkError || !tokenHash) throw linkError || new Error('No sign-in link.');
+
+    // The phone signs in with the token itself and keeps the pass.
+    if (app) {
+      return NextResponse.json({ workspaceId: DEMO_WORKSPACE_ID, tokenHash, pass, passHours: PASS_HOURS });
+    }
 
     // Sets the session cookies on this response.
     const supabase = await createSupabaseServerClient();

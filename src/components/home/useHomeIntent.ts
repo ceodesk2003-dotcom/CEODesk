@@ -29,14 +29,14 @@ const remember = (key: string, intent: HomeResult) => {
 export type HomeIntentState = {
   /** The widgets to show, most relevant first. */
   result: HomeResult;
-  /** The AI is reading the words and the rules weren't sure: show a quiet wait, not a guess. */
+  /** The AI is reading the words; the rules' view shows meanwhile. */
   waiting: boolean;
 };
 
 /**
- * Which widgets the Home search should show. Rules answer on the first key.
- * When they are only guessing, Gemini Decision 2 reads the words once typing
- * pauses and its choice takes over. If it fails or is slow, the rules' widgets stay.
+ * Which widgets the search page should show. Rules answer on the first key.
+ * When they are only guessing and the person presses Search, Gemini Decision 2
+ * reads the words and its order takes over. If it fails or is slow, the rules' widgets stay.
  */
 export function useHomeIntent(
   query: string,
@@ -46,7 +46,9 @@ export function useHomeIntent(
     projectTeams?: Record<string, { teamId?: string | null; finished?: boolean }>;
     /** Job titles, so "the designer" can find someone. */
     jobTitles?: Record<string, string>;
-  }
+  },
+  /** The person pressed Search (or Enter) on these words: the AI may now read them. Typing alone never asks it. */
+  allowAI = false
 ): HomeIntentState {
   const rules = useMemo(
     () => classifyHome(query, ctx),
@@ -78,7 +80,7 @@ export function useHomeIntent(
 
   // The rules are sure (a name, "blocked tasks", "new team"): their answer stands, and the AI
   // is asked only when they are guessing. In the 24th retest the AI made sure answers worse.
-  const ask = rules.confidence === 'low';
+  const ask = allowAI && rules.confidence === 'low';
 
   useEffect(() => {
     if (!ask || !ctx.workspaceId || words.length < 2) return;
@@ -147,7 +149,7 @@ export function useHomeIntent(
   const settled = answer?.key === key;
   const ai = settled ? answer?.intent : cache.get(key) || null;
   if (ai) return { result: ai, waiting: false };
-  // The rules were guessing and the AI hasn't answered yet: wait rather than flash.
-  const waiting = !settled && rules.confidence === 'low' && words.length >= 2 && Boolean(ctx.workspaceId);
+  // The AI hasn't answered (or was too slow): the rules' view stays on the page, never a blank.
+  const waiting = !settled && words.length >= 2 && Boolean(ctx.workspaceId);
   return { result: rules, waiting };
 }
