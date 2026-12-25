@@ -6,6 +6,7 @@ import { linearTokens as t } from '../../theme/linearTheme';
 import { isModPressed, isOverlayOpen } from '../../lib/keyboardShortcuts';
 import { supabase } from '../../lib/supabaseClient';
 import { addGodsEyeChatMessage } from '../../lib/supabaseService';
+import { addDemoVisitMessage, demoVisitHistory, demoVisitKey, demoVisitMessages } from '../../lib/demoGodsEyeVisit';
 import { useAuth } from '../../contexts/AuthContext';
 import TextButton from '../ui/TextButton';
 import LinkedAnswer, { linkedTextSx } from '../ui/LinkedAnswer';
@@ -42,8 +43,10 @@ export default function AskGodsEye({
   const [exchange, setExchange] = useState<Exchange | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const request = useRef(0);
-  const { currentUser } = useAuth();
+  const { currentUser, currentWorkspace } = useAuth();
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
+  // The demo saves nothing (its visitors share accounts): this visit's conversation stays in the tab.
+  const visitKey = currentWorkspace?.isDemo ? demoVisitKey(workspaceId, uid) : null;
 
   // ⌘E / Ctrl+E on Home jumps to this line (elsewhere it opens the GodsEye page).
   useEffect(() => {
@@ -70,7 +73,9 @@ export default function AskGodsEye({
     // Saving is best effort: a failed save never blocks the answer.
     const askedIn = workspaceId;
     const dateKey = new Date().toLocaleDateString('en-CA'); // local day, as on the GodsEye page
+    const visitHistory = visitKey ? demoVisitHistory(demoVisitMessages(visitKey)) : undefined;
     const save = (message: Record<string, any>) => {
+      if (visitKey) return Promise.resolve(addDemoVisitMessage(visitKey, message));
       if (!uid) return Promise.resolve();
       return addGodsEyeChatMessage(askedIn, uid, dateKey, message).catch((err: unknown) =>
         console.error('GodsEye: couldn’t save to history', err)
@@ -85,7 +90,7 @@ export default function AskGodsEye({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         credentials: 'include',
-        body: JSON.stringify({ query: q, workspaceId: askedIn }),
+        body: JSON.stringify({ query: q, workspaceId: askedIn, history: visitHistory }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json?.error || 'GodsEye couldn’t answer that.');

@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabaseClient';
 import { addGodsEyeChatMessage } from '../lib/supabaseService';
 import { useLiveResource, peekLiveResource } from '../lib/liveStore';
 import { godsEyeHistoryKey, godsEyeHistoryStarter } from '../lib/liveResources';
+import { addDemoVisitMessage, demoVisitHistory, demoVisitKey, demoVisitStarter } from '../lib/demoGodsEyeVisit';
 import { linearTokens } from '../theme/linearTheme';
 import { MessageThreadSkeleton } from '../components/linear/ShimmerSkeleton';
 import TextButton from '../components/ui/TextButton';
@@ -64,8 +65,11 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
   const { currentWorkspace, currentUser, capabilities } = useAuth();
   const workspaceId: string | undefined = currentWorkspace?.id;
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
+  // The demo saves nothing: its visitors share accounts, so the conversation stays in this tab (demoGodsEyeVisit).
+  const isDemo = Boolean(currentWorkspace?.isDemo);
+  const historyKey = isDemo ? demoVisitKey(workspaceId, uid) : godsEyeHistoryKey(workspaceId, uid);
   // A conversation seen a moment ago shows straight away (see liveStore).
-  const [cachedHistory] = useState(() => peekLiveResource<any[]>(godsEyeHistoryKey(workspaceId, uid)));
+  const [cachedHistory] = useState(() => peekLiveResource<any[]>(historyKey));
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(cachedHistory === undefined);
   const [messages, setMessages] = useState<any[]>(cachedHistory || []);
@@ -126,8 +130,10 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
 
   // The conversation, kept live and kept for a few minutes after leaving the
   // page (liveStore), so coming back shows it at once and costs no request.
-  const historyKey = godsEyeHistoryKey(workspaceId, uid);
-  const historyStarter = useMemo(() => godsEyeHistoryStarter(workspaceId as string, uid as string), [workspaceId, uid]);
+  const historyStarter = useMemo(
+    () => (isDemo && historyKey ? demoVisitStarter(historyKey) : godsEyeHistoryStarter(workspaceId as string, uid as string)),
+    [isDemo, historyKey, workspaceId, uid]
+  );
   const history = useLiveResource(historyKey, historyStarter);
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -177,6 +183,11 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
     const isStillHere = () => activeWorkspaceRef.current === askedInWorkspace;
     // Local calendar day (not UTC), matching how chat history is grouped elsewhere.
     const dateKey = new Date().toLocaleDateString('en-CA');
+    // In the demo: kept in this tab only, and GodsEye is sent this visit's messages for follow-ups.
+    const visitKey = isDemo ? historyKey : null;
+    const visitHistory = isDemo ? demoVisitHistory(messages) : undefined;
+    const save = (message: Record<string, any>) =>
+      visitKey ? Promise.resolve(addDemoVisitMessage(visitKey, message)) : addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, message);
     const userMessage = {
       id: Date.now(),
       text: trimmed,
@@ -191,7 +202,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
     setMessages((prev) => [...prev, userMessage]);
 
     try {
-      await addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, userMessage);
+      await save(userMessage);
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -203,7 +214,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({ query: userMessage.text, workspaceId: askedInWorkspace }),
+        body: JSON.stringify({ query: userMessage.text, workspaceId: askedInWorkspace, history: visitHistory }),
       });
       const data = await readJson(res);
       if (!res.ok) {
@@ -221,7 +232,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
         documentIds: Array.isArray(data.documentIds) ? data.documentIds : [],
       };
       if (isStillHere()) setMessages((prev) => [...prev, aiMessage]);
-      await addGodsEyeChatMessage(askedInWorkspace, askedBy, dateKey, aiMessage);
+      await save(aiMessage);
     } catch (error: any) {
       console.error('Error in GodsEye chat:', error);
       if (!isStillHere()) return;

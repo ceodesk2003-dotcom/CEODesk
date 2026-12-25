@@ -8,11 +8,11 @@ export const DEMO_BAR_HEIGHT = 40;
 
 export type DemoRole = 'ceo' | 'lead' | 'member';
 
-const ROLES: { role: DemoRole; label: string }[] = [
-  { role: 'ceo', label: 'CEO' },
-  { role: 'lead', label: 'Team lead' },
-  { role: 'member', label: 'Member' },
-];
+const ROLE_TEXT: Record<DemoRole, string> = {
+  ceo: 'You are the CEO.',
+  lead: 'You lead Vision AI.',
+  member: 'You are an engineer in Vision AI.',
+};
 
 const wordSx = {
   display: 'inline-flex',
@@ -34,45 +34,20 @@ const wordSx = {
 } as const;
 
 /**
- * The line above the demo company: what it is, who you are in it, and the
- * way out. Switching person signs in as that person and reloads the app.
+ * The line above the demo company: what it is, the visitor's role, and the way
+ * out. The role is fixed for the visit: there is no switching inside, so the
+ * picture the visitor builds comes from one seat.
  */
 export default function DemoBar({ current, onLeave }: { current: DemoRole | null; onLeave: () => Promise<void> }) {
-  const [busy, setBusy] = useState<DemoRole | 'leave' | null>(null);
-  const [error, setError] = useState('');
-
-  const switchTo = async (role: DemoRole) => {
-    if (busy || role === current) return;
-    setBusy(role);
-    setError('');
-    try {
-      const res = await fetch('/api/demo/enter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (res.status === 401 && body?.needsPassword) {
-        // The 8-hour pass ran out: ask for the password again.
-        window.location.assign(`/demo?as=${role}`);
-        return;
-      }
-      if (!res.ok || !body?.workspaceId) throw new Error(body?.error || 'The demo couldn’t switch. Try again.');
-      window.sessionStorage.setItem('lastWorkspaceId', body.workspaceId);
-      window.location.assign(`/workspace/${body.workspaceId}`);
-    } catch (err: any) {
-      setError(err?.message || 'The demo couldn’t switch. Try again.');
-      setBusy(null);
-    }
-  };
+  const [busy, setBusy] = useState(false);
 
   const leave = async () => {
     if (busy) return;
-    setBusy('leave');
+    setBusy(true);
     try {
       await onLeave();
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -98,29 +73,11 @@ export default function DemoBar({ current, onLeave }: { current: DemoRole | null
       <Typography sx={{ fontSize: 'inherit', color: t.colors.textSecondary, display: { xs: 'none', md: 'block' } }}>
         Demo company. Changes reset every night.
       </Typography>
-      <Box role="group" aria-label="View as" sx={{ display: 'flex', alignItems: 'center', ml: { md: 'auto' } }}>
-        <Typography sx={{ fontSize: 'inherit', color: t.colors.textTertiary, mr: 0.5 }}>View as</Typography>
-        {ROLES.map(({ role, label }) => (
-          <Box
-            key={role}
-            component="button"
-            type="button"
-            aria-current={role === current ? 'true' : undefined}
-            disabled={Boolean(busy)}
-            onClick={() => void switchTo(role)}
-            sx={wordSx}
-          >
-            {busy === role ? 'Opening…' : label}
-          </Box>
-        ))}
-      </Box>
-      {error && (
-        <Typography role="alert" sx={{ fontSize: 'inherit', color: t.colors.risk }}>
-          {error}
-        </Typography>
+      {current && (
+        <Typography sx={{ fontSize: 'inherit', color: t.colors.textPrimary, ml: { md: 'auto' } }}>{ROLE_TEXT[current]}</Typography>
       )}
-      <Box component="button" type="button" disabled={Boolean(busy)} onClick={() => void leave()} sx={{ ...wordSx, ml: { xs: 'auto', md: 0 } }}>
-        {busy === 'leave' ? 'Leaving…' : 'Leave demo'}
+      <Box component="button" type="button" disabled={busy} onClick={() => void leave()} sx={{ ...wordSx, ml: { xs: 'auto', md: 0 } }}>
+        Leave demo
       </Box>
     </Box>
   );

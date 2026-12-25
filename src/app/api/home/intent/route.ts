@@ -25,6 +25,8 @@ import {
   type Named,
   type TaskType,
 } from '@/lib/home/intent';
+import { sectionsFor, type SectionId } from '@/lib/sections/catalog';
+import type { HomeRole } from '@/lib/home/selectors';
 
 /**
  * Reads a Home search and picks the widgets to show (HomeResult).
@@ -64,7 +66,7 @@ const PICK_AT = 0.45;
 // --- Remembered checks (per server process) ------------------------------------------
 
 const signedIn = new Map<string, { userId: string; at: number }>();
-const access = new Map<string, { member: boolean; godseye: boolean; at: number }>();
+const access = new Map<string, { member: boolean; godseye: boolean; role: HomeRole; at: number }>();
 const recent = new Map<string, number[]>();
 
 function trim<K, V extends { at: number }>(map: Map<K, V>) {
@@ -92,7 +94,12 @@ async function accessOf(workspaceId: string, userId: string) {
   const hit = access.get(key);
   if (hit && Date.now() - hit.at < REMEMBER_MS) return hit;
   const ctx = await getUserWorkspaceAccessContext(workspaceId, userId);
-  const value = { member: Boolean(ctx.isMember), godseye: Boolean(ctx.isCeo || ctx.isLead), at: Date.now() };
+  const value = {
+    member: Boolean(ctx.isMember),
+    godseye: Boolean(ctx.isCeo || ctx.isLead),
+    role: (ctx.isCeo ? 'manager' : ctx.isLead ? 'lead' : 'member') as HomeRole,
+    at: Date.now(),
+  };
   trim(access);
   access.set(key, value);
   return value;
@@ -147,6 +154,8 @@ export async function POST(req: NextRequest) {
       canCreateTeam: Boolean(body?.canCreateTeam),
       canCreateProject: Boolean(body?.canCreateProject),
       hiddenPages: Array.isArray(body?.hiddenPages) ? body.hiddenPages.filter((p: unknown) => typeof p === 'string') : [],
+      // Which sections they may see: from the server, never the browser.
+      role: who.role,
     };
     const timeZone = isValidTimeZone(body?.timeZone) ? body.timeZone : 'Asia/Kolkata';
     const today = dateInTimeZone(new Date(), timeZone);
@@ -296,6 +305,14 @@ function buildQuestions(a: {
 
   const questions: Record<string, Question> = {};
   for (const [key, [ins, yes, no]] of Object.entries(WIDGETS)) questions[key] = yesNo(ins, yes, no);
+  // Every section of the catalog the person may see, in its own words: a new section is offered here with no change.
+  for (const s of sectionsFor(a.perms.role)) {
+    questions[`section_${s.id}`] = yesNo(
+      `Should Home show the section "${s.name}"? It holds: ${s.meaning}`,
+      `The search asks for exactly this, like: ${s.examples.map((e) => JSON.stringify(e)).join(', ')}.`,
+      'The search asks for something else, or for particular items by name, status, team, project or date.'
+    );
+  }
   for (const action of HOME_ACTIONS) {
     if (!allowedWidget({ kind: 'action', action }, a.perms)) continue;
     questions[`do_${action}`] = yesNo(ACTIONS[action][0], ACTIONS[action][1], 'They want to see or find something, not do this.');
@@ -372,7 +389,7 @@ function buildQuestions(a: {
 
 // --- Answers → widgets ---------------------------------------------------------------------------
 
-const LISTS = new Set<HomeWidget['kind']>(['tasks', 'reports', 'people', 'projects', 'teams', 'search']);
+const LISTS = new Set<HomeWidget['kind']>(['tasks', 'reports', 'people', 'projects', 'teams', 'section', 'search']);
 
 const typedIn = (query: string) => (list: NamedIn[], id?: string): string | null => {
   const name = id ? list.find((x) => x.id === id)?.name : undefined;
@@ -486,6 +503,7 @@ function toResult(
     yes('show_teams')
   );
   add({ kind: 'search', text: c.query, kinds: searchKind ? [searchKind] : undefined }, yes('show_search'));
+  for (const s of sectionsFor(c.perms.role)) add({ kind: 'section', id: s.id as SectionId }, yes(`section_${s.id}`));
   for (const action of HOME_ACTIONS) {
     const p = yes(`do_${action}`);
     if (!p) continue;
@@ -518,8 +536,11 @@ function toResult(
 
   candidates.sort((x, y) => y.p - x.p);
   let widgets = candidates.filter((x) => x.p >= SHOW_AT).map((x) => x.w);
-  // A question for GodsEye is answered there: only its button.
-  if (widgets[0]?.kind === 'ask') return { widgets: [widgets[0]], confidence: 'high', source: 'ai' };
+  // A question for GodsEye is answered there: only its button, after any section that shows the facts.
+  if (widgets[0]?.kind === 'ask') {
+    const sections = widgets.filter((w) => w.kind === 'section');
+    return { widgets: [...sections, widgets[0]].slice(0, MAX_WIDGETS), confidence: 'high', source: 'ai' };
+  }
   // A list already shows the place: no "Open …" button under it.
   if (widgets.some((w) => LISTS.has(w.kind))) widgets = widgets.filter((w) => w.kind !== 'page');
   widgets = widgets.slice(0, MAX_WIDGETS);

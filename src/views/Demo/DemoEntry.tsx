@@ -9,14 +9,15 @@ import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 type Role = 'ceo' | 'lead' | 'member';
 
 const PEOPLE: { role: Role; label: string; who: string }[] = [
-  { role: 'ceo', label: 'CEO', who: 'Arjun Rao. Sees the whole company.' },
-  { role: 'lead', label: 'Team lead', who: 'Kavya Iyer, Head of Vision AI. Sees the team and its projects.' },
-  { role: 'member', label: 'Member', who: 'Rohan Das, ML Engineer. Sees only their own work.' },
+  { role: 'ceo', label: 'CEO', who: 'Runs the company. Sees all of it.' },
+  { role: 'lead', label: 'Team lead', who: 'Leads Vision AI. Sees the team and its projects.' },
+  { role: 'member', label: 'Member', who: 'An engineer in Vision AI. Sees only their own work.' },
 ];
 
 /**
- * The door to the demo company. Choose who to be, give the demo password,
- * and the app opens as that person.
+ * The door to the demo company. Choose a role, give the demo password, and the
+ * app opens in that role. The role is kept for the whole visit: there is no
+ * switching inside, so the visitor's picture comes from one seat.
  */
 export default function DemoEntry() {
   const navigate = useNavigate();
@@ -67,7 +68,7 @@ export default function DemoEntry() {
     >
       <Box component="form" onSubmit={open} sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <Box role="radiogroup" aria-label="Open the demo as" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-          <Typography sx={{ mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>Open it as</Typography>
+          <Typography sx={{ mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>Your role</Typography>
           {PEOPLE.map((p) => {
             const checked = role === p.role;
             return (

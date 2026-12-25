@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Box, Typography } from '@mui/joy';
 import { linearTokens as t } from '../../theme/linearTheme';
 import TextButton from './TextButton';
@@ -24,9 +25,12 @@ export default function SidePanel({
 }) {
   const closeRef = useRef<HTMLElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
+  // After the first paint only: the server has no page to draw into.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !mounted) return;
     returnTo.current = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -37,9 +41,12 @@ export default function SidePanel({
       window.removeEventListener('keydown', onKey);
       returnTo.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open, onClose, mounted]);
 
-  return (
+  // Drawn at the top of the page, so no moved or layered container around it
+  // can shift it or show through it (a page's "New task" button did).
+  if (!mounted) return null;
+  return createPortal(
     <>
       <Box
         onClick={onClose}
@@ -94,6 +101,7 @@ export default function SidePanel({
         </Typography>
         {children}
       </Box>
-    </>
+    </>,
+    document.body
   );
 }

@@ -45,6 +45,10 @@ const KIND_WORDS: Record<string, { kinds: SearchKind[]; issueType?: string; labe
   report: { kinds: ['report'], label: 'Reports' },
   reports: { kinds: ['report'], label: 'Reports' },
   update: { kinds: ['report'], label: 'Reports' },
+  // A plan is the "next" part of a daily report.
+  plan: { kinds: ['report'], label: 'Reports' },
+  plans: { kinds: ['report'], label: 'Reports' },
+  planned: { kinds: ['report'], label: 'Reports' },
   updates: { kinds: ['report'], label: 'Reports' },
   doc: { kinds: ['doc'], label: 'Docs' },
   docs: { kinds: ['doc'], label: 'Docs' },
@@ -189,6 +193,17 @@ export function parseSearch(
   if (!personHit) {
     const at = words.findIndex((w, i) => afterBy(i) && uniqueWordOwner(w, ctx.people));
     if (at >= 0) personHit = { person: uniqueWordOwner(words[at], ctx.people) as Named, at, len: 1 };
+  }
+  // A first name (or a name word only one person has) with nothing but kind,
+  // status or date words around it ("Vikram plans", "Priya blocked tasks"):
+  // there is no other topic, so the name can only mean that person.
+  if (!personHit) {
+    const filterWord = (w: string) => Boolean(KIND_WORDS[w] || STATUS_WORDS[w] || DATE_WORDS.has(w) || FILLER.has(w) || w === 'my');
+    for (let i = 0; i < words.length && !personHit; i++) {
+      if (used[i]) continue;
+      const owner = uniqueWordOwner(words[i], ctx.people);
+      if (owner && words.length > 1 && words.every((w, k) => k === i || used[k] || filterWord(w))) personHit = { person: owner, at: i, len: 1 };
+    }
   }
   if (personHit) {
     filters.assignee = personHit.person.id;

@@ -11,7 +11,7 @@ const ANSWERS_PER_HOUR = 60;
 const MAX_QUESTION_CHARS = 4000;
 
 /** The demo company's questions for the whole company, per day. */
-const DEMO_QUESTIONS_PER_DAY = 10;
+const DEMO_QUESTIONS_PER_DAY = 50;
 
 /** Midnight in India (UTC+5:30, no daylight saving), when the demo is rebuilt. */
 function startOfIndiaDay(now = new Date()): Date {
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { query, workspaceId } = await req.json();
+    const { query, workspaceId, history } = await req.json();
     if (typeof query !== 'string' || !query.trim() || !workspaceId) {
       return NextResponse.json(
         { error: 'Missing query or workspaceId' },
@@ -98,6 +98,9 @@ export async function POST(req: NextRequest) {
     const result = await runGodsEyeAgent(query, {
       workspaceId,
       userId: user.id,
+      // The demo saves no conversation (its visitors share accounts): follow-ups use only
+      // this visit's messages, sent by the browser, never another visitor's.
+      visitHistory: ws?.is_demo ? visitHistoryFrom(history) : undefined,
     });
     return NextResponse.json(result);
   } catch (error: any) {
@@ -108,4 +111,13 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+/** This visit's last few messages, as the browser sent them (demo only): plain text, nothing else trusted. */
+function visitHistoryFrom(raw: unknown): { role: 'user' | 'assistant'; content: string }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+    .slice(-6)
+    .map((m) => ({ role: m.sender === 'user' ? ('user' as const) : ('assistant' as const), content: String(m.text).slice(0, 4000) }));
 }

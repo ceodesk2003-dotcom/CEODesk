@@ -337,12 +337,14 @@ export default function SearchBar({
                 '& textarea::placeholder': { color: t.colors.textTertiary, opacity: 1 },
               }}
             />
-            {/* At rest with words in it (the search page is showing): a × to end the search. */}
-            {!open && hasText ? (
+            {/* With words in it (the search page is showing), in use or at rest: a × to end the search. */}
+            {hasText ? (
               <Box
                 component="button"
                 type="button"
                 aria-label="Clear search"
+                // Keeps the field's focus, so the tap lands on the × instead of closing the bar first.
+                onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
                 onClick={(e: React.MouseEvent) => {
                   e.stopPropagation();
                   end();

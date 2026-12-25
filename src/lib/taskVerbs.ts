@@ -5,16 +5,28 @@
 import { addIssueComment, createNotification, updateIssue } from './supabaseService';
 import { saveBlockedReason } from '../components/linear/BlockedReasonDialog';
 
-const STATUS_WORDS: Record<string, string> = { done: 'Finished', blocked: 'Blocked' };
+// The names the app shows for each status (linearTheme status labels).
+const STATUS_WORDS: Record<string, string> = {
+  backlog: 'Backlog',
+  todo: 'Pending',
+  in_progress: 'In Progress',
+  blocked: 'Blocked',
+  in_review: 'In Review',
+  done: 'Finished',
+  canceled: 'Canceled',
+};
 
 /**
  * Who hears that a task changed status.
  *   done    -> its owner and its creator
  *   blocked -> its owner, its creator, the leads of its team and the lead of its project
+ *   any other status -> its owner: work is never moved behind its owner's back
  * Never the person who made the change.
  */
 export function statusRecipients(issue: any, status: string, actorId: string | null, members: any[], projects: any[]): string[] {
-  if (status !== 'done' && status !== 'blocked') return [];
+  if (status !== 'done' && status !== 'blocked') {
+    return issue.assignee_id && issue.assignee_id !== actorId ? [issue.assignee_id] : [];
+  }
   const ids = new Set<string>([issue.assignee_id, issue.reporter_id || issue.created_by].filter(Boolean));
   if (status === 'blocked') {
     const teamId = issue.department_id || issue.departmentId;
@@ -60,7 +72,7 @@ export async function setTaskStatus(params: {
       userId,
       actorId,
       type: 'issue_status',
-      title: `${actorName} marked ${issue.issue_key || 'a task'} as ${STATUS_WORDS[status]}`,
+      title: `${actorName} marked ${issue.issue_key || 'a task'} as ${STATUS_WORDS[status] || status}`,
       body: status === 'blocked' && reason ? `${issue.title}: ${reason}` : issue.title,
       targetView: 'issues',
       targetId: issue.id,
@@ -82,18 +94,19 @@ export async function saveTaskDueDate(issue: any, to: string): Promise<void> {
 }
 
 /**
- * Tell the task's creator that its due date moved, once, from the date before
- * to the final one. Not when the creator moved it, and not when nothing changed.
+ * Tell the task's creator and its owner that its due date moved, once, from the
+ * date before to the final one. Not the person who moved it, and not when nothing changed.
  */
 export function tellDueDateMoved(params: { workspaceId: string; issue: any; from: string | null; to: string; user: any }): void {
   const { workspaceId, issue, from, to, user } = params;
-  const creator = issue.reporter_id || issue.created_by;
   const actorId = user?.uid || user?.id || null;
-  if (!creator || creator === actorId || !to || from === to) return;
+  if (!to || from === to) return;
+  const ids = new Set<string>([issue.reporter_id || issue.created_by, issue.assignee_id].filter(Boolean));
+  if (actorId) ids.delete(actorId);
   const actorName = user?.name || user?.email || 'Someone';
-  createNotification({
+  for (const userId of ids) createNotification({
     workspaceId,
-    userId: creator,
+    userId,
     actorId,
     type: 'issue_due',
     title: from
@@ -211,4 +224,27 @@ export async function sendBackTask(params: {
       targetId: issue.id,
     }).catch(console.error);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Someone else changed your task. The owner hears of every change made by
+// another person (a CEO, a lead, the creator), so their work never moves
+// behind their back. Never the person who made the change.
+
+/** What changed, in words that fit "Kavya {what} CEO-12". */
+export function tellOwnerOfChange(params: { workspaceId: string; issue: any; user: any; what: string; body?: string }): void {
+  const { workspaceId, issue, user } = params;
+  const owner = issue.assignee_id;
+  const actor = actorOf(user);
+  if (!owner || owner === actor.id) return;
+  createNotification({
+    workspaceId,
+    userId: owner,
+    actorId: actor.id,
+    type: 'issue_changed',
+    title: `${actor.name} ${params.what} ${issue.issue_key || 'your task'}`,
+    body: params.body ?? issue.title,
+    targetView: 'issues',
+    targetId: issue.id,
+  }).catch(console.error);
 }

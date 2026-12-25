@@ -22,7 +22,7 @@ function storyFor(role: DemoRole, name: string): Line[] {
     return [
       { text: `Welcome to Drishti Labs, ${name}.`, kind: 'title' },
       { text: 'From this moment, you are its CEO.', kind: 'body' },
-      { text: `${real} You sign in as Arjun Rao: Arjun is you.`, kind: 'body' },
+      { text: real, kind: 'body' },
       { text: 'You have just walked in, and no one will brief you. Your three teams have been busy for months, and not everything is going well. Find out:', kind: 'body' },
       { text: 'What needs you today?', kind: 'ask' },
       { text: 'Which team is stuck, and on what?', kind: 'ask' },
@@ -34,7 +34,7 @@ function storyFor(role: DemoRole, name: string): Line[] {
     return [
       { text: `Welcome to Drishti Labs, ${name}.`, kind: 'title' },
       { text: 'From this moment, you lead Vision AI, the team that trains the models.', kind: 'body' },
-      { text: `${real} You sign in as Kavya Iyer: Kavya is you.`, kind: 'body' },
+      { text: real, kind: 'body' },
       { text: 'You have just walked in, and no one will brief you. Your team has been busy for months, and not everything is going well. Find out:', kind: 'body' },
       { text: 'Who on your team is stuck, and why?', kind: 'ask' },
       { text: 'What is late, and what is it waiting on?', kind: 'ask' },
@@ -45,7 +45,7 @@ function storyFor(role: DemoRole, name: string): Line[] {
   return [
     { text: `Welcome to Drishti Labs, ${name}.`, kind: 'title' },
     { text: 'From this moment, you are an engineer in Vision AI.', kind: 'body' },
-    { text: `${real} You sign in as Rohan Das: Rohan is you.`, kind: 'body' },
+    { text: real, kind: 'body' },
     { text: 'You have just walked in, and no one will brief you. Your team has been busy for months. Find out:', kind: 'body' },
     { text: 'What is on your plate today?', kind: 'ask' },
     { text: 'Who is waiting on you?', kind: 'ask' },
@@ -80,9 +80,20 @@ function saveName(name: string) {
   window.dispatchEvent(new Event(NAME_EVENT));
 }
 
+/** Leaving the demo forgets the visitor's name, so the next person in this tab is asked again. */
+export function forgetDemoVisitor() {
+  try {
+    window.sessionStorage.removeItem(NAME_KEY);
+    ['ceo', 'lead', 'member'].forEach((r) => window.sessionStorage.removeItem(`ceodesk-demo-welcome-${r}`));
+  } catch {
+    // Nothing stored.
+  }
+}
+
 /** The name the demo visitor gave, or '' (empty until they give it). */
 export function useDemoVisitorName(enabled = true): string {
-  const [name, setName] = useState('');
+  // Read at once (not after the first paint), so Home never shows the demo account's name first.
+  const [name, setName] = useState(() => (enabled && typeof window !== 'undefined' ? readName() : ''));
   useEffect(() => {
     if (!enabled) return;
     setName(readName());
@@ -123,6 +134,7 @@ export function useDemoWelcome(role: DemoRole | null) {
 function useTyping(lines: Line[]) {
   const total = useMemo(() => lines.reduce((n, l) => n + l.text.length, 0), [lines]);
   const [shown, setShown] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setShown(total);
@@ -137,18 +149,24 @@ function useTyping(lines: Line[]) {
     }, 0);
     const flat = lines.map((l) => l.text).join('');
     let i = 0;
-    let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       i += 1;
       setShown(i);
       if (i >= total) return;
       const ch = flat[i - 1];
-      timer = setTimeout(tick, ends.has(i) ? 320 : ch === '.' || ch === '?' || ch === ':' ? 200 : ch === ',' ? 90 : 16);
+      timer.current = setTimeout(tick, ends.has(i) ? 320 : ch === '.' || ch === '?' || ch === ':' ? 200 : ch === ',' ? 90 : 16);
     };
-    timer = setTimeout(tick, 400);
-    return () => clearTimeout(timer);
+    timer.current = setTimeout(tick, 400);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
   }, [lines, total]);
-  const finish = useCallback(() => setShown(total), [total]);
+  // Showing it all stops the typing too, so the next letter can't wind it back.
+  const finish = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setShown(total);
+  }, [total]);
   return { shown, done: shown >= total, finish };
 }
 
@@ -260,6 +278,8 @@ export default function DemoWelcome({ role, onClose }: { role: DemoRole; onClose
             transition: 'opacity 300ms ease, transform 300ms cubic-bezier(0.23, 1, 0.32, 1)',
             pointerEvents: done ? 'auto' : 'none',
           }}
+          aria-hidden={done ? undefined : true}
+          inert={!done}
         >
           {asking ? (
             <Box

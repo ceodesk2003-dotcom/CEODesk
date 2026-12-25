@@ -58,7 +58,7 @@ import NewProjectDialog from './NewProjectDialog';
 import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
 import DemoBar, { DEMO_BAR_HEIGHT, type DemoRole } from './shell/DemoBar';
-import DemoWelcome, { useDemoWelcome, useDemoVisitorName } from './shell/DemoWelcome';
+import DemoWelcome, { forgetDemoVisitor, useDemoWelcome, useDemoVisitorName } from './shell/DemoWelcome';
 import DemoRating from './shell/DemoRating';
 import type { SearchTarget } from './CommandPalette';
 import { PROJECT_TABS, type ProjectTab } from './projectTabs';
@@ -356,6 +356,8 @@ export default function LinearShell() {
     assigneeId?: string | null;
     departmentId: string | null;
     projectId: string | null;
+    /** A day already picked in a search form. */
+    dueDate?: string | null;
   } | null>(null);
 
   // A deleted issue disappears from lists and its unread notifications go with it.
@@ -990,6 +992,7 @@ export default function LinearShell() {
   // Leave the demo: forget the pass, sign out on this browser, back to the demo's door.
   const leaveDemo = async () => {
     await fetch('/api/demo/enter', { method: 'DELETE' }).catch(() => {});
+    forgetDemoVisitor();
     await signOut().catch(() => {});
     window.location.assign('/demo');
   };
@@ -1021,7 +1024,7 @@ export default function LinearShell() {
           if (view === 'issues') setSelectedProjectFilter(null);
           openView(view as ActiveView);
         }}
-        userName={currentUser?.name || currentUser?.email || 'You'}
+        userName={(isDemo && visitorName) || currentUser?.name || currentUser?.email || 'You'}
         workspaceName={workspaceName}
         placesLoading={!(workspaceDoneBefore || (roleKnown && !isManager) || stepsKnown)}
         accessLabel={
@@ -1198,12 +1201,23 @@ export default function LinearShell() {
             uid={currentUid}
             workspaceId={currentWorkspace?.id}
             timeZone={timeZone}
+            role={isManager ? 'manager' : capabilities?.isLead ? 'lead' : 'member'}
+            teamIds={myDepartmentIds}
+            ledTeamIds={capabilities?.leadDepartmentIds || []}
+            onSearch={(words) => {
+              setSearchText(words);
+              setSearchSubmitted(words);
+            }}
             onOpenTarget={(target) => {
               // A task opens over the search page; anything else is a place to go.
               if (target.type !== 'issue') endSearch();
               openSearchTarget(target);
             }}
             onOpenPage={(page) => openView(page)}
+            onOpenTaskForm={(p) => {
+              if (!canCreateTask) return;
+              setNewTask({ type: p.type, title: p.title, dueDate: p.dueDate, assigneeId: p.assigneeId || null, departmentId: p.departmentId || null, projectId: p.projectId || null });
+            }}
             onOpenReport={(report) => {
               endSearch();
               void openReport({ id: report.id, date: report.report_date, userId: report.user_id, departmentId: report.department_id, projectIds: report.projectIds });
@@ -1213,8 +1227,9 @@ export default function LinearShell() {
         )}
         {/* The page's one main action, top right, on the same line as "CEODesk" in the
             sidebar: "New project" on Projects, "New team" on Teams, "New task" everywhere
-            else (⌘A still makes a task on every page). Wide screens; phones have their own. */}
-        {pageAction && (
+            else (⌘A still makes a task on every page). Wide screens; phones have their own.
+            Not on the search page: it belongs to the page underneath. */}
+        {pageAction && !searching && (
           <Box
             sx={{
               display: { xs: 'none', md: 'flex' },
@@ -1270,6 +1285,8 @@ export default function LinearShell() {
             display: 'flex',
             overflow: 'hidden',
             minHeight: 0,
+            // Its own layer: nothing in the page (row buttons, sticky bars) can show through the search page.
+            isolation: 'isolate',
             // Room for "New task" above each page's own title row and buttons.
             pt: canCreateTask ? { md: 3 } : 0,
             animation: 'viewFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
@@ -1325,6 +1342,10 @@ export default function LinearShell() {
               onCreateProject={() => setNewProjectOpen(true)}
               hiddenPages={homeHiddenPages}
               onOpenPage={(page) => openView(page)}
+              onSearch={(words) => {
+                setSearchText(words);
+                setSearchOpen(true);
+              }}
             />
           )}
 
@@ -1761,6 +1782,7 @@ export default function LinearShell() {
         defaultAssigneeId={newTask?.assigneeId || null}
         defaultProjectId={newTask?.projectId || null}
         defaultDepartmentId={newTask?.departmentId || null}
+        defaultDueDate={newTask?.dueDate || null}
         projects={visibleProjects}
         departments={visibleDepartments}
         members={visibleMembers}

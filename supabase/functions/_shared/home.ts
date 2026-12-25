@@ -82,7 +82,10 @@ export type HomeData = {
   todayTasks: HomeItem[];
   /** Everything that needs you, due today included: what the briefing reads. */
   allNeeds: HomeItem[];
+  /** Only your own plan for today: other people's plans are theirs, not your priority. */
   planned: HomeItem[];
+  /** For the CEO: blocked tasks their team leads are handling, not listed on Home (searchable). */
+  blockedWithLeads: number;
   facts: HomeFacts;
 };
 
@@ -102,8 +105,62 @@ type Input = {
   projectIds?: string[];
   /** What the reviewer asked to change, per task (its latest "Changes asked: …" comment). */
   reviewNotes?: Record<string, string>;
+  /** Why each blocked task is blocked, per task (its latest "Blocked: …" comment). */
+  blockedNotes?: Record<string, string>;
   now?: Date;
 };
+
+export type HomeInput = Input;
+
+/** Names for people and teams as Home shows them: "You" for the person, plain names otherwise. */
+export function namesFor(input: Pick<Input, 'members' | 'departments' | 'uid'>) {
+  const nameOf = new Map<string, string>();
+  for (const m of input.members || []) if (m?.uid) nameOf.set(m.uid, (m.name || '').trim() || (m.email ? String(m.email).split('@')[0] : 'Someone'));
+  const teamOf = new Map<string, string>();
+  for (const d of input.departments || []) if (d?.id) teamOf.set(d.id, d.name);
+  const who = (id?: string | null) => (id ? (id === input.uid ? 'You' : nameOf.get(id) || 'Someone') : null);
+  const team = (id?: string | null) => (id ? teamOf.get(id) || null : null);
+  const issueTeam = (i: any) => team(i.department_id || i.departmentId);
+  return { who, team, issueTeam };
+}
+
+/** Members of the teams someone leads. */
+function ledMembersOf(members: any[], ledTeamIds: string[]): Set<string> {
+  return new Set(
+    (members || [])
+      .filter((m: any) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).some((d: string) => ledTeamIds.includes(d)))
+      .map((m: any) => m.uid || m.id)
+  );
+}
+
+/**
+ * Reports this person may see on Home, by the database's rule: everyone's for
+ * managers; otherwise your own, the teams you lead, and reports that tick a
+ * project you are on. Teammates' other reports are not your work.
+ */
+export function visibleReportsFor(input: Pick<Input, 'reports' | 'members' | 'uid' | 'role' | 'ledTeamIds' | 'projectIds'>): any[] {
+  const { reports, members, uid, role, ledTeamIds } = input;
+  const projectIds = input.projectIds || [];
+  const ledMemberIds = ledMembersOf(members, ledTeamIds);
+  return (reports || []).filter(
+    (r) =>
+      role === 'manager' ||
+      r.user_id === uid ||
+      (r.department_id && ledTeamIds.includes(r.department_id)) ||
+      ledMemberIds.has(r.user_id) ||
+      (r.projectIds || []).some((id: string) => projectIds.includes(id))
+  );
+}
+
+/** Each person's latest report among these. */
+export function latestReportPerPerson(reports: any[]): any[] {
+  const latest = new Map<string, any>();
+  for (const r of reports) {
+    const prev = latest.get(r.user_id);
+    if (!prev || r.report_date > prev.report_date) latest.set(r.user_id, r);
+  }
+  return [...latest.values()];
+}
 
 const OPEN = (status: string) => status !== 'done' && status !== 'canceled';
 
@@ -134,39 +191,25 @@ function dayLabel(day: string, yesterday: string, timeZone: string): string {
 }
 
 export function buildHome(input: Input): HomeData {
-  const { issues, reports, members, departments, uid, timeZone, role, ledTeamIds } = input;
-  const projectIds = input.projectIds || [];
-  const ledMemberIds = new Set(
-    members
-      .filter((m: any) => (m.departmentIds || (m.departmentId ? [m.departmentId] : [])).some((d: string) => ledTeamIds.includes(d)))
-      .map((m: any) => m.uid || m.id)
-  );
+  const { issues, members, uid, timeZone, role, ledTeamIds } = input;
+  // Who leads each team, so the CEO's list holds only what a lead can't solve.
+  const leadsOf = new Map<string, Set<string>>();
+  for (const m of members || []) {
+    for (const d of m?.leadDepartmentIds || []) {
+      if (!leadsOf.has(d)) leadsOf.set(d, new Set());
+      leadsOf.get(d)!.add(m.uid || m.id);
+    }
+  }
+  const isLeadAnywhere = (id?: string | null) => Boolean(id) && [...leadsOf.values()].some((s) => s.has(id!));
   const now = input.now || new Date();
   const today = localDate(timeZone, 0, now);
   const yesterday = localDate(timeZone, -1, now);
 
   // Two people can share a name; the label tells them apart.
   // Plain names: rows show the face and hovering says the job title.
-  const nameOf = new Map<string, string>();
-  for (const m of members || []) if (m?.uid) nameOf.set(m.uid, (m.name || '').trim() || (m.email ? String(m.email).split('@')[0] : 'Someone'));
-  const teamOf = new Map<string, string>();
-  for (const d of departments) if (d?.id) teamOf.set(d.id, d.name);
+  const { who, team, issueTeam } = namesFor(input);
 
-  const who = (id?: string | null) => (id ? (id === uid ? 'You' : nameOf.get(id) || 'Someone') : null);
-  const team = (id?: string | null) => (id ? teamOf.get(id) || null : null);
-  const issueTeam = (i: any) => team(i.department_id || i.departmentId);
-
-  // Reports this person may see on Home, by the database's rule: everyone's for
-  // managers; otherwise your own, the teams you lead, and reports that tick a
-  // project you are on. Teammates' other reports are not your work.
-  const visibleReports = reports.filter(
-    (r) =>
-      role === 'manager' ||
-      r.user_id === uid ||
-      (r.department_id && ledTeamIds.includes(r.department_id)) ||
-      ledMemberIds.has(r.user_id) ||
-      (r.projectIds || []).some((id: string) => projectIds.includes(id))
-  );
+  const visibleReports = visibleReportsFor(input);
 
   // A member's Home is their own work only: what they finished and reported,
   // and their own plan. Leads and managers also see their teams.
@@ -233,6 +276,7 @@ export function buildHome(input: Input): HomeData {
   };
 
   const issueNeeds: (HomeItem & { rank: number; due: string })[] = [];
+  let blockedWithLeads = 0;
   for (const i of issues) {
     if (!OPEN(i.status) || !needsScope(i)) continue;
     const mine = i.assignee_id === uid;
@@ -286,6 +330,23 @@ export function buildHome(input: Input): HomeData {
     }
     if (rank < 0) continue;
 
+    // The CEO's Home is what only the CEO can move: their own work and reviews,
+    // critical bugs, urgent work nobody owns, and blocked work no lead can
+    // unblock (a lead is the one stuck, nobody owns it, or the team has no lead).
+    // The rest is the leads' to handle: counted in one line, found by search.
+    if (role === 'manager' && rank > 0) {
+      const dept = i.department_id || i.departmentId;
+      const teamLeads = dept ? leadsOf.get(dept) : undefined;
+      const reachesCeo =
+        rank === 2 ||
+        rank === 3 ||
+        (blocked && (!i.assignee_id || !teamLeads?.size || teamLeads.has(i.assignee_id)));
+      if (!reachesCeo) {
+        if (blocked) blockedWithLeads += 1;
+        continue;
+      }
+    }
+
     issueNeeds.push({
       key: `need-${i.id}`,
       mark: 'risk',
@@ -295,7 +356,7 @@ export function buildHome(input: Input): HomeData {
       team: issueTeam(i),
       flag,
       reason,
-      ...(note ? { note } : {}),
+      ...(note ? { note } : blocked && input.blockedNotes?.[i.id] ? { note: input.blockedNotes[i.id] } : {}),
       side: waitsForMyReview ? 'To review' : mine ? (overdue ? 'Overdue' : dueToday ? 'Due today' : 'Yours') : !i.assignee_id ? 'No owner' : overdue ? 'Overdue' : dueToday ? 'Due today' : undefined,
       issueId: i.id,
       rank,
@@ -307,22 +368,20 @@ export function buildHome(input: Input): HomeData {
   // Each person's latest report (of the week loaded) that says they're stuck.
   // It stays here until they file a newer one, so a Friday "blocked" is still
   // on Monday's Home.
-  const latestByPerson = new Map<string, any>();
-  for (const r of visibleReports) {
-    const prev = latestByPerson.get(r.user_id);
-    if (!prev || r.report_date > prev.report_date) latestByPerson.set(r.user_id, r);
-  }
   const reportNeeds: HomeItem[] = [];
-  for (const r of latestByPerson.values()) {
+  for (const r of latestReportPerPerson(visibleReports)) {
     if (r.mood !== 'blocked' && r.mood !== 'at_risk') continue;
     if (role === 'member' && r.user_id !== uid) continue;
+    // The CEO hears it from the team leads; a member's report is their lead's to act on.
+    if (role === 'manager' && r.user_id !== uid && !isLeadAnywhere(r.user_id)) continue;
     // A lead acts for the teams they lead, the same rule as for tasks above.
     if (role === 'lead' && r.user_id !== uid && !(r.department_id && ledTeamIds.includes(r.department_id))) continue;
     // One problem, one row: a "blocked" report from someone whose task is
     // already listed as blocked adds its words to that task's row.
-    const blockedTask = r.mood === 'blocked' ? issueNeeds.find((n) => n.flag === 'Blocked' && n.whoId === r.user_id && !n.note) : null;
+    // (Its task may already carry its own reason, from its "Blocked: …" comment: then that stays.)
+    const blockedTask = r.mood === 'blocked' ? issueNeeds.find((n) => n.flag === 'Blocked' && n.whoId === r.user_id) : null;
     if (blockedTask) {
-      blockedTask.note = firstLine(r.blockers) || undefined;
+      if (!blockedTask.note) blockedTask.note = firstLine(r.blockers) || undefined;
       continue;
     }
     reportNeeds.push({
@@ -363,8 +422,9 @@ export function buildHome(input: Input): HomeData {
     const prev = latestBeforeToday.get(r.user_id);
     if (!prev || r.report_date > prev.report_date) latestBeforeToday.set(r.user_id, r);
   }
+  // Only your own plan: what others planned is theirs to do, not your priority.
   const planned: HomeItem[] = Array.from(latestBeforeToday.values())
-    .sort((a, b) => (a.user_id === uid ? -1 : b.user_id === uid ? 1 : 0))
+    .filter((r) => r.user_id === uid)
     .map((r) => ({
       key: `plan-${r.id}`,
       mark: 'plan' as const,
@@ -408,6 +468,7 @@ export function buildHome(input: Input): HomeData {
     todayTasks,
     allNeeds: needs,
     planned,
+    blockedWithLeads,
     facts: {
       firstName: input.firstName,
       role,

@@ -5,14 +5,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Typography, Button } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../theme/linearTheme';
 import { useAuth } from '../../contexts/AuthContext';
-import { buildHome, HomeItem, HomeRole, type BriefingSource, type BriefingSegment } from '../../lib/home/selectors';
+import { HomeItem, HomeRole, type BriefingSource, type BriefingSegment } from '../../lib/home/selectors';
+import { homeSections, runSection, sectionContext, searchWordsFor } from '../../lib/sections/catalog';
+import SectionList from '../sections/SectionList';
+import { useSectionNotes } from '../sections/useSectionNotes';
 import { SETUP_STEPS, newestOtherMember, type SetupStep } from '../../lib/home/setup';
-import Section from '../ui/Section';
-import Row from '../ui/Row';
-import { PersonChip } from '../ui/People';
-import EmptyState from '../ui/EmptyState';
 import TextButton from '../ui/TextButton';
-import SidePanel from '../ui/SidePanel';
+import ReportPanel from '../reports/ReportPanel';
 import Briefing from './Briefing';
 import AskGodsEye from './AskGodsEye';
 import type { HomePage } from '../../lib/home/intent';
@@ -22,7 +21,6 @@ import { useDailyBriefing } from './useDailyBriefing';
 import HomeTodoRow from './HomeTodoRow';
 import LateTaskActions from './LateTaskActions';
 import ReviewActions from './ReviewActions';
-import { getChangesAskedNotes } from '../../lib/supabaseService';
 import { useDemoVisitorName } from '../linear/shell/DemoWelcome';
 import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
 import { useMyTodos } from '../todos/useMyTodos';
@@ -31,7 +29,6 @@ import { useToast } from '../../contexts/ToastContext';
 
 const LIST_LIMIT = 5;
 
-const MOOD_LABEL: Record<string, string> = { on_track: 'On track', at_risk: 'At risk', blocked: 'Blocked' };
 
 /**
  * Home: a greeting, a short briefing, then what happened, what needs you, and
@@ -62,6 +59,7 @@ export default function HomeView({
   onInvite,
   onCreateProject,
   onOpenPage,
+  onSearch,
 }: {
   issues: any[];
   loadingIssues: boolean;
@@ -99,11 +97,14 @@ export default function HomeView({
   onCreateProject?: () => void;
   /** Opens a page of the app. */
   onOpenPage: (page: HomePage) => void;
+  /** Shows the search page for these words (what Home leaves out is found there). */
+  onSearch?: (words: string) => void;
 }) {
   const { currentWorkspace, currentUser, timeZone, capabilities } = useAuth();
   const uid = currentUser?.uid || currentUser?.id || null;
   // In the demo, greet the visitor by the name they gave, not the shared demo account's.
-  const visitorName = useDemoVisitorName(Boolean(currentWorkspace?.isDemo));
+  // Until the workspace has loaded it isn't known yet; a stored visitor name exists only in a demo visit.
+  const visitorName = useDemoVisitorName(currentWorkspace ? Boolean(currentWorkspace.isDemo) : true);
   const firstName =
     visitorName || String(currentUser?.firstname || currentUser?.name || '').trim().split(/\s+/)[0] || 'there';
   const workspaceId = currentWorkspace?.id;
@@ -151,39 +152,14 @@ export default function HomeView({
       ? 'Today'
       : `Due ${new Date(`${due}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
 
-  // What reviewers asked to change on your tasks that came back: shown under their rows.
-  const sentBackIds = useMemo(
-    () =>
-      issues
-        .filter((i: any) => i.assignee_id === uid && i.needs_review && i.changes_asked_at && i.status !== 'in_review')
-        .map((i: any) => `${i.id}:${i.changes_asked_at}`)
-        .sort()
-        .join(','),
-    [issues, uid]
-  );
-  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
-  useEffect(() => {
-    const ids = sentBackIds ? sentBackIds.split(',').map((k) => k.split(':')[0]) : [];
-    if (ids.length === 0) {
-      setReviewNotes({});
-      return;
-    }
-    let stopped = false;
-    // The comment is saved just after the status: look again shortly after a send-back.
-    const timer = setTimeout(() => {
-      getChangesAskedNotes(ids)
-        .then((notes) => !stopped && setReviewNotes(notes))
-        .catch(console.error);
-    }, 600);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [sentBackIds]);
+  // What reviewers asked to change on your tasks that came back, and why blocked tasks are
+  // blocked: shown under their rows (search shows the same notes).
+  const { reviewNotes, blockedNotes } = useSectionNotes(issues, uid);
 
-  const home = useMemo(
+  // Home's sections come from the catalog (src/lib/sections/catalog.ts), worked out once.
+  const sections = useMemo(
     () =>
-      buildHome({
+      sectionContext({
         issues,
         reports,
         members,
@@ -195,10 +171,13 @@ export default function HomeView({
         teamIds,
         ledTeamIds,
         projectIds: projects.map((p: any) => p.id),
+        projects,
         reviewNotes,
+        blockedNotes,
       }),
-    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds, projects, reviewNotes]
+    [issues, reports, members, departments, uid, firstName, timeZone, role, teamIds, ledTeamIds, projects, reviewNotes, blockedNotes]
   );
+  const home = sections.home;
 
   // --- Briefing: written overnight by the daily-briefings job ---------------
   // The lists below stay live; the briefing is last night's read of the day.
@@ -332,8 +311,13 @@ export default function HomeView({
     }
   };
   // While there's a step to take, the rest waits for it; empty lists don't show at all.
-  const todayEmpty = dueTodos.length === 0 && home.todayTasks.length === 0 && home.planned.length === 0;
-  const listsEmpty = home.yesterday.length === 0 && home.needs.length === 0 && todayEmpty;
+  const homeResults = useMemo(
+    () => homeSections(role).map((def) => ({ def, result: runSection(def.id, sections, 'home') })),
+    [role, sections]
+  );
+  const sectionEmpty = (r: { result: { items: unknown[]; more?: unknown } }) => r.result.items.length === 0 && !r.result.more;
+  const todayEmpty = dueTodos.length === 0 && homeResults.every((r) => r.def.id !== 'today' || sectionEmpty(r));
+  const listsEmpty = dueTodos.length === 0 && homeResults.every(sectionEmpty);
   const showLists = !setup && !setupLoading && !(guide && listsReady && listsEmpty);
   const shown = guide ? guideDone : revealed;
 
@@ -349,16 +333,16 @@ export default function HomeView({
       else onOpenReport({ id: source.id, date: source.date });
     }
   };
-  const openItem = (item: HomeItem) => {
+  const openItem = (item: HomeItem & { projectId?: string }) => {
     if (item.issueId) onOpenIssue(item.issueId);
     else if (item.report) setOpenReport(item.report);
+    else if (item.projectId) onOpenPage('projects');
   };
 
   // Places to start asking: general questions that fit the role.
   const askSuggestions = useMemo(() => askSuggestionsFor(role), [role]);
 
   // --- Layout ------------------------------------------------------------------
-  const when = home.lastDayLabel === 'Yesterday' ? 'yesterday' : `on ${home.lastDayLabel}`;
   const fade = (on: boolean, delay = 0) => ({
     opacity: on ? 1 : 0,
     transform: on ? 'none' : 'translateY(6px)',
@@ -379,70 +363,52 @@ export default function HomeView({
     return issue && isTaskReviewer(issue, uid, capabilities, projects) ? issue : null;
   };
 
-  // "and N more" opens the rest of that list right here: another page would
-  // filter differently and could show other rows (retest 40, H1 and H2).
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const list = (items: HomeItem[], more: { label: (n: number) => string; key: string }, empty: string) =>
-    items.length === 0 ? (
-      <EmptyState>{empty}</EmptyState>
-    ) : (
-      <>
-        {(expanded[more.key] ? items : items.slice(0, LIST_LIMIT)).map((item) => {
-          const late = lateTask(item);
-          const toReview = late ? null : reviewTask(item);
-          return (
-            <Row
-              key={item.key}
-            mark={item.mark}
-            title={item.title}
-            meta={[
-              item.flag ? (
-                <Box component="span" sx={{ color: t.colors.risk }}>
-                  {item.flag}
-                </Box>
-              ) : null,
-              item.who && item.whoId ? <PersonChip uid={item.whoId} name={item.who} size={16} /> : item.who,
-              item.team,
-              item.note ? `“${item.note}”` : null,
-            ]}
-            side={item.side}
-            actions={
-              late && workspaceId ? (
-                <LateTaskActions
-                  issue={late}
-                  workspaceId={workspaceId}
-                  user={currentUser}
-                  members={members}
-                  projects={projects}
-                  timeZone={timeZone}
-                  sendsForReview={needsReviewFrom(late) && !isTaskReviewer(late, uid, capabilities, projects)}
-                  onSaved={(fields) => savedOnRow(late.id, fields)}
-                />
-              ) : toReview && workspaceId ? (
-                <ReviewActions
-                  issue={toReview}
-                  workspaceId={workspaceId}
-                  user={currentUser}
-                  timeZone={timeZone}
-                  onSaved={(fields) => savedOnRow(toReview.id, fields)}
-                />
-              ) : undefined
-            }
-            onClick={() => openItem(item)}
-          />
-          );
-        })}
-        {items.length > LIST_LIMIT && (
-          <TextButton
-            aria-expanded={Boolean(expanded[more.key])}
-            onClick={() => setExpanded((prev) => ({ ...prev, [more.key]: !prev[more.key] }))}
-            sx={{ mt: 1, ml: -1 }}
-          >
-            {expanded[more.key] ? 'Show fewer' : more.label(items.length - LIST_LIMIT)}
-          </TextButton>
-        )}
-      </>
-    );
+  // A row's own decisions: a late task of yours gets a new date or done; work waiting for your review gets approve or send back.
+  const rowActions = (item: HomeItem) => {
+    const late = lateTask(item);
+    if (late && workspaceId)
+      return (
+        <LateTaskActions
+          issue={late}
+          workspaceId={workspaceId}
+          user={currentUser}
+          members={members}
+          projects={projects}
+          timeZone={timeZone}
+          sendsForReview={needsReviewFrom(late) && !isTaskReviewer(late, uid, capabilities, projects)}
+          onSaved={(fields) => savedOnRow(late.id, fields)}
+        />
+      );
+    const toReview = reviewTask(item);
+    if (toReview && workspaceId)
+      return (
+        <ReviewActions issue={toReview} workspaceId={workspaceId} user={currentUser} timeZone={timeZone} onSaved={(fields) => savedOnRow(toReview.id, fields)} />
+      );
+    return null;
+  };
+
+  // Your own to-dos lead "Today". Only you see them; search and the briefing never read them.
+  const todoRows = (
+    <>
+      {dueTodos.slice(0, LIST_LIMIT).map((todo) => (
+        <HomeTodoRow
+          key={todo.id}
+          todo={todo}
+          late={!todo.done_at && (todo.due_date || '') < todayLocal}
+          dateLabel={todoDateLabel(todo.due_date || todayLocal)}
+          task={todo.issue_id ? issues.find((i) => i.id === todo.issue_id) : undefined}
+          onToggle={() => toggleTodo(todo).catch((e) => toast.error(e, 'Couldn’t save that.'))}
+          onOpenList={() => onOpenPage('todos')}
+          onOpenTask={(task) => onOpenIssue(task.id)}
+        />
+      ))}
+      {dueTodos.length > LIST_LIMIT && (
+        <TextButton onClick={() => onOpenPage('todos')} sx={{ mt: 1, mb: 1, ml: -1 }}>
+          {`and ${dueTodos.length - LIST_LIMIT} more to-dos`}
+        </TextButton>
+      )}
+    </>
+  );
 
   return (
     <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
@@ -528,58 +494,35 @@ export default function HomeView({
         {showLists && (
         <Box aria-hidden={!shown} sx={{ maxWidth: 680 }}>
           {shown && !listsReady && <Box sx={{ mt: 6 }}><RowListSkeleton rows={3} avatar={false} /></Box>}
-          {/* Your day first, for everyone: then what needs you, then the last day. */}
-          <Box sx={{ ...fade(shown && listsReady, 0), display: listsReady ? 'block' : 'none' }}>
-            <Section id="home-today" label="Today">
-              {dueTodos.slice(0, LIST_LIMIT).map((todo) => (
-                <HomeTodoRow
-                  key={todo.id}
-                  todo={todo}
-                  late={!todo.done_at && (todo.due_date || '') < todayLocal}
-                  dateLabel={todoDateLabel(todo.due_date || todayLocal)}
-                  task={todo.issue_id ? issues.find((i) => i.id === todo.issue_id) : undefined}
-                  onToggle={() => toggleTodo(todo).catch((e) => toast.error(e, 'Couldn’t save that.'))}
-                  onOpenList={() => onOpenPage('todos')}
-                  onOpenTask={(task) => onOpenIssue(task.id)}
-                />
-              ))}
-              {dueTodos.length > LIST_LIMIT && (
-                <TextButton onClick={() => onOpenPage('todos')} sx={{ mt: 1, mb: 1, ml: -1 }}>
-                  {`and ${dueTodos.length - LIST_LIMIT} more to-dos`}
-                </TextButton>
-              )}
-              {home.todayTasks.length > 0 && list(home.todayTasks, { label: (n) => `and ${n} more due today`, key: 'todayTasks' }, '')}
-              {home.planned.length > 0 &&
-                list(
-                  home.planned,
-                  { label: (n) => `and ${n} more ${n === 1 ? 'person' : 'people'} shared plans`, key: 'planned' },
-                  ''
-                )}
-              {todayEmpty && (
-                <>
-                  <EmptyState>Nothing planned for today.</EmptyState>
-                  <TextButton onClick={() => onOpenPage('todos')} sx={{ ml: -1 }}>
-                    Add a to-do
-                  </TextButton>
-                </>
-              )}
-            </Section>
-          </Box>
-          <Box sx={{ ...fade(shown && listsReady, 220), display: listsReady ? 'block' : 'none' }}>
-            <Section id="home-needs" label="Needs you">
-              {list(home.needs, { label: (n) => `and ${n} more waiting`, key: 'needs' }, 'Nothing needs you right now.')}
-            </Section>
-          </Box>
-          <Box sx={{ ...fade(shown && listsReady, 440), display: listsReady ? 'block' : 'none' }}>
-            <Section id="home-yesterday" label={home.lastDayLabel}>
-              {list(home.yesterday, { label: (n) => `and ${n} more`, key: 'yesterday' }, `Nothing was finished or reported ${when}.`)}
-            </Section>
-          </Box>
+          {/* Only what is yours to act on: your day, then what needs you. The rest (others' plans,
+              what was finished) is in the briefing's sentence and in search. */}
+          {homeResults.map(({ def, result }, index) => (
+            <Box key={def.id} sx={{ ...fade(shown && listsReady, index * 220), display: listsReady ? 'block' : 'none' }}>
+              <SectionList
+                id={def.id === 'needs_you' ? 'home-needs' : `home-${def.id}`}
+                def={def}
+                result={result}
+                limit={LIST_LIMIT}
+                empty={def.home?.empty}
+                before={def.id === 'today' && dueTodos.length > 0 ? todoRows : undefined}
+                after={
+                  def.id === 'today' && todayEmpty ? (
+                    <TextButton onClick={() => onOpenPage('todos')} sx={{ ml: -1 }}>
+                      Add a to-do
+                    </TextButton>
+                  ) : undefined
+                }
+                actions={rowActions}
+                onOpenItem={openItem}
+                onOpenMore={(more) => onSearch?.(searchWordsFor(more.section))}
+              />
+            </Box>
+          ))}
 
           {reportStatus === 'error' && (
             <Box sx={{ mt: 6, display: 'flex', alignItems: 'baseline', gap: 1 }}>
               <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary }}>
-                Daily reports didn’t load, so reported work and plans are missing.
+                Daily reports didn’t load, so your plan and reported problems are missing.
               </Typography>
               <TextButton onClick={retry}>Retry</TextButton>
             </Box>
@@ -588,67 +531,15 @@ export default function HomeView({
         )}
       </Box>
 
-      <SidePanel
-        open={Boolean(openReport)}
+      <ReportPanel
+        report={openReport}
         onClose={() => setOpenReport(null)}
-        title={openReport ? `${members.find((m) => m.uid === openReport.user_id)?.name || 'Someone'}’s report` : ''}
-      >
-        {openReport && (
-          <>
-            <Box
-              component="dl"
-              sx={{
-                mt: 4,
-                display: 'grid',
-                gridTemplateColumns: '96px 1fr',
-                rowGap: 1.75,
-                columnGap: 2,
-                fontSize: t.typography.fontSize.regular,
-                '& dt': { color: t.colors.textTertiary },
-                '& dd': { m: 0, color: t.colors.textSecondary },
-              }}
-            >
-              <dt>Date</dt>
-              <dd>{openReport.report_date}</dd>
-              <dt>Status</dt>
-              <Box component="dd" sx={{ color: openReport.mood === 'on_track' ? undefined : `${t.colors.risk} !important` }}>
-                {MOOD_LABEL[openReport.mood] || openReport.mood}
-              </Box>
-              <dt>Team</dt>
-              <dd>{departments.find((d) => d.id === openReport.department_id)?.name || 'No team'}</dd>
-            </Box>
-            {[
-              ['Done', openReport.done_summary],
-              ['Next', openReport.next_summary],
-              ['Blockers', openReport.blockers],
-            ]
-              .filter(([, v]) => String(v || '').trim())
-              .map(([label, value]) => (
-                <Box key={label} sx={{ mt: 4 }}>
-                  <Typography sx={{ fontSize: t.typography.fontSize.regular, color: t.colors.textTertiary, mb: 1 }}>{label}</Typography>
-                  <Typography sx={{ fontSize: t.typography.fontSize.body, lineHeight: 1.6, color: t.colors.textSecondary, whiteSpace: 'pre-wrap' }}>
-                    {value}
-                  </Typography>
-                </Box>
-              ))}
-            <Button
-              onClick={() => {
-                setOpenReport(null);
-                onOpenReport({
-                  id: openReport.id,
-                  date: openReport.report_date,
-                  userId: openReport.user_id,
-                  departmentId: openReport.department_id,
-                  projectIds: openReport.projectIds,
-                });
-              }}
-              sx={{ ...primaryButtonSx, mt: 5 }}
-            >
-              Show in Reports
-            </Button>
-          </>
-        )}
-      </SidePanel>
+        members={members}
+        departments={departments}
+        onShowInReports={(r) =>
+          onOpenReport({ id: r.id, date: r.report_date, userId: r.user_id, departmentId: r.department_id, projectIds: r.projectIds })
+        }
+      />
     </Box>
   );
 }

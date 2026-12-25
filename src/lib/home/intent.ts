@@ -18,6 +18,8 @@
 import { parseSearch, type SearchKind } from '../search/filters';
 import { normalize } from '../search/match';
 import { dateInTimeZone } from '../dates';
+import { matchSection, sectionById, type SectionId } from '../sections/catalog';
+import type { HomeRole } from './selectors';
 
 // --- Vocabulary ------------------------------------------------------------------
 
@@ -85,10 +87,15 @@ export type HomeWidget =
   | { kind: 'people'; q: PeopleQuery }
   | { kind: 'projects'; q: ProjectQuery }
   | { kind: 'teams'; q: TeamQuery }
+  /** A section from the catalog (src/lib/sections/catalog.ts), e.g. "Needs you". */
+  | { kind: 'section'; id: SectionId }
   | { kind: 'search'; text: string; kinds?: SearchKind[] }
   | { kind: 'action'; action: HomeAction; task?: TaskPrefill }
   | { kind: 'page'; page: HomePage }
   | { kind: 'ask'; question: string };
+
+/** Words that read as a question: they want an answer, not every record holding the words. */
+export const isQuestionText = (words: string) => /\?\s*$/.test(words.trim()) || QUESTION_START_RE.test(words.trim().toLowerCase());
 
 /** Every related component, most related first (the search page shows them all). */
 export const MAX_WIDGETS = 6;
@@ -98,7 +105,7 @@ export type HomeResult = {
   widgets: HomeWidget[];
   /** Rules are sure (high) or guessing (low: wait briefly for the AI instead of showing a guess). */
   confidence: 'high' | 'low';
-  source: 'rules' | 'ai';
+  source: 'rules' | 'meaning' | 'ai';
 };
 
 export type Named = { id: string; name: string };
@@ -116,6 +123,8 @@ export type HomeIntentContext = {
   canCreateProject: boolean;
   /** Pages the person can't open (not allowed, or not set up yet). */
   hiddenPages?: string[];
+  /** Which sections of the catalog they may see. */
+  role?: HomeRole;
   now?: Date;
 };
 
@@ -292,7 +301,7 @@ const CREATE_VERB_RE = /^(create|add|new|make|log|raise|file|open a|start a|assi
 const REPORT_A_BUG_RE = /^(report|log|raise|file|open) (a |an )?(bug|error|crash|defect|problem|issue)\b/;
 const BUG_RE = /\b(bug|error|crash|defect)\b/;
 const TODO_RE = /\b(to-?do|todos?)\b/;
-const QUESTION_START_RE =
+export const QUESTION_START_RE =
   /^(why|how|what|whats|when|who|whom|whose|where|should|shall|is|are|am|do|does|did|can|could|would|will|which|has|have|had|was|were|summari[sz]e|explain|tell me)\b/;
 const WHO_RE = /^(who|whos|who's)\s+(leads?|runs?|manages?|heads?|is in|are in|is on|are on|works? (in|on)|belongs? to)\b/;
 const PEOPLE_RE = /\b(people|members|teammates|team members|who is in|who'?s in|who works|staff|employees)\b/;
@@ -396,7 +405,7 @@ export function topicWords(query: string, ctx: Pick<HomeIntentContext, 'uid' | '
     [...ctx.people, ...ctx.teams, ...ctx.projects].flatMap((n) => normalize(n.name).split(' ')).filter((w) => w.length >= 3)
   );
   const noise =
-    /^(tasks?|issues?|bugs?|errors?|to-?dos?|todos|reports?|updates?|people|members|projects?|teams?|docs?|documents?|messages?|show|me|my|mine|all|open|blocked|stuck|done|finished|pending|overdue|late|urgent|unassigned|today|yesterday|this|last|next|week|month|days|at|risk|on|track|for|in|of|by|from|with|about|the|a|an|and|what|which|who|whom|whose|why|how|when|where|is|are|am|be|been|did|do|does|has|have|was|were|will|would|should|could|can|it|its|there|any|some|please)$/;
+    /^(tasks?|issues?|bugs?|errors?|to-?dos?|todos|reports?|updates?|plans?|planned|people|members|projects?|teams?|docs?|documents?|messages?|show|me|my|mine|all|open|blocked|stuck|done|finished|pending|overdue|late|urgent|unassigned|today|yesterday|this|last|next|week|month|days|at|risk|on|track|for|in|of|by|from|with|about|the|a|an|and|what|which|who|whom|whose|why|how|when|where|is|are|am|be|been|did|do|does|has|have|was|were|will|would|should|could|can|it|its|there|any|some|please)$/;
   return parsed.text
     .split(' ')
     .filter((w) => w && !names.has(w) && !noise.test(w) && !/^\d+$/.test(w))
@@ -500,6 +509,10 @@ export function classifyHome(raw: string, ctx: HomeIntentContext): HomeResult {
       source: 'rules',
     };
   }
+
+  // --- A section of the catalog ("what needs me", "who is stuck") --------------------------
+  const section = matchSection(query, ctx.role);
+  if (section) return one({ kind: 'section', id: section.id });
 
   // "who leads engineering", "who is in sales": the People list answers it.
   if (WHO_RE.test(lower)) {
@@ -617,9 +630,13 @@ export function classifyHome(raw: string, ctx: HomeIntentContext): HomeResult {
 /** May the person see or use this widget? Used on AI answers too. */
 export function allowedWidget(
   w: HomeWidget,
-  ctx: Pick<HomeIntentContext, 'canUseGodsEye' | 'canInvite' | 'canCreateTask' | 'canCreateTeam' | 'canCreateProject' | 'hiddenPages'>
+  ctx: Pick<HomeIntentContext, 'canUseGodsEye' | 'canInvite' | 'canCreateTask' | 'canCreateTeam' | 'canCreateProject' | 'hiddenPages' | 'role'>
 ): boolean {
   if (w.kind === 'ask') return ctx.canUseGodsEye;
+  if (w.kind === 'section') {
+    const def = sectionById(w.id);
+    return Boolean(def) && (!ctx.role || def!.roles.includes(ctx.role));
+  }
   if (w.kind === 'page') return !(ctx.hiddenPages || []).includes(w.page) && (w.page !== 'godseye' || ctx.canUseGodsEye);
   if (w.kind !== 'action') return true;
   switch (w.action) {

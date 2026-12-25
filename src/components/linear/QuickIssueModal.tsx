@@ -7,7 +7,7 @@ import ConfirmDialog from '../ConfirmDialog';
 import { linearTokens as t, primaryButtonSx, quietFieldSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
 import { getModKeyLabel } from '../../lib/keyboardShortcuts';
-import { createIssue, createNotification } from '../../lib/supabaseService';
+import { createTaskAndTell } from './createTask';
 import { useAuth } from '../../contexts/AuthContext';
 import { personLabels } from '../../lib/people';
 import { useToast } from '../../contexts/ToastContext';
@@ -27,6 +27,8 @@ interface QuickIssueModalProps {
   defaultAssigneeId?: string | null;
   defaultProjectId?: string | null;
   defaultDepartmentId?: string | null;
+  /** Seeds Due (YYYY-MM-DD), e.g. the day picked in the search page's task form. */
+  defaultDueDate?: string | null;
   projects?: any[];
   departments?: any[];
   members?: any[];
@@ -41,6 +43,7 @@ export default function QuickIssueModal({
   defaultAssigneeId = null,
   defaultProjectId = null,
   defaultDepartmentId = null,
+  defaultDueDate = null,
   projects = [],
   departments = [],
   members = [],
@@ -100,13 +103,13 @@ export default function QuickIssueModal({
       setErrorSnippet('');
       setPriority(defaultType === 'bug' ? 'high' : 'medium');
       setSeverity('high');
-      setDueDate('');
+      setDueDate(defaultDueDate || '');
       setNeedsReview(false);
       setJoinAsk(null);
       setJoinConfirmed(null);
       setTried(false);
     }
-  }, [open, defaultType, defaultTitle, defaultAssigneeId, defaultProjectId, defaultDepartmentId, currentUser?.uid]);
+  }, [open, defaultType, defaultTitle, defaultAssigneeId, defaultProjectId, defaultDepartmentId, defaultDueDate, currentUser?.uid]);
 
   const handleSubmit = async (e?: React.FormEvent, joinAnswered = false) => {
     if (e) e.preventDefault();
@@ -124,36 +127,21 @@ export default function QuickIssueModal({
 
     setSubmitting(true);
     try {
-      const created = await createIssue({
+      const created = await createTaskAndTell({
         workspaceId: currentWorkspace.id,
+        currentUser,
+        title,
+        description,
+        issueType,
+        priority,
+        severity,
+        errorSnippet,
+        assigneeId: assigneeId || null,
         departmentId: departmentId || null,
         projectId: projectId || null,
-        title: title.trim(),
-        description: description.trim(),
-        issueType,
-        status: 'todo',
-        priority,
-        severity: issueType === 'bug' ? severity : null,
-        errorSnippet: issueType === 'bug' ? errorSnippet.trim() : '',
-        assigneeId: assigneeId || null,
-        reporterId: currentUser?.uid || currentUser?.id || null,
         dueDate: dueDate || null,
-        needsReview: needsReview && Boolean(assigneeId) && assigneeId !== (currentUser?.uid || currentUser?.id),
+        needsReview,
       });
-      if (assigneeId && created?.id) {
-        const actorName = currentUser?.name || currentUser?.email || 'Someone';
-        const label = issueType === 'bug' ? 'an error' : 'a task';
-        createNotification({
-          workspaceId: currentWorkspace.id,
-          userId: assigneeId,
-          actorId: currentUser?.uid || currentUser?.id || null,
-          type: 'issue_assigned',
-          title: `${actorName} assigned you ${label}: ${created.issue_key}`,
-          body: created.title,
-          targetView: 'issues',
-          targetId: created.id,
-        }).catch(console.error);
-      }
       if (onCreated) onCreated(created);
       onClose();
     } catch (err) {

@@ -750,6 +750,8 @@ const agentState = {
   workspace_id: { value: null },
   user_id: { value: null },
   chat_history: { value: null },
+  /** The demo's conversation for this visit, sent by the browser; null reads the saved history. */
+  visit_history: { value: null },
   /** What the documents and records are searched with (see searchQueryFor). */
   search_query: { value: null },
   retrieved_docs: { value: null },
@@ -775,7 +777,9 @@ const agentState = {
 
 async function get_chat_history_node(state: any) {
   try {
-    const history = await getRecentChatHistory(state.workspace_id, state.user_id);
+    const history = Array.isArray(state.visit_history)
+      ? state.visit_history.map((m: any) => ({ ...m, documentIds: [] }))
+      : await getRecentChatHistory(state.workspace_id, state.user_id);
     return {
       chat_history: history,
       history_available: history && history.length > 0,
@@ -1200,13 +1204,19 @@ function getGraph() {
 
 export async function runGodsEyeAgent(
   query: string,
-  context: { workspaceId: string; userId: string }
+  context: {
+    workspaceId: string;
+    userId: string;
+    /** The demo's conversation for this visit (nothing is saved there); otherwise the saved history is read. */
+    visitHistory?: { role: 'user' | 'assistant'; content: string }[];
+  }
 ) {
   const graph = getGraph();
   const finalState = await graph.invoke({
     ceo_query: query,
     workspace_id: context.workspaceId,
     user_id: context.userId,
+    visit_history: context.visitHistory ?? null,
   });
   // Sources are matched against what was searched (the earlier question's topic
   // for "say that again"), so they describe the answer actually given.

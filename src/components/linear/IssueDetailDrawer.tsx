@@ -2,6 +2,7 @@
 
 import { PersonAvatar, PersonChip } from '../ui/People';
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Box,
   Typography,
@@ -17,7 +18,7 @@ import {
 import { linearTokens, quietFieldSx, primaryButtonSx } from '../../theme/linearTheme';
 import TextButton from '../ui/TextButton';
 import { canChangeTask, isTaskReviewer, needsReviewFrom } from '../../lib/permissions';
-import { approveTask, sendBackTask, sendForReview, setTaskStatus, shortDate, tellDueDateMoved } from '../../lib/taskVerbs';
+import { approveTask, sendBackTask, sendForReview, setTaskStatus, shortDate, tellDueDateMoved, tellOwnerOfChange } from '../../lib/taskVerbs';
 import SendBackDialog from './SendBackDialog';
 import { getTaskStatusHistory } from '../../lib/supabaseService';
 import { localDate } from '../../lib/dates';
@@ -303,9 +304,17 @@ export default function IssueDetailDrawer({
     if (!editingDescriptionRef.current) setDescription(issue?.description || '');
   }, [issue?.description]);
 
+  // A new comment while the panel is open scrolls to it. Opening a task doesn't:
+  // it starts at the top, with the title in view.
+  const commentsSeen = useRef<{ id: string; n: number } | null>(null);
   useEffect(() => {
-    commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [comments.length]);
+    if (loadingComments || !issue?.id) return;
+    const seen = commentsSeen.current;
+    if (seen && seen.id === issue.id && comments.length > seen.n) {
+      commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+    commentsSeen.current = { id: issue.id, n: comments.length };
+  }, [comments.length, loadingComments, issue?.id]);
 
   // What was just saved shows at once; the live update then catches up and replaces it.
   const [placed, setPlaced] = useState<{ id: string; assignee_id: string; department_id: string; project_id: string | null } | null>(null);
@@ -437,6 +446,16 @@ export default function IssueDetailDrawer({
         }).catch(console.error);
       }
 
+      // The owner hears when someone else changes the review or the description.
+      if (currentWorkspace?.id && (field === 'needs_review' || field === 'description')) {
+        tellOwnerOfChange({
+          workspaceId: currentWorkspace.id,
+          issue,
+          user: currentUser,
+          what: field === 'needs_review' ? (value ? 'turned on review for' : 'turned off review for') : 'changed the description of',
+        });
+      }
+
       return true;
     } catch (err) {
       const FIELD_LABELS: Record<string, string> = {
@@ -470,6 +489,16 @@ export default function IssueDetailDrawer({
     }
     const before = place.assignee_id;
     setPlaced({ id: issue.id, ...patch });
+    // The owner before hears that the task went to someone else, or moved team or project.
+    if (currentWorkspace?.id && before) {
+      const ownerBefore = { ...issue, assignee_id: before };
+      if (patch.assignee_id !== before) {
+        const to = members.find((m: any) => m.uid === patch.assignee_id)?.name || 'someone else';
+        tellOwnerOfChange({ workspaceId: currentWorkspace.id, issue: ownerBefore, user: currentUser, what: `gave ${to}`, body: issue.title });
+      } else if (patch.department_id !== place.department_id || (patch.project_id || null) !== (place.project_id || null)) {
+        tellOwnerOfChange({ workspaceId: currentWorkspace.id, issue: ownerBefore, user: currentUser, what: 'moved the team or project of' });
+      }
+    }
     if (patch.assignee_id !== before && currentWorkspace?.id) {
       const actorName = currentUser?.name || currentUser?.email || 'Someone';
       createNotification({
@@ -614,7 +643,10 @@ export default function IssueDetailDrawer({
   };
   const statusDot = (color: string, saving = false) => <StatusDot color={color} saving={saving} />;
 
-  return (
+  // Drawn at the top of the page, so no moved or layered container around it
+  // can shift it off the right edge or show through it.
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <>
       <Box
         onClick={handleClose}
@@ -1321,7 +1353,8 @@ export default function IssueDetailDrawer({
           handleStatusChange('blocked', reason);
         }}
       />
-    </>
+    </>,
+    document.body
   );
 }
 

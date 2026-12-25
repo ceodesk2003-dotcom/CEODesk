@@ -8,6 +8,10 @@ import Kbd from '../ui/Kbd';
 import Row from '../ui/Row';
 import Section from '../ui/Section';
 import { RowListSkeleton } from '../linear/ShimmerSkeleton';
+import ReportPanel from '../reports/ReportPanel';
+import { getEodReportById } from '../../lib/supabaseService';
+import SearchCompose, { type TaskFormPrefill } from './SearchCompose';
+import { composeFor, commandOfCompose } from '../../lib/search/compose';
 import WebAssetOutlined from '@mui/icons-material/WebAssetOutlined';
 import AddRounded from '@mui/icons-material/AddRounded';
 import PersonAddAltOutlined from '@mui/icons-material/PersonAddAltOutlined';
@@ -34,7 +38,12 @@ import {
   type SearchTarget,
 } from '../../lib/search/useWorkspaceSearch';
 import { useHomeIntent } from '../home/useHomeIntent';
-import type { HomePage, HomeWidget } from '../../lib/home/intent';
+import { useHomeReports } from '../home/useHomeReports';
+import { filterTasks, isQuestionText, type HomePage, type HomeWidget } from '../../lib/home/intent';
+import type { HomeRole } from '../../lib/home/selectors';
+import { repeatsSections, runSection, sectionById, sectionContext, searchWordsFor, type SectionItem, type SectionResult } from '../../lib/sections/catalog';
+import SectionList from '../sections/SectionList';
+import { useSectionNotes } from '../sections/useSectionNotes';
 import type { Names } from '../home/HomeFilters';
 import {
   ProjectsWidget,
@@ -131,9 +140,14 @@ export default function SearchResultsView({
   uid,
   workspaceId,
   timeZone,
+  role,
+  teamIds,
+  ledTeamIds,
   onOpenTarget,
   onOpenPage,
   onOpenReport,
+  onSearch,
+  onOpenTaskForm,
   done,
 }: {
   query: string;
@@ -161,9 +175,17 @@ export default function SearchResultsView({
   uid?: string | null;
   workspaceId?: string;
   timeZone: string;
+  /** Which catalog sections they may see, and whose work is theirs to see in them. */
+  role: HomeRole;
+  teamIds: string[];
+  ledTeamIds: string[];
   onOpenTarget: (target: SearchTarget) => void;
   onOpenPage: (page: HomePage) => void;
   onOpenReport: (report: any) => void;
+  /** Searches for other words (a section's "more" line). */
+  onSearch: (words: string) => void;
+  /** The full New task window, filled in from a search form. */
+  onOpenTaskForm: (prefill: TaskFormPrefill) => void;
   /** Ends the search: the page the person was on comes back. */
   done: () => void;
 }) {
@@ -180,8 +202,24 @@ export default function SearchResultsView({
     return () => window.removeEventListener('keydown', onKey);
   }, [done]);
 
-  // No onDone here: onOpenTarget decides (a task opens over this page; anything else ends the search).
-  const search = useWorkspaceSearch({ query, enabled: true, data, hidden, commands, canGodsEye, onOpen: onOpenTarget });
+  // A report opens in a panel over this page, like a task, so the search stays.
+  // "Show in Reports" in the panel goes to its team's page (and ends the search).
+  const [reportShown, setReportShown] = useState<any | null>(null);
+  // The panel takes the keyboard: the search bar lets go of it first, so the two never pull focus from each other.
+  const setPanelReport = (report: any | null) => {
+    if (report && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setReportShown(report);
+  };
+  const panelReport = reportShown;
+  const openTarget = (target: SearchTarget) => {
+    if (target.type !== 'report') return onOpenTarget(target);
+    getEodReportById(target.id)
+      .then((row) => (row ? setPanelReport(row) : onOpenReport({ id: target.id, report_date: target.date, user_id: target.userId, department_id: target.departmentId })))
+      .catch(() => onOpenReport({ id: target.id, report_date: target.date, user_id: target.userId, department_id: target.departmentId }));
+  };
+
+  // No onDone here: openTarget decides (a task or a report opens over this page; anything else ends the search).
+  const search = useWorkspaceSearch({ query, enabled: true, data, hidden, commands, canGodsEye, onOpen: openTarget });
 
   // What the lists understand: only names this person can see.
   const named = useMemo(
@@ -198,9 +236,43 @@ export default function SearchResultsView({
   );
   const { result } = useHomeIntent(
     words,
-    { ...named, uid, workspaceId, timeZone, canUseGodsEye: canGodsEye, canInvite, canCreateTask, canCreateTeam, canCreateProject, hiddenPages: homeHidden },
+    { ...named, uid, workspaceId, timeZone, role, canUseGodsEye: canGodsEye, canInvite, canCreateTask, canCreateTeam, canCreateProject, hiddenPages: homeHidden },
     submitted
   );
+
+  // Catalog sections ("Needs you", "Stuck", …): worked out from the same data and code as Home.
+  const wantsSection = result.widgets.some((w) => w.kind === 'section');
+  const { reports: sectionReports, status: sectionReportStatus } = useHomeReports(wantsSection ? workspaceId : undefined, timeZone);
+  const notes = useSectionNotes(issues, uid, wantsSection);
+  const sections = useMemo(() => {
+    const out = new Map<string, SectionResult>();
+    if (!wantsSection) return out;
+    const c = sectionContext({
+      issues,
+      reports: sectionReports,
+      members,
+      departments,
+      uid: uid || null,
+      firstName: '',
+      timeZone,
+      role,
+      teamIds,
+      ledTeamIds,
+      projectIds: projects.map((p: any) => p.id),
+      projects,
+      reviewNotes: notes.reviewNotes,
+      blockedNotes: notes.blockedNotes,
+    });
+    for (const w of result.widgets) if (w.kind === 'section') out.set(w.id, runSection(w.id, c));
+    return out;
+  }, [wantsSection, result.widgets, issues, sectionReports, members, departments, uid, timeZone, role, teamIds, ledTeamIds, projects, notes]);
+  // Sections read reports too: until they arrive, a section waits rather than showing half its rows.
+  const sectionsReady = !wantsSection || sectionReportStatus !== 'loading';
+  const openSectionItem = (item: SectionItem) => {
+    if (item.issueId) return onOpenTarget({ type: 'issue', issueId: item.issueId });
+    if (item.report) return setPanelReport(item.report);
+    if (item.projectId) return onOpenTarget({ type: 'project', projectId: item.projectId, tab: 'tasks' });
+  };
 
   const names = useMemo<Names>(() => ({ teams: named.teams, projects: named.projects, people: named.people, me: uid }), [named, uid]);
   const shared: WidgetShared = {
@@ -226,9 +298,12 @@ export default function SearchResultsView({
   const commandById = (id: string) => commands.find((c) => c.id === id);
   const askRow = groupById('ask')?.rows[0];
 
+  // 0. Something to write ("report", "new task", "add a to-do …"): the form itself, in place of its button.
+  const compose = composeFor(words, widgets, { writeReport: !homeHidden.includes('eod'), createTask: canCreateTask });
+
   // 1. Actions and pages: the ones the words ask for, then the ones they name.
   const top: SearchResultRow[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(compose ? [commandOfCompose(compose)] : []);
   const push = (row?: SearchResultRow | null) => {
     if (!row || seen.has(row.key)) return;
     seen.add(row.key);
@@ -243,8 +318,16 @@ export default function SearchResultsView({
   (groupById('places')?.rows || []).forEach(push);
 
   // 2. The app's own lists, with what was understood as removable controls.
-  const lists = widgets.filter((w) => !isButton(w) && w.kind !== 'search');
-  const counts = lists.map((w) => widgetCount(w, shared));
+  // A Tasks list whose every task a section on this page already shows is left out: the section says
+  // the same with more ("things i need to finish today?" gave a Tasks list and Today with one task).
+  // While sections load, such a list waits too, so it never shows and then vanishes.
+  const sectionResults = Array.from(sections.values());
+  const repeatsASection = (w: HomeWidget) =>
+    w.kind === 'tasks' && wantsSection && (!sectionsReady || repeatsSections(filterTasks(issues, w.q, timeZone).map((i: any) => i.id), sectionResults));
+  const lists = widgets.filter((w) => !isButton(w) && w.kind !== 'search' && !repeatsASection(w));
+  const counts = lists.map((w) =>
+    w.kind === 'section' ? (sectionsReady ? (sections.get(w.id)?.items.length ?? 0) + (sections.get(w.id)?.more ? 1 : 0) : null) : widgetCount(w, shared)
+  );
   const [reportCount, setReportCount] = useState<number | null>(null);
   const reportsKey = JSON.stringify(lists.find((w) => w.kind === 'reports') || null);
   useEffect(() => setReportCount(null), [reportsKey]);
@@ -258,9 +341,18 @@ export default function SearchResultsView({
   // 3. Matching records, the kinds the words asked for first. A kind a list already shows is left out.
   const searchWidget = widgets.find((w): w is Extract<HomeWidget, { kind: 'search' }> => w.kind === 'search');
   const asked = new Set<string>(searchWidget?.kinds || []);
-  const records = search.groups
-    .filter((g) => g.id && !['places', 'more', 'ask'].includes(g.id) && !covered.has(g.id))
-    .sort((a, b) => Number(asked.has(b.id as string)) - Number(asked.has(a.id as string)));
+  // A question already answered (by a list or section with rows, or by GodsEye) wants that
+  // answer, not every record that happens to share a word with it (retest 52 stress test).
+  const answered =
+    counts.some((n) => (n || 0) > 0) || Boolean(reportCount) || widgets.some((w) => w.kind === 'ask') || (wantsSection && !sectionsReady);
+  // A section with rows is an answer too, question mark or not ("my day", retest 53 C5).
+  const sectionAnswered = lists.some((w, i) => w.kind === 'section' && (counts[i] || 0) > 0) || (wantsSection && !sectionsReady);
+  const wordMatchesWanted = Boolean(searchWidget) || !answered || (!isQuestionText(words) && !sectionAnswered);
+  const records = !wordMatchesWanted
+    ? []
+    : search.groups
+        .filter((g) => g.id && !['places', 'more', 'ask'].includes(g.id) && !covered.has(g.id))
+        .sort((a, b) => Number(asked.has(b.id as string)) - Number(asked.has(a.id as string)));
   const more = (groupById('more')?.rows || []).filter((r) => !seen.has(r.key));
   const askAtEnd = askRow && !seen.has(askRow.key) ? askRow : null;
 
@@ -268,7 +360,7 @@ export default function SearchResultsView({
   const listsWithRows = counts.filter((n) => (n || 0) > 0).length + (reportCount ? 1 : 0);
   // Something else has results: an empty list steps aside instead of saying "No tasks" next to them.
   const anyResults = top.filter((r) => r.key !== 'ask').length + recordCount + listsWithRows + more.length > 0;
-  const nothing = !anyResults && !lists.length;
+  const nothing = !anyResults && !lists.length && !compose;
 
   return (
     <Box
@@ -296,6 +388,24 @@ export default function SearchResultsView({
           maxWidth: { md: 'calc(10vw + 760px)', lg: 'calc(16vw + 760px)' },
         }}
       >
+        {compose && (
+          <Slot key={`compose:${compose.kind}${compose.kind === 'task' ? `:${compose.type}` : ''}`} sx={{ mb: top.length || lists.length || records.length ? 6 : 0 }}>
+            <SearchCompose
+              compose={compose}
+              workspaceId={workspaceId}
+              uid={uid}
+              timeZone={timeZone}
+              projects={projects}
+              teams={teams}
+              people={people}
+              members={members}
+              onOpenIssue={(issueId) => onOpenTarget({ type: 'issue', issueId })}
+              onOpenPage={onOpenPage}
+              onOpenTaskForm={onOpenTaskForm}
+            />
+          </Slot>
+        )}
+
         {top.length > 0 && (
           <Slot key={`top:${top.map((r) => r.key).join(',')}`}>
             <Box sx={{ ml: { xs: -2, md: -2 } }}>
@@ -325,7 +435,7 @@ export default function SearchResultsView({
                   <ReportsWidget
                     initial={w.q}
                     workspaceId={workspaceId}
-                    onOpenReport={onOpenReport}
+                    onOpenReport={setPanelReport}
                     onCount={setReportCount}
                     {...shared}
                     hideIfEmpty={reportsHide}
@@ -351,6 +461,29 @@ export default function SearchResultsView({
                   <TeamsWidget initial={w.q} {...shared} hideIfEmpty={hideIfEmpty} />
                 </Slot>
               );
+            case 'section': {
+              const def = sectionById(w.id);
+              const res = sections.get(w.id);
+              if (!def) return null;
+              if (!sectionsReady || !res)
+                return (
+                  <Box key={`${i}:section:${w.id}`} sx={gap}>
+                    <RowListSkeleton rows={3} avatar={false} />
+                  </Box>
+                );
+              return counts[i] === 0 && hideIfEmpty ? null : (
+                <Slot key={`${i}:section:${w.id}`} sx={gap}>
+                  <SectionList
+                    def={def}
+                    result={res}
+                    limit={8}
+                    sx={{ mt: 0 }}
+                    onOpenItem={openSectionItem}
+                    onOpenMore={(more) => onSearch(searchWordsFor(more.section))}
+                  />
+                </Slot>
+              );
+            }
             default:
               return null;
           }
@@ -399,6 +532,13 @@ export default function SearchResultsView({
           </Box>
         )}
       </Box>
+      <ReportPanel
+        report={panelReport}
+        onClose={() => setPanelReport(null)}
+        members={members}
+        departments={departments}
+        onShowInReports={onOpenReport}
+      />
     </Box>
   );
 }

@@ -2087,24 +2087,27 @@ export async function getLatestEodReportDate(workspaceId: string, beforeDate: st
  * What reviewers last asked to change, per task: the newest "Changes asked: …"
  * comment of each task given. For the owner's Home row.
  */
-export async function getChangesAskedNotes(issueIds: string[]): Promise<Record<string, string>> {
+/** Each task's latest comment that starts with `prefix` ("Changes asked: ", "Blocked: "), without the prefix. */
+export async function getCommentNotes(issueIds: string[], prefix: string): Promise<Record<string, string>> {
   if (issueIds.length === 0) return {};
   const { data, error } = await supabase
     .from('issue_comments')
     .select('issue_id, body, created_at')
     .in('issue_id', issueIds)
-    .like('body', 'Changes asked: %')
+    .like('body', `${prefix.replace(/[%_\\]/g, (c) => `\\${c}`)}%`)
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) throw error;
   const out: Record<string, string> = {};
   for (const row of data || []) {
     if (out[row.issue_id]) continue;
-    const words = String(row.body || '').slice('Changes asked: '.length).trim();
+    const words = String(row.body || '').slice(prefix.length).trim();
     if (words) out[row.issue_id] = words;
   }
   return out;
 }
+
+export const getChangesAskedNotes = (issueIds: string[]) => getCommentNotes(issueIds, 'Changes asked: ');
 
 /** One task's status changes, oldest first: for its review history. */
 export async function getTaskStatusHistory(issueId: string) {
@@ -2414,6 +2417,24 @@ export async function searchWorkspaceMeaning(
   });
   if (error || !data) return [];
   return (data.rows || []) as SearchRow[];
+}
+
+/**
+ * How close the words are in meaning to each intent's example questions (search's sections).
+ * Only the words and the examples are read, no company data. Null when it's not available.
+ */
+export async function scoreSearchMeaning(
+  text: string,
+  intents: { id: string; examples: string[] }[],
+  signal?: AbortSignal
+): Promise<{ id: string; score: number }[] | null> {
+  const { data, error } = await supabase.functions.invoke('search-embed', {
+    body: { mode: 'intent', text, intents },
+    signal,
+  });
+  // Still working out the examples' vectors (just after a change): not an answer yet.
+  if (error || !data || data.unavailable || data.warming || !Array.isArray(data.scores)) return null;
+  return data.scores as { id: string; score: number }[];
 }
 
 /** Searches that found nothing, newest first (admins only; others get none). */

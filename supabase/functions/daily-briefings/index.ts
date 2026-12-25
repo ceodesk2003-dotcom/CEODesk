@@ -221,7 +221,7 @@ function viewFor(uid: string, ws: Awaited<ReturnType<typeof loadWorkspace>>) {
 
 // --- The run ---------------------------------------------------------------------------
 
-type Due = { workspaceId: string; userId: string; timeZone: string; today: string; attempts: number };
+type Due = { workspaceId: string; userId: string; timeZone: string; today: string; attempts: number; demo?: boolean };
 
 async function run(db: SupabaseClient, options: { force?: boolean; userId?: string }) {
   const now = new Date();
@@ -233,6 +233,7 @@ async function run(db: SupabaseClient, options: { force?: boolean; userId?: stri
   const tzOf = new Map(tzRows.map((p) => [p.id, isValidTimeZone(p.timezone) ? p.timezone : FALLBACK_TIMEZONE]));
   // Demo people no visitor can sign in as never read a briefing: don't write one.
   const neverReads = new Set(tzRows.filter((p) => p.is_demo && !p.demo_role).map((p) => p.id));
+  const demoReaders = new Set(tzRows.filter((p) => p.is_demo && p.demo_role).map((p) => p.id));
 
   const candidates: Due[] = [];
   for (const m of memberships) {
@@ -241,7 +242,7 @@ async function run(db: SupabaseClient, options: { force?: boolean; userId?: stri
     const timeZone = tzOf.get(m.user_id) || FALLBACK_TIMEZONE;
     const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
     if (!options.force && (clock < '00:30' || clock >= '03:00')) continue;
-    candidates.push({ workspaceId: m.workspace_id, userId: m.user_id, timeZone, today: localDate(timeZone, 0, now), attempts: 0 });
+    candidates.push({ workspaceId: m.workspace_id, userId: m.user_id, timeZone, today: localDate(timeZone, 0, now), attempts: 0, demo: demoReaders.has(m.user_id) });
   }
   if (!candidates.length) return summary;
 
@@ -305,7 +306,8 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
     const p = ws.profiles.find((x) => x.id === m.user_id);
     const name = [p?.first_name, p?.last_name].filter(Boolean).join(' ').trim();
     const departmentIds = ws.deptMembers.filter((d) => d.user_id === m.user_id).map((d) => d.department_id);
-    return { uid: m.user_id, name, email: p?.email || '', departmentIds };
+    const leadDepartmentIds = ws.deptMembers.filter((d) => d.user_id === m.user_id && d.is_lead).map((d) => d.department_id);
+    return { uid: m.user_id, name, email: p?.email || '', departmentIds, leadDepartmentIds };
   });
 
   // Each person's last real briefing, to reuse when nothing has changed.
@@ -321,6 +323,16 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
     const p = people.find((x) => x.userId === row.user_id);
     if (p && row.briefing_date < p.today && !lastOf.has(row.user_id)) lastOf.set(row.user_id, row);
   }
+
+  // The demo is rebuilt every night with the same story, only its dates move.
+  // Its last text is kept outside the workspace and reused while the story is the same.
+  const demoIds = people.filter((p) => p.demo).map((p) => p.userId);
+  const demoCache = new Map<string, any>();
+  if (demoIds.length) {
+    const { data } = await db.from('demo_briefing_cache').select('user_id, facts_hash, body, sources').in('user_id', demoIds);
+    for (const row of data || []) demoCache.set(row.user_id, row);
+  }
+  const demoKeys = new Map<string, string>();
 
   const rows: any[] = [];
   const toWrite = new Map<string, { facts: BriefingInput; sources: BriefingSources; people: { p: Due; covers: string; names: Map<string, string | null> }[] }>();
@@ -352,6 +364,24 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
     }
 
     const hash = await sha256(stableKey({ covers: home.lastDay, facts, sources }));
+    if (p.demo) {
+      const demoKey = await sha256(stableKey({ facts, sources: datelessSources(sources) }));
+      demoKeys.set(p.userId, demoKey);
+      const kept = demoCache.get(p.userId);
+      if (kept?.body && kept.facts_hash === demoKey) {
+        // Same story: the same words, with links pointing at tonight's rows.
+        const fresh: BriefingSources = {};
+        // Tasks and reports point at tonight's rows; people keep their fixed ids.
+        for (const [key, s] of Object.entries<any>(kept.sources || {})) {
+          if (s?.type === 'person') fresh[key] = s;
+          else if (sources[key]) fresh[key] = sources[key];
+        }
+        rows.push({ ...base, status: 'reused', body: kept.body, sources: fresh, covers_date: home.lastDay, facts_hash: hash, model: null, input_tokens: 0, output_tokens: 0 });
+        summary.reused++;
+        continue;
+      }
+    }
+
     const last = lastOf.get(p.userId);
     if (last?.body && last.facts_hash === hash) {
       rows.push({ ...base, status: 'reused', body: last.body, sources: last.sources || {}, covers_date: home.lastDay, facts_hash: hash, model: null, input_tokens: 0, output_tokens: 0 });
@@ -429,6 +459,21 @@ async function runWorkspace(db: SupabaseClient, workspaceId: string, people: Due
     }
   }
   await save(db, written);
+
+  const keep = written
+    .filter((r) => r.status === 'written' && demoKeys.has(r.user_id))
+    .map((r) => ({ user_id: r.user_id, facts_hash: demoKeys.get(r.user_id), body: r.body, sources: r.sources, updated_at: new Date().toISOString() }));
+  if (keep.length) {
+    const { error } = await db.from('demo_briefing_cache').upsert(keep, { onConflict: 'user_id' });
+    if (error) console.error('daily-briefings: demo cache not saved', error);
+  }
+}
+
+/** The sources without what each demo rebuild changes: a report's row id and date. */
+function datelessSources(sources: BriefingSources): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, s] of Object.entries(sources)) out[key] = s.type === 'report' ? { type: s.type, uid: s.uid } : s;
+  return out;
 }
 
 // --- Entry --------------------------------------------------------------------------------
