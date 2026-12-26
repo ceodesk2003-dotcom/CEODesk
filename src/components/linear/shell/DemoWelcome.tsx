@@ -9,7 +9,8 @@ import type { DemoRole } from './DemoBar';
  * Arriving in the demo: the visitor gives their name, then is handed a seat in
  * the company and a few questions to find the answers to. The answers are not
  * given: the point is to see how quickly the app lets them connect the dots.
- * Typed out over the whole app, in the middle of the screen.
+ * Next, what CEODesk does for them, then Walk in (as the mobile app). Typed out
+ * over the whole app, in the middle of the screen, with a soft key click.
  */
 
 type Line = { text: string; kind: 'title' | 'body' | 'ask' };
@@ -53,6 +54,18 @@ function storyFor(role: DemoRole, name: string): Line[] {
     end,
   ];
 }
+
+/** After the seat, before walking in (asked for 2026-12-26, as the mobile app's demoPromise). */
+const PROMISE: Line[] = [
+  { text: 'You won’t have to go looking.', kind: 'title' },
+  {
+    text: 'Most tools make you dig through chats, boards and reports to learn what is going on. CEODesk turns that around: it brings the information to you.',
+    kind: 'body',
+  },
+  { text: 'Open it, and what needs you is already waiting. Ask the search what you want to know, and the answer comes to you.', kind: 'body' },
+  { text: 'No noise, no distractions: your whole team sees what needs their attention, and the work keeps moving forward.', kind: 'body' },
+  { text: 'Every minute you don’t spend searching is a minute you get back. That is how we buy you time.', kind: 'body' },
+];
 
 const ASK_NAME: Line[] = [
   { text: 'Before you walk in,', kind: 'title' },
@@ -130,10 +143,72 @@ export function useDemoWelcome(role: DemoRole | null) {
   return { open, close };
 }
 
-/** Types lines out like a reply being written: quick letters, a breath after each sentence. */
+// --- The key click ------------------------------------------------------------------------------
+
+/**
+ * A soft key click, made in the browser (no sound file): a few milliseconds of
+ * filtered noise, quiet. Sound is started as the welcome opens, so the name
+ * screen clicks too: Chrome and Edge allow it because the visitor has just
+ * pressed Open demo on this site. Browsers that wait for a key or a click on
+ * this page itself (Safari, Firefox) start clicking from that key or click.
+ */
+let audio: AudioContext | null = null;
+let noise: AudioBuffer | null = null;
+
+function soundContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!audio) {
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!Ctx) return null;
+    try {
+      audio = new Ctx();
+    } catch {
+      return null;
+    }
+  }
+  return audio;
+}
+
+/** Called on a key or a click: lets the clicks be heard from then on. */
+function allowSound() {
+  const ctx = soundContext();
+  if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+}
+
+function keyClick() {
+  const ctx = audio;
+  if (!ctx || ctx.state !== 'running') return;
+  if (!noise) {
+    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.03), ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  const now = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  // A little different each time, like real keys.
+  src.playbackRate.value = 0.9 + Math.random() * 0.25;
+  const tone = ctx.createBiquadFilter();
+  tone.type = 'bandpass';
+  tone.frequency.value = 2400;
+  tone.Q.value = 1.2;
+  const level = ctx.createGain();
+  level.gain.setValueAtTime(0.0001, now);
+  level.gain.exponentialRampToValueAtTime(0.09, now + 0.002);
+  level.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+  src.connect(tone).connect(level).connect(ctx.destination);
+  src.start(now);
+  src.stop(now + 0.03);
+}
+
+/** Types lines out like a reply being written: quick letters, a breath after each sentence, a key click as they appear. */
 function useTyping(lines: Line[]) {
   const total = useMemo(() => lines.reduce((n, l) => n + l.text.length, 0), [lines]);
-  const [shown, setShown] = useState(0);
+  // The count belongs to its lines: new lines start from nothing in the same paint,
+  // so a shorter screen after a longer one never shows as finished for a frame.
+  const [count, setCount] = useState<{ lines: Line[]; n: number }>({ lines, n: 0 });
+  const shown = count.lines === lines ? count.n : 0;
+  const setShown = useCallback((n: number) => setCount({ lines, n }), [lines]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -149,24 +224,31 @@ function useTyping(lines: Line[]) {
     }, 0);
     const flat = lines.map((l) => l.text).join('');
     let i = 0;
+    let sinceClick = 70; // ms of writing since the last click: no faster than quick typing
     const tick = () => {
       i += 1;
       setShown(i);
       if (i >= total) return;
       const ch = flat[i - 1];
-      timer.current = setTimeout(tick, ends.has(i) ? 320 : ch === '.' || ch === '?' || ch === ':' ? 200 : ch === ',' ? 90 : 16);
+      if (ch.trim() && sinceClick >= 70) {
+        sinceClick = 0;
+        keyClick();
+      }
+      const ms = ends.has(i) ? 320 : ch === '.' || ch === '?' || ch === ':' ? 200 : ch === ',' ? 90 : 16;
+      sinceClick += ms;
+      timer.current = setTimeout(tick, ms);
     };
     timer.current = setTimeout(tick, 400);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [lines, total]);
+  }, [lines, total, setShown]);
   // Showing it all stops the typing too, so the next letter can't wind it back.
   const finish = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     setShown(total);
-  }, [total]);
+  }, [total, setShown]);
   return { shown, done: shown >= total, finish };
 }
 
@@ -174,8 +256,10 @@ export default function DemoWelcome({ role, onClose }: { role: DemoRole; onClose
   const [name, setName] = useState(() => (typeof window === 'undefined' ? '' : readName()));
   const [draft, setDraft] = useState('');
   const [leaving, setLeaving] = useState(false);
+  /** Past the seat: what CEODesk does for you, then Walk in. */
+  const [promising, setPromising] = useState(false);
   const asking = !name;
-  const lines = useMemo(() => (asking ? ASK_NAME : storyFor(role, name)), [asking, role, name]);
+  const lines = useMemo(() => (asking ? ASK_NAME : promising ? PROMISE : storyFor(role, name)), [asking, promising, role, name]);
   const { shown, done, finish } = useTyping(lines);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -192,26 +276,38 @@ export default function DemoWelcome({ role, onClose }: { role: DemoRole; onClose
     setName(clean);
   };
 
-  // While it types, a key or a click shows it all. Then, in the story, Enter or Escape walks in.
+  // While it types, a key or a click shows it all. Then Enter presses the button
+  // (Next, then Walk in), and Escape walks in from either.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      allowSound();
       if (!done) {
         e.preventDefault();
         finish();
-      } else if (!asking && (e.key === 'Escape' || e.key === 'Enter')) {
+      } else if (!asking && e.key === 'Escape') {
         e.preventDefault();
         leave();
+      } else if (!asking && e.key === 'Enter') {
+        e.preventDefault();
+        if (promising) leave();
+        else setPromising(true);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [done, asking, finish, leave]);
+  }, [done, asking, promising, finish, leave]);
+
+  useEffect(() => {
+    allowSound();
+    window.addEventListener('pointerdown', allowSound, true);
+    return () => window.removeEventListener('pointerdown', allowSound, true);
+  }, []);
 
   useEffect(() => {
     if (!done) return;
     if (asking) inputRef.current?.focus();
     else buttonRef.current?.focus();
-  }, [done, asking]);
+  }, [done, asking, promising]);
 
   // The text so far, line by line, with a caret where it is typing.
   let left = shown;
@@ -249,7 +345,7 @@ export default function DemoWelcome({ role, onClose }: { role: DemoRole; onClose
       <Box id="demo-welcome-text" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
         {lines.map((l) => l.text).join(' ')}
       </Box>
-      <Box key={asking ? 'name' : 'story'} sx={{ width: '100%', maxWidth: 600, my: 'auto' }}>
+      <Box key={asking ? 'name' : promising ? 'promise' : 'story'} sx={{ width: '100%', maxWidth: 600, my: 'auto' }}>
         {/* Holds the finished text's height, so the words don't move the page as they arrive. */}
         <Box aria-hidden sx={{ position: 'relative' }}>
           <Box sx={{ visibility: 'hidden' }}>
@@ -309,8 +405,14 @@ export default function DemoWelcome({ role, onClose }: { role: DemoRole; onClose
               </Button>
             </Box>
           ) : (
-            <Button ref={buttonRef} tabIndex={done ? 0 : -1} onClick={leave} sx={{ ...primaryButtonSx, minHeight: 40, px: 2.5 }}>
-              Walk in
+            <Button
+              key={promising ? 'walk-in' : 'next'}
+              ref={buttonRef}
+              tabIndex={done ? 0 : -1}
+              onClick={promising ? leave : () => setPromising(true)}
+              sx={{ ...primaryButtonSx, minHeight: 40, px: 2.5 }}
+            >
+              {promising ? 'Walk in' : 'Next'}
             </Button>
           )}
         </Box>
