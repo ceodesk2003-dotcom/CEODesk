@@ -414,6 +414,23 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     if (indexing || Date.now() - cached.loadedAt > DRIVE_FRESH_MS) loadStatus({ silent: true });
   }, [loadStatus, workspaceId]);
 
+  // Back on this tab after a while: check for new and changed documents
+  // quietly, so there's no Refresh button to press.
+  useEffect(() => {
+    if (workspaceId === 'default' || activeFolderId) return;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cached = getWorkspaceCache(workspaceId).drive;
+      if (!cached || Date.now() - cached.loadedAt > 30 * 1000) loadStatus({ silent: true });
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [loadStatus, workspaceId, activeFolderId]);
+
   // Changes made on this page (removing a link, indexing) are
   // kept too, so the next visit doesn't show the old state.
   useEffect(() => {
@@ -877,7 +894,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   // Convert raw DB links to DriveFileEntry with hierarchy & deduplication for Company Storage
   const {
     companyDeduplicatedEntries,
-    companyDuplicatesCount,
     allWorkspaceEntries,
   } = useMemo(() => {
     const rawList: DriveFileEntry[] = links.map((link) => {
@@ -956,55 +972,89 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     };
   }, [links, projectsList, departmentsList]);
 
-  // Option A Counts:
-  // - Company Storage: unique documents
-  // - Teams: count of documents in user's own teams
-  // - Projects: count of documents in user's own projects
-  const myDeptIds = useMemo(() => new Set(myDepartments.map((d) => d.id)), [myDepartments]);
-  const myProjIds = useMemo(() => new Set(myProjects.map((p) => p.id)), [myProjects]);
+  // Each doc shows once, where it's filed: the whole company, a team, or a
+  // project. The server sends only docs you may open, so a team's docs open to
+  // everyone show under Teams for people outside that team too.
+  const isTeamFiled = (e: DriveFileEntry) => Boolean(e.departmentId) && !e.projectId;
+  const isProjectFiled = (e: DriveFileEntry) => Boolean(e.projectId);
+  const isCompanyFiled = (e: DriveFileEntry) => !e.departmentId && !e.projectId;
 
-  const companyTotalCount = companyDeduplicatedEntries.length;
-  const teamsTotalCount = allWorkspaceEntries.filter(
-    (e) => e.departmentId && myDeptIds.has(e.departmentId)
-  ).length;
-  const projectsTotalCount = allWorkspaceEntries.filter(
-    (e) => e.projectId && myProjIds.has(e.projectId)
-  ).length;
+  // The same Drive file linked twice in one place is listed once.
+  const companyEntries = useMemo(() => {
+    const seen = new Set<string>();
+    return allWorkspaceEntries.filter((e) => {
+      if (!isCompanyFiled(e)) return false;
+      if (seen.has(e.uniqueKey!)) return false;
+      seen.add(e.uniqueKey!);
+      return true;
+    });
+  }, [allWorkspaceEntries]);
+  const companyFiledDuplicates = allWorkspaceEntries.filter(isCompanyFiled).length - companyEntries.length;
+  const teamEntries = useMemo(() => allWorkspaceEntries.filter(isTeamFiled), [allWorkspaceEntries]);
+  const projectEntries = useMemo(() => allWorkspaceEntries.filter(isProjectFiled), [allWorkspaceEntries]);
 
-  // Filter items by current structure view (Company Storage vs Teams vs Projects)
-  // Option A Logic:
-  // - Teams tab only shows documents belonging to myDepartments
-  // - Projects tab only shows documents belonging to myProjects
+  // The teams and projects that have docs here, for the narrowing menu.
+  const teamsWithDocs = useMemo(
+    () => departmentsList.filter((d) => teamEntries.some((e) => e.departmentId === d.id)),
+    [departmentsList, teamEntries]
+  );
+  const projectsWithDocs = useMemo(
+    () => projectsList.filter((p) => projectEntries.some((e) => e.projectId === p.id)),
+    [projectsList, projectEntries]
+  );
+
+  const companyTotalCount = companyEntries.length;
+  const teamsTotalCount = teamEntries.length;
+  const projectsTotalCount = projectEntries.length;
+
+  // Landing on an empty Company tab while teams or projects hold docs: open the first one that does.
+  const pickedTabRef = useRef(false);
+  useEffect(() => {
+    if (pickedTabRef.current || loading || allWorkspaceEntries.length === 0) return;
+    pickedTabRef.current = true;
+    if (structureTab === 'company' && companyTotalCount === 0) {
+      if (teamsTotalCount > 0) setStructureTab('teams');
+      else if (projectsTotalCount > 0) setStructureTab('projects');
+    }
+  }, [loading, allWorkspaceEntries.length, structureTab, companyTotalCount, teamsTotalCount, projectsTotalCount]);
+
+  // Pointing out one doc (from a mention or GodsEye): open the tab where it's filed.
+  useEffect(() => {
+    if ((!highlightDocId && !highlightDocName) || loading) return;
+    const name = highlightDocName?.toLowerCase();
+    const entry = allWorkspaceEntries.find(
+      (e) =>
+        (highlightDocId &&
+          (e.linkId === highlightDocId ||
+            (e.linkId && aiDocsByRef[e.linkId]?.id === highlightDocId) ||
+            aiDocsByRef[e.id]?.id === highlightDocId)) ||
+        (name && e.name?.toLowerCase() === name)
+    );
+    if (!entry) return;
+    pickedTabRef.current = true;
+    setStructureTab(isProjectFiled(entry) ? 'projects' : isTeamFiled(entry) ? 'teams' : 'company');
+  }, [highlightDocId, highlightDocName, loading, allWorkspaceEntries, aiDocsByRef]);
+
   const currentStructureEntries: DriveFileEntry[] = useMemo(() => {
-    if (activeFolderId) {
-      return folderItems;
-    }
-    if (structureTab === 'company') {
-      return companyDeduplicatedEntries;
-    }
+    if (activeFolderId) return folderItems;
+    // A search looks through every doc you can open, whichever tab is showing.
+    if (searchQuery.trim()) return companyDeduplicatedEntries;
     if (structureTab === 'teams') {
-      const userTeamDocs = allWorkspaceEntries.filter(
-        (e) => e.departmentId && myDeptIds.has(e.departmentId)
-      );
-      if (selectedTeamFilter === 'all') return userTeamDocs;
-      return userTeamDocs.filter((e) => e.departmentId === selectedTeamFilter);
+      return selectedTeamFilter === 'all' ? teamEntries : teamEntries.filter((e) => e.departmentId === selectedTeamFilter);
     }
     if (structureTab === 'projects') {
-      const userProjDocs = allWorkspaceEntries.filter(
-        (e) => e.projectId && myProjIds.has(e.projectId)
-      );
-      if (selectedProjectFilter === 'all') return userProjDocs;
-      return userProjDocs.filter((e) => e.projectId === selectedProjectFilter);
+      return selectedProjectFilter === 'all' ? projectEntries : projectEntries.filter((e) => e.projectId === selectedProjectFilter);
     }
-    return companyDeduplicatedEntries;
+    return companyEntries;
   }, [
     activeFolderId,
     folderItems,
+    searchQuery,
     structureTab,
     companyDeduplicatedEntries,
-    allWorkspaceEntries,
-    myDeptIds,
-    myProjIds,
+    companyEntries,
+    teamEntries,
+    projectEntries,
     selectedTeamFilter,
     selectedProjectFilter,
   ]);
@@ -1071,8 +1121,6 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       setPreviewItem(entry);
     }
   };
-
-  const refresh = () => (activeFolderId ? loadFolderContents(activeFolderId) : loadStatus());
 
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -1365,14 +1413,14 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   // A place with nothing in it isn't offered (unless you're looking at it).
   const tabs = ([
     { id: 'company', label: 'Company', count: companyTotalCount },
-    { id: 'teams', label: 'Your teams', count: teamsTotalCount },
-    { id: 'projects', label: 'Your projects', count: projectsTotalCount },
+    { id: 'teams', label: 'Teams', count: teamsTotalCount },
+    { id: 'projects', label: 'Projects', count: projectsTotalCount },
   ] as { id: 'company' | 'teams' | 'projects'; label: string; count: number }[]).filter(
     (tab) => tab.id === 'company' || tab.count > 0 || structureTab === tab.id
   );
 
   const narrowSelect =
-    structureTab === 'teams' && myDepartments.length > 1 ? (
+    structureTab === 'teams' && teamsWithDocs.length > 1 ? (
       <Select
         variant="plain"
         size="sm"
@@ -1382,11 +1430,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: selectedTeamFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
       >
         <Option value="all">Every team</Option>
-        {myDepartments.map((d) => (
+        {teamsWithDocs.map((d) => (
           <Option key={d.id} value={d.id}>{d.name}</Option>
         ))}
       </Select>
-    ) : structureTab === 'projects' && myProjects.length > 1 ? (
+    ) : structureTab === 'projects' && projectsWithDocs.length > 1 ? (
       <Select
         variant="plain"
         size="sm"
@@ -1396,7 +1444,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         sx={{ ...quietFieldSx, ml: 0, fontSize: t.typography.fontSize.small, color: selectedProjectFilter === 'all' ? t.colors.textTertiary : t.colors.textPrimary }}
       >
         <Option value="all">Every project</Option>
-        {myProjects.map((p) => (
+        {projectsWithDocs.map((p) => (
           <Option key={p.id} value={p.id}>{p.name}</Option>
         ))}
       </Select>
@@ -1409,58 +1457,59 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       ? 'This folder is private in Google Drive. Set its access to “Anyone with the link” to see what’s inside.'
       : 'This folder is empty.'
     : structureTab === 'teams'
-    ? myDepartments.length === 0
-      ? 'You’re not on a team yet. Team documents appear here once you join one.'
-      : 'No documents for your teams yet.'
+    ? 'No team documents yet.'
     : structureTab === 'projects'
-    ? myProjects.length === 0
-      ? 'You’re not on a project yet. Project documents appear here once you join one.'
-      : 'No documents for your projects yet.'
-    : 'No documents yet.';
+    ? 'No project documents yet.'
+    : 'No documents for the whole company yet. Team and project documents are in their tabs.';
 
-  // The page-level "More" menu held Upload to Drive, New folder and Disconnect
-  // (Google Drive connection, turned off) and the GodsEye-only upload (removed).
-  // Only Refresh is left, so it stands on its own.
+  const searchField = (
+      <Input
+        size="sm"
+        variant="plain"
+        placeholder="Search docs"
+        aria-label="Search docs by name"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setSearchQuery('');
+        }}
+        endDecorator={
+          searchQuery ? (
+            <TextButton onClick={() => setSearchQuery('')} sx={{ minHeight: 'auto', px: 0.5 }}>
+              Clear
+            </TextButton>
+          ) : null
+        }
+        sx={{
+          ...quietFieldSx,
+          ml: { xs: -1, sm: 0 },
+          flex: { xs: 1, sm: 'none' },
+          width: { sm: 200 },
+          fontSize: t.typography.fontSize.small,
+          // Sits at the right edge, so its words do too, until you type.
+          '& input': { textAlign: { sm: searchQuery ? 'left' : 'right' } },
+          '&:focus-within input': { textAlign: 'left' },
+        }}
+      />
+  );
 
   return (
     <Box sx={pageSx}>
 
-      {/* Title, connection, and the actions */}
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
-        <Box>
-          {h1}
-          {/* The Google Drive connection line; connecting is turned off.
-          <Typography
-            sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}
-          >
-            <Box
-              component="span"
-              aria-hidden
-              sx={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, bgcolor: connected ? t.colors.done : t.colors.textQuaternary }}
-            />
-            {connected
-              ? `Google Drive connected${googleEmail ? ` as ${googleEmail}` : ''}.`
-              : 'Google Drive isn’t connected. Links still work.'}
-          </Typography>
-          */}
-        </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          {/* {connected ? (
-            <TextButton onClick={handleOpenPicker}>Choose from Drive</TextButton>
-          ) : (
-            <TextButton onClick={handleConnectDrive}>Connect Google Drive</TextButton>
-          )} */}
-          <Tooltip title="Check for new and changed documents" placement="top" enterDelay={300}>
-            <TextButton onClick={refresh}>Refresh</TextButton>
-          </Tooltip>
+      {/* Title, then search and the one action, quiet, on the same line */}
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', columnGap: 3, rowGap: 2, flexWrap: 'wrap' }}>
+        {h1}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mr: -1, flex: { xs: '1 1 100%', sm: '0 1 auto' } }}>
+          {searchField}
           <Tooltip title="Paste a link to a Google Drive file or folder" placement="top" enterDelay={300}>
-            <Box sx={{ ml: 1 }}>{addLinkButton}</Box>
+            <TextButton onClick={() => setAddLinkOpen(true)} sx={{ flexShrink: 0 }}>Add link</TextButton>
           </Tooltip>
         </Box>
       </Box>
 
       {/* Where you're looking: the three places, or the folder path */}
-      <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
+      {(activeFolderId || tabs.length > 1 || narrowSelect) && (
+      <Box sx={{ mt: 4, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
         {activeFolderId ? (
           <Box component="nav" aria-label="Folder path" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', ml: -1 }}>
             {breadcrumbs.map((crumb, idx) => {
@@ -1517,50 +1566,22 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
             {narrowSelect}
           </Box>
         )}
-
-        <Input
-          size="sm"
-          variant="plain"
-          placeholder="Search docs"
-          aria-label="Search docs by name"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setSearchQuery('');
-          }}
-          endDecorator={
-            searchQuery ? (
-              <TextButton onClick={() => setSearchQuery('')} sx={{ minHeight: 'auto', px: 0.5 }}>
-                Clear
-              </TextButton>
-            ) : null
-          }
-          sx={{
-            ...quietFieldSx,
-            ml: { xs: -1, sm: 'auto' },
-            mr: { sm: -1 },
-            width: { xs: 'calc(100% + 16px)', sm: 220 },
-            fontSize: t.typography.fontSize.small,
-            // Sits at the right edge, so its words do too, until you type.
-            '& input': { textAlign: { sm: searchQuery ? 'left' : 'right' } },
-            '&:focus-within input': { textAlign: 'left' },
-          }}
-        />
       </Box>
+      )}
 
       {/* Messages, one line each */}
       {/* {linkingItems && notice('Adding the files you chose from Google Drive…', t.colors.textSecondary)} */}
       {successMsg && notice(successMsg, t.colors.done, () => setSuccessMsg(null))}
       {errorMsg && notice(errorMsg, t.colors.risk, () => setErrorMsg(null), 'alert')}
-      {structureTab === 'company' && !activeFolderId && companyDuplicatesCount > 0 && (
+      {structureTab === 'company' && !activeFolderId && !searchQuery.trim() && companyFiledDuplicates > 0 && (
         <Typography sx={{ mt: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
-          {plural(companyDuplicatesCount, 'duplicate link')} {companyDuplicatesCount === 1 ? 'is' : 'are'} hidden. Each
+          {plural(companyFiledDuplicates, 'duplicate link')} {companyFiledDuplicates === 1 ? 'is' : 'are'} hidden. Each
           file is listed once.
         </Typography>
       )}
 
       {/* The documents */}
-      <Box sx={{ mt: 3 }}>
+      <Box sx={{ mt: activeFolderId || tabs.length > 1 || narrowSelect ? 3 : 5 }}>
         {folderLoading ? (
           <Box sx={{ mx: -3 }}>
             <ListRowsSkeleton rows={5} />
@@ -1632,9 +1653,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 2,
-                    // On wide screens the icon hangs in the margin, so names line up with the heading.
-                    ml: { xs: -2, md: -6 },
-                    mr: -2,
+                    mx: -2,
                     px: 2,
                     py: 1.75,
                     minHeight: 68,

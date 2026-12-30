@@ -171,6 +171,7 @@ export default function DocsTab({
           here.map((doc) => (
             <Row
               key={doc.id}
+              hang={false}
               icon={getFileTypeIcon(doc.isFolder ? 'application/vnd.google-apps.folder' : doc.mimeType, doc.name)}
               title={doc.name}
               meta={[nameOf(doc) ? `Added by ${nameOf(doc)}` : null, addedOn(doc.addedAt)]}
