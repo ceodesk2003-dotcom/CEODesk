@@ -509,7 +509,12 @@ export async function downloadPublicDriveFile(
     const looksPdf = bytes.subarray(0, 5).toString('latin1') === '%PDF-';
     return {
       bytes,
-      mimeType: native?.mimeType || (looksPdf ? 'application/pdf' : type || 'application/octet-stream'),
+      // Drive serves uploaded files like .md as octet-stream: then the type saved with the link is the better guess.
+      mimeType:
+        native?.mimeType ||
+        (looksPdf
+          ? 'application/pdf'
+          : (type && type !== 'application/octet-stream' ? type : '') || mimeType || 'application/octet-stream'),
     };
   }
   throw new DriveFileNotPublicError();

@@ -50,6 +50,7 @@ import {
 export type { DocumentVisibility } from './drive/driveShared';
 
 import { forgetLinkedDocs } from '../../lib/linkedDocs';
+import { addDemoVisitDoc, isVisitDocId, removeDemoVisitDoc, useDemoVisitDocs } from '../../lib/demoDocsVisit';
 
 export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   departments: departmentsProp,
@@ -64,6 +65,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   const { currentUser: user, currentWorkspace } = useAuth();
   const workspaceId = currentWorkspace?.id || 'default';
   const currentUserId: string | undefined = user?.id || user?.uid;
+  // The demo company: its docs are shared by every visitor, so they can only be
+  // opened; docs a visitor adds stay in their browser (see lib/demoDocsVisit).
+  const isDemo = Boolean(currentWorkspace?.isDemo);
+  const visitDocs = useDemoVisitDocs(isDemo);
 
   // What this page showed a moment ago, if anything (kept in sessionCache).
   const [cachedDrive] = useState(() => (workspaceId !== 'default' ? getWorkspaceCache(workspaceId).drive : undefined));
@@ -75,7 +80,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   // const [connected, setConnected] = useState(cachedDrive?.connected ?? false);
   // const [googleEmail, setGoogleEmail] = useState<string | null>(cachedDrive?.googleEmail ?? null);
   // const [accessToken, setAccessToken] = useState<string | null>(cachedDrive?.accessToken ?? null);
-  const [links, setLinks] = useState<LinkedDriveItem[]>(cachedDrive?.links ?? []);
+  const [savedLinks, setLinks] = useState<LinkedDriveItem[]>(cachedDrive?.links ?? []);
+  const links = useMemo(() => (visitDocs.length ? [...savedLinks, ...visitDocs] : savedLinks), [savedLinks, visitDocs]);
   // Mentions in chats and tasks reuse this list; when it changes, let them fetch it again.
   useEffect(() => forgetLinkedDocs(workspaceId), [links, workspaceId]);
 
@@ -408,10 +414,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     if (!cached) return;
     setWorkspaceCacheField(workspaceId, 'drive', {
       ...cached,
-      links,
+      // Only what is saved: a demo visitor's own docs come from their tab, not the cache.
+      links: savedLinks,
       aiDocsByRef,
     });
-  }, [loading, workspaceId, links, aiDocsByRef]);
+  }, [loading, workspaceId, savedLinks, aiDocsByRef]);
 
   // The return from connecting Google Drive; connecting is turned off.
 //   useEffect(() => {
@@ -704,6 +711,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
+    // A doc added this demo visit is only in this browser: nothing to ask the server.
+    if (isVisitDocId(deleteTarget.linkId)) {
+      removeDemoVisitDoc(String(deleteTarget.linkId));
+      setSuccessMsg(`${deleteTarget.name} was removed from Docs.`);
+      setDeleteTarget(null);
+      return;
+    }
     setDeleting(true);
     setErrorMsg(null);
     try {
@@ -1037,6 +1051,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     Boolean(entry.linkId) && (entry.userId === currentUserId || isWorkspaceAdmin);
 
   const openEntry = (entry: DriveFileEntry) => {
+    // A folder added this demo visit isn't known to the server, so it opens in Drive.
+    if (entry.mimeType === 'application/vnd.google-apps.folder' && isVisitDocId(entry.linkId)) {
+      if (entry.webViewLink) window.open(entry.webViewLink, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (entry.mimeType === 'application/vnd.google-apps.folder') {
       setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
     } else {
@@ -1226,7 +1245,12 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
       >
-        {deleteTarget?.linkId ? (
+        {isVisitDocId(deleteTarget?.linkId) ? (
+          <>
+            <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will no longer be listed here. The original stays in
+            Google Drive, untouched.
+          </>
+        ) : deleteTarget?.linkId ? (
           <>
             <ConfirmTarget>{deleteTarget?.name}</ConfirmTarget> will no longer be listed here, and GodsEye stops
             reading it. The original stays in Google Drive, untouched.
@@ -1281,6 +1305,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         defaultProjectId={addLinkDefaults.projectId}
         myDepartments={myDepartments}
         myProjects={myProjects}
+        saveLocally={
+          isDemo
+            ? (item) => {
+                addDemoVisitDoc({ ...item, user_id: currentUserId || null, uploader_name: user?.name || null });
+              }
+            : undefined
+        }
       />
     </>
   );
@@ -1535,7 +1566,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               const indexable = canIndex(entry);
               // By the link (or its Drive file id), never by name, so another file can't match.
               const aiDocRecord = (entry.linkId && aiDocsByRef[entry.linkId]) || aiDocsByRef[entry.id];
-              const canChoose = indexable && mayChooseGodsEye(entry);
+              // Not in the demo: what GodsEye reads there is shared, and a visitor's own docs never go to it.
+              const canChoose = indexable && !isDemo && mayChooseGodsEye(entry);
               const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
               const indexingNow = indexingDocId === entry.id || aiStatus === 'processing';
               const typeWord = TYPE_WORDS[getFileTypeMeta(entry.mimeType).label] || 'File';
@@ -1759,7 +1791,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                             </Tooltip>
                           ) : null,
                           // Access: the person who added it, or a manager (the server checks too).
-                          entry.linkId && (entry.userId === currentUserId || isWorkspaceAdmin) ? (
+                          entry.linkId && !isDemo && (entry.userId === currentUserId || isWorkspaceAdmin) ? (
                             <Tooltip key="access" title="Choose who can see it: everyone, a team, a project, or only you" placement="left" enterDelay={300}>
                               <MenuItem onClick={() => handleOpenMoveModal(entry)}>Access</MenuItem>
                             </Tooltip>
@@ -1771,8 +1803,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                           ) : null,
                           // Only the person who added a document can remove it.
                           // (Deleting a file from Google Drive itself is turned off.)
-                          entry.linkId && entry.userId === currentUserId ? <ListDivider key="div" /> : null,
-                          entry.linkId && entry.userId === currentUserId ? (
+                          // In the demo, only the docs this visitor added.
+                          entry.linkId && (isDemo ? isVisitDocId(entry.linkId) : entry.userId === currentUserId) ? <ListDivider key="div" /> : null,
+                          entry.linkId && (isDemo ? isVisitDocId(entry.linkId) : entry.userId === currentUserId) ? (
                             <Tooltip key="delete" title="Take it off Docs and GodsEye. The file stays in Google Drive." placement="left" enterDelay={300}>
                               <MenuItem onClick={() => setDeleteTarget(entry)} sx={{ color: t.colors.risk }}>
                                 Remove

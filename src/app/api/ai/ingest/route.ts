@@ -7,6 +7,7 @@ import {
   getAuthenticatedSupabaseUser,
 } from '@/lib/googleDriveServer';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { DEMO_SAMPLE_DOC_LINK_ID } from '@/lib/demoSampleDoc';
 import { ingestDocument } from '@/lib/ai/ingestDocument';
 import {
   canUserAccessDocument,
@@ -110,8 +111,22 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    if (ctx.isDemo) {
+    // In the demo GodsEye reads only the shared sample document; visitors' own links stay in their browser.
+    const demoSample = ctx.isDemo && linkId === DEMO_SAMPLE_DOC_LINK_ID;
+    if (ctx.isDemo && !demoSample) {
       return NextResponse.json({ error: 'Adding documents is turned off in the demo.' }, { status: 403 });
+    }
+    if (demoSample) {
+      // Read once: any later call is a no-op, so no visitor can make it read again.
+      const { data: already } = await supabaseAdmin
+        .from('ai_documents')
+        .select('id')
+        .eq('workspace_id', workspaceId)
+        .eq('source_ref', linkId)
+        .limit(1);
+      if (already && already.length) {
+        return NextResponse.json({ ok: true, alreadyRead: true });
+      }
     }
 
     const { data: linkRow } = await supabaseAdmin
@@ -137,7 +152,7 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
-    if (linkRow.user_id !== user.id && !ctx.isCeo) {
+    if (!demoSample && linkRow.user_id !== user.id && !ctx.isCeo) {
       return NextResponse.json(
         { error: 'Only the person who added this document can choose whether GodsEye reads it.' },
         { status: 403 }
@@ -233,6 +248,13 @@ export async function DELETE(request: NextRequest) {
     }
 
     const ctx = await accessFor(String(doc.workspace_id), user.id);
+    // The demo's sample document is shared by every visitor: GodsEye keeps reading it.
+    if (ctx?.isDemo) {
+      return NextResponse.json(
+        { error: 'Removing documents is turned off in the demo.' },
+        { status: 403 }
+      );
+    }
     // The owner, or a manager for a document they can see (never someone's private one).
     if (
       !ctx ||

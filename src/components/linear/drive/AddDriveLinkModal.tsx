@@ -24,6 +24,11 @@ type AddDriveLinkModalProps = {
   defaultProjectId: string;
   myDepartments: any[];
   myProjects: any[];
+  /**
+   * The demo: the link is kept in this browser tab only (see lib/demoDocsVisit).
+   * Nothing is saved, and GodsEye is not offered.
+   */
+  saveLocally?: (item: Omit<LinkedDriveItem, 'id' | 'created_at'>) => void;
 }
 
 /** Paste a Google Drive link, check it, choose who can see it, and add it to the workspace. */
@@ -40,6 +45,7 @@ export default function AddDriveLinkModal({
   defaultProjectId,
   myDepartments,
   myProjects,
+  saveLocally,
 }: AddDriveLinkModalProps) {
   const [linkUrl, setLinkUrl] = useState('');
   const [checkingLink, setCheckingLink] = useState(false);
@@ -128,6 +134,25 @@ export default function AddDriveLinkModal({
           ? 'project'
           : 'company';
 
+      if (saveLocally) {
+        saveLocally({
+          drive_file_id: inspectedLink.isFolder ? null : inspectedLink.driveId,
+          drive_folder_id: inspectedLink.isFolder ? inspectedLink.driveId : null,
+          name: finalTitle,
+          mime_type: inspectedLink.mimeType,
+          is_folder: Boolean(inspectedLink.isFolder),
+          web_view_link: inspectedLink.webViewLink || null,
+          icon_link: null,
+          scope: targetScope,
+          visibility: addLinkVisibility,
+          department_id: addLinkVisibility === 'team' ? addLinkDepartmentId : null,
+          project_id: addLinkVisibility === 'project' ? addLinkProjectId : null,
+        });
+        resetAddLinkModal();
+        setSuccessMsg(`${finalTitle} was added to Docs for this visit.`);
+        return;
+      }
+
       const headers = await getAuthHeaders('application/json');
       const res = await fetch('/api/google-drive/status', {
         method: 'POST',
@@ -204,7 +229,7 @@ export default function AddDriveLinkModal({
   const labelSx = { mb: 1, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary };
   // Offered for files GodsEye can read; never for folders.
   const godsEyeOffered = Boolean(
-    inspectedLink && !inspectedLink.isFolder && godsEyeCanRead(inspectedLink.mimeType, inspectedLink.title)
+    !saveLocally && inspectedLink && !inspectedLink.isFolder && godsEyeCanRead(inspectedLink.mimeType, inspectedLink.title)
   );
 
   return (
@@ -317,6 +342,12 @@ export default function AddDriveLinkModal({
                 setAddLinkProjectId
               )}
             </Box>
+
+            {saveLocally && (
+              <Typography sx={{ mt: 2, fontSize: t.typography.fontSize.small, color: t.colors.textTertiary }}>
+                In the demo, a link you add stays in this browser for your visit. GodsEye doesn’t read it.
+              </Typography>
+            )}
 
             {godsEyeOffered && (
               <Box sx={{ mt: 2 }}>

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Button, Input } from '@mui/joy';
 import { linearTokens as t, primaryButtonSx } from '../../../theme/linearTheme';
 import type { DemoRole } from './DemoBar';
+import { forgetDemoVisitDocs } from '../../../lib/demoDocsVisit';
 
 /**
  * Arriving in the demo: the visitor gives their name, then is handed a seat in
@@ -101,6 +102,8 @@ export function forgetDemoVisitor() {
   } catch {
     // Nothing stored.
   }
+  // And the docs they added this visit.
+  forgetDemoVisitDocs();
 }
 
 /** The name the demo visitor gave, or '' (empty until they give it). */

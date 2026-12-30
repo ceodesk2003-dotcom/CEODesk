@@ -317,6 +317,13 @@ export async function PATCH(request: NextRequest) {
     }
 
     const ctx = await getUserWorkspaceAccessContext(String(link.workspace_id), user.id);
+    // The demo's sample document is shared by every visitor, so nobody may change it.
+    if (ctx.isDemo) {
+      return NextResponse.json(
+        { error: 'Changing documents is turned off in the demo.' },
+        { status: 403 }
+      );
+    }
     const canSee = canUserAccessDocument(
       {
         workspace_id: String(link.workspace_id),

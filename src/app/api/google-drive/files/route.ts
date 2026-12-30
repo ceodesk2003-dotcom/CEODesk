@@ -13,6 +13,16 @@ import {
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
 import { deleteDocumentVectors } from '../../../../lib/ai/zilliz';
 
+async function isDemoWorkspace(workspaceId: string | null | undefined) {
+  if (!workspaceId) return false;
+  const { data } = await supabaseAdmin
+    .from('workspaces')
+    .select('is_demo')
+    .eq('id', workspaceId)
+    .maybeSingle();
+  return Boolean(data?.is_demo);
+}
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -154,6 +164,14 @@ export async function DELETE(request: NextRequest) {
         return NextResponse.json({ error: 'Document link not found.' }, { status: 404 });
       }
 
+      // The demo's documents are shared by every visitor, so nobody may remove them.
+      if (await isDemoWorkspace(linkRow.workspace_id)) {
+        return NextResponse.json(
+          { error: 'Removing documents is turned off in the demo.' },
+          { status: 403 }
+        );
+      }
+
       workspaceIdForCleanup = linkRow.workspace_id || null;
       if (linkRow.drive_file_id) candidateSourceRefs.add(linkRow.drive_file_id);
       if (linkRow.drive_folder_id) candidateSourceRefs.add(linkRow.drive_folder_id);
@@ -210,6 +228,7 @@ export async function DELETE(request: NextRequest) {
         }
         const { data: matchingDocs } = await docQuery;
         for (const doc of matchingDocs || []) {
+          if (await isDemoWorkspace(doc.workspace_id)) continue;
           try {
             await deleteDocumentVectors(doc.id, doc.workspace_id);
           } catch (zErr: any) {
