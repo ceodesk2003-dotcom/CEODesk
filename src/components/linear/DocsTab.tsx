@@ -12,7 +12,7 @@ import EmptyState from '../ui/EmptyState';
 import TextButton from '../ui/TextButton';
 import { RowListSkeleton } from './ShimmerSkeleton';
 import AddDriveLinkModal from './drive/AddDriveLinkModal';
-import { getFileTypeMeta, type LinkedDriveItem } from './drive/driveShared';
+import { getFileTypeIcon, getFileTypeMeta, type LinkedDriveItem } from './drive/driveShared';
 import { addDemoVisitDoc, useDemoVisitDocs } from '../../lib/demoDocsVisit';
 
 const sameYear = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -171,7 +171,7 @@ export default function DocsTab({
           here.map((doc) => (
             <Row
               key={doc.id}
-              hang={false}
+              icon={getFileTypeIcon(doc.isFolder ? 'application/vnd.google-apps.folder' : doc.mimeType, doc.name)}
               title={doc.name}
               meta={[nameOf(doc) ? `Added by ${nameOf(doc)}` : null, addedOn(doc.addedAt)]}
               side={doc.isFolder ? 'Folder' : getFileTypeMeta(doc.mimeType || '').label}

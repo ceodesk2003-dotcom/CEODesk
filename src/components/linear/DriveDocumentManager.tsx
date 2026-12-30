@@ -39,6 +39,7 @@ import {
   formatBytes,
   formatDate,
   getFileTypeMeta,
+  getFileTypeIcon,
   godsEyeCanRead,
   type DocumentVisibility,
   type DriveDocumentManagerProps,
@@ -1583,6 +1584,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
               const aiStatus = aiDocRecord?.indexing_status || 'not_indexed';
               const indexingNow = indexingDocId === entry.id || aiStatus === 'processing';
               const typeWord = TYPE_WORDS[getFileTypeMeta(entry.mimeType).label] || 'File';
+              const TypeIcon = getFileTypeIcon(entry.mimeType, entry.name);
               const visibility = (entry.visibility || 'company') as DocumentVisibility;
               const highlighted = Boolean(
                 (highlightDocId && aiDocRecord?.id && aiDocRecord.id === highlightDocId) ||
@@ -1630,7 +1632,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 2,
-                    mx: -2,
+                    // On wide screens the icon hangs in the margin, so names line up with the heading.
+                    ml: { xs: -2, md: -6 },
+                    mr: -2,
                     px: 2,
                     py: 1.75,
                     minHeight: 68,
@@ -1650,6 +1654,23 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                     '&:has([aria-expanded="true"]) .doc-actions': { opacity: 1 },
                   }}
                 >
+                  {/* The kind of file, centred on the name's line so it stays put when the facts wrap. */}
+                  <Box
+                    aria-hidden
+                    sx={{
+                      alignSelf: 'flex-start',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 20,
+                      height: `calc(${t.typography.fontSize.regular} * 1.5)`,
+                      mr: -0.5,
+                      flexShrink: 0,
+                      color: t.colors.textTertiary,
+                    }}
+                  >
+                    <TypeIcon sx={{ fontSize: 18 }} />
+                  </Box>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Box
                       component="button"
@@ -1669,6 +1690,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                         textAlign: 'left',
                         cursor: 'pointer',
                         fontSize: t.typography.fontSize.regular,
+                        lineHeight: 1.5,
                         letterSpacing: t.typography.tracking.regular,
                         color: t.colors.textPrimary,
                         overflow: 'hidden',

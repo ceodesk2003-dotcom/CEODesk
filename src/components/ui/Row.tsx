@@ -35,6 +35,7 @@ export default function Row({
   hang = true,
   ariaLabel,
   actions,
+  icon,
 }: {
   mark?: RowMark;
   title: React.ReactNode;
@@ -46,6 +47,8 @@ export default function Row({
   ariaLabel?: string;
   /** Buttons for this row's own decisions. Replaces `side`. */
   actions?: React.ReactNode;
+  /** An icon in place of the mark (a file's kind), centred on the title's first line. */
+  icon?: React.ElementType;
 }) {
   const facts = (meta || []).filter((m) => m !== null && m !== undefined && m !== false && m !== '');
   if (actions) {
@@ -54,11 +57,11 @@ export default function Row({
         sx={{
           position: 'relative',
           display: 'grid',
-          gridTemplateColumns: { xs: '12px 1fr', sm: '12px 1fr auto' },
+          gridTemplateColumns: icon ? { xs: '20px 1fr', sm: '20px 1fr auto' } : { xs: '12px 1fr', sm: '12px 1fr auto' },
           alignItems: 'baseline',
           columnGap: 1.5,
-          width: { xs: 'calc(100% + 32px)', md: hang ? 'calc(100% + 56px)' : 'calc(100% + 32px)' },
-          ml: { xs: -2, md: hang ? -5 : -2 },
+          width: { xs: 'calc(100% + 32px)', md: hang ? (icon ? 'calc(100% + 64px)' : 'calc(100% + 56px)') : 'calc(100% + 32px)' },
+          ml: { xs: -2, md: hang ? (icon ? -6 : -5) : -2 },
           px: 2,
           py: 2,
           borderRadius: t.radii.sm,
@@ -67,7 +70,7 @@ export default function Row({
           '&:has(> div > button.row-open:focus-visible)': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
         }}
       >
-        <Box aria-hidden sx={{ width: 6, height: 6, borderRadius: '50%', transform: 'translateY(-2px)', ...markSx[mark] }} />
+        {leading(mark, icon)}
         <Box sx={{ minWidth: 0 }}>
           <Box
             component={onClick ? 'button' : 'div'}
@@ -120,11 +123,11 @@ export default function Row({
       aria-label={ariaLabel}
       sx={{
         display: 'grid',
-        gridTemplateColumns: { xs: '12px 1fr', sm: '12px 1fr auto' },
+        gridTemplateColumns: icon ? { xs: '20px 1fr', sm: '20px 1fr auto' } : { xs: '12px 1fr', sm: '12px 1fr auto' },
         alignItems: 'baseline',
         columnGap: 1.5,
-        width: { xs: 'calc(100% + 32px)', md: hang ? 'calc(100% + 56px)' : 'calc(100% + 32px)' },
-        ml: { xs: -2, md: hang ? -5 : -2 },
+        width: { xs: 'calc(100% + 32px)', md: hang ? (icon ? 'calc(100% + 64px)' : 'calc(100% + 56px)') : 'calc(100% + 32px)' },
+        ml: { xs: -2, md: hang ? (icon ? -6 : -5) : -2 },
         px: 2,
         py: 2,
         border: 'none',
@@ -139,10 +142,7 @@ export default function Row({
         '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2 },
       }}
     >
-      <Box
-        aria-hidden
-        sx={{ width: 6, height: 6, borderRadius: '50%', transform: 'translateY(-2px)', ...markSx[mark] }}
-      />
+      {leading(mark, icon)}
       <Box sx={{ minWidth: 0 }}>{titleAndFacts(title, facts)}</Box>
       {side && (
         <Typography
@@ -157,6 +157,29 @@ export default function Row({
           {side}
         </Typography>
       )}
+    </Box>
+  );
+}
+
+/** The small mark, or an icon sized to sit on the title's first line. */
+function leading(mark: RowMark, icon?: React.ElementType) {
+  if (!icon) {
+    return <Box aria-hidden sx={{ width: 6, height: 6, borderRadius: '50%', transform: 'translateY(-2px)', ...markSx[mark] }} />;
+  }
+  const Icon = icon;
+  return (
+    <Box
+      aria-hidden
+      sx={{
+        alignSelf: 'start',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: `calc(${t.typography.fontSize.body} * 1.4)`,
+        color: t.colors.textTertiary,
+      }}
+    >
+      <Icon sx={{ fontSize: 18 }} />
     </Box>
   );
 }

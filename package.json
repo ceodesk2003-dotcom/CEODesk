@@ -48,5 +48,10 @@
   },
   "allowScripts": {
     "protobufjs@7.6.6": true
+  },
+  "overrides": {
+    "thrift": {
+      "uuid": "^11.1.0"
+    }
   }
 }

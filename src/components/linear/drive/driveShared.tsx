@@ -1,5 +1,19 @@
 // Types, access-level config and pure helpers shared by the Drive document screens.
 
+import type { SvgIconComponent } from '@mui/icons-material';
+import FolderOutlined from '@mui/icons-material/FolderOutlined';
+import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
+import TableChartOutlined from '@mui/icons-material/TableChartOutlined';
+import SlideshowOutlined from '@mui/icons-material/SlideshowOutlined';
+import PictureAsPdfOutlined from '@mui/icons-material/PictureAsPdfOutlined';
+import ImageOutlined from '@mui/icons-material/ImageOutlined';
+import MovieOutlined from '@mui/icons-material/MovieOutlined';
+import AudiotrackOutlined from '@mui/icons-material/AudiotrackOutlined';
+import CodeRounded from '@mui/icons-material/CodeRounded';
+import TextSnippetOutlined from '@mui/icons-material/TextSnippetOutlined';
+import FolderZipOutlined from '@mui/icons-material/FolderZipOutlined';
+import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
+
 declare global {
   interface Window {
     gapi?: any;
@@ -131,6 +145,33 @@ export function getFileTypeMeta(mimeType: string): { label: string } {
   if (mimeType.includes('pdf')) return { label: 'PDF Document' };
   if (mimeType.startsWith('image/')) return { label: 'Image' };
   return { label: 'File' };
+}
+
+const CODE_EXTENSIONS = ['.py', '.js', '.jsx', '.ts', '.tsx', '.json', '.sql', '.yaml', '.yml', '.html', '.css', '.sh'];
+const TEXT_EXTENSIONS = ['.txt', '.md', '.markdown', '.rtf'];
+const SHEET_EXTENSIONS = ['.csv', '.tsv', '.xls', '.xlsx'];
+const ARCHIVE_EXTENSIONS = ['.zip', '.rar', '.7z', '.tar', '.gz'];
+
+/**
+ * The mark for a kind of file, read from its type and, when Drive gives a
+ * vague type (octet-stream), from its name. One grey icon per kind.
+ */
+export function getFileTypeIcon(mimeType: string | null | undefined, name?: string | null): SvgIconComponent {
+  const mime = (mimeType || '').toLowerCase();
+  const lower = (name || '').toLowerCase();
+  const ext = (list: string[]) => list.some((e) => lower.endsWith(e));
+  if (mime === 'application/vnd.google-apps.folder') return FolderOutlined;
+  if (mime.includes('google-apps.spreadsheet') || mime.includes('sheet') || mime.includes('excel') || mime.includes('csv') || ext(SHEET_EXTENSIONS)) return TableChartOutlined;
+  if (mime.includes('google-apps.presentation') || mime.includes('presentation') || mime.includes('powerpoint') || ext(['.ppt', '.pptx', '.key'])) return SlideshowOutlined;
+  if (mime.includes('pdf') || lower.endsWith('.pdf')) return PictureAsPdfOutlined;
+  if (mime.includes('google-apps.document') || mime.includes('word') || ext(['.doc', '.docx', '.odt'])) return DescriptionOutlined;
+  if (mime.startsWith('image/') || mime.includes('google-apps.drawing') || ext(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.heic'])) return ImageOutlined;
+  if (mime.startsWith('video/') || ext(['.mp4', '.mov', '.webm', '.mkv', '.avi'])) return MovieOutlined;
+  if (mime.startsWith('audio/') || ext(['.mp3', '.wav', '.m4a', '.aac', '.ogg'])) return AudiotrackOutlined;
+  if (mime.includes('zip') || mime.includes('compressed') || mime.includes('x-tar') || ext(ARCHIVE_EXTENSIONS)) return FolderZipOutlined;
+  if (mime.includes('json') || mime.includes('javascript') || mime.includes('typescript') || mime.includes('python') || mime.includes('sql') || mime.includes('yaml') || ext(CODE_EXTENSIONS)) return CodeRounded;
+  if (mime.startsWith('text/') || mime.includes('markdown') || ext(TEXT_EXTENSIONS)) return TextSnippetOutlined;
+  return InsertDriveFileOutlined;
 }
 
 const GODSEYE_READABLE_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown', '.py', '.json', '.csv', '.ts', '.tsx', '.js', '.jsx', '.sql', '.yaml', '.yml'];
