@@ -12,6 +12,10 @@ import {
 } from '../../../../lib/googleDriveServer';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
 import { deleteDocumentVectors } from '../../../../lib/ai/zilliz';
+import { canUserAccessDocument, getUserWorkspaceAccessContext } from '../../../../lib/ai/retrieveDocuments';
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const MAX_FOLDER_DEPTH = 8;
 
 async function isDemoWorkspace(workspaceId: string | null | undefined) {
   if (!workspaceId) return false;
@@ -26,6 +30,14 @@ async function isDemoWorkspace(workspaceId: string | null | undefined) {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+/**
+ * What's inside a linked folder, or a folder inside it.
+ *
+ * Only for someone who may open the linked folder in CEODesk (the same rule as
+ * the Docs list): `linkId` is that folder's link and `path` the Drive folder ids
+ * from it down to the one being opened. Each folder in the path must sit inside
+ * the one before it, so a link can't be used to list some other folder.
+ */
 export async function GET(request: NextRequest) {
   try {
     const user = await getAuthenticatedSupabaseUser(request);
@@ -33,28 +45,51 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const folderId = request.nextUrl.searchParams.get('folderId');
-    if (!folderId) {
-      return NextResponse.json({ error: 'Missing folderId' }, { status: 400 });
+    const linkId = request.nextUrl.searchParams.get('linkId') || '';
+    const path = (request.nextUrl.searchParams.get('path') || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    if (!linkId || path.length === 0) {
+      return NextResponse.json({ error: 'Missing folder' }, { status: 400 });
+    }
+    if (path.length > MAX_FOLDER_DEPTH) {
+      return NextResponse.json({ error: 'This folder is too deep to open here. Open it in Google Drive.' }, { status: 400 });
     }
 
-    // let driveApiFiles: any[] = [];
-    // let hasDriveAuth = false;
-    //
-    // try {
-    //   const { accessToken } = await getValidDriveTokenForUser(user.id);
-    //   hasDriveAuth = true;
-    //   driveApiFiles = await listDriveFolderItems(accessToken, folderId);
-    // } catch {
-    //   // User may be in Link-Only mode or folder not created by this app (drive.file scope)
-    // }
-    //
-    // if (driveApiFiles.length > 0) {
-    //   return NextResponse.json({ files: driveApiFiles, source: 'drive_api', isRestricted: false });
-    // }
+    const notAllowed = NextResponse.json({ error: 'You can’t open this folder.' }, { status: 403 });
+    const { data: link } = await supabaseAdmin
+      .from('google_drive_links')
+      .select('id, workspace_id, user_id, visibility, department_id, project_id, is_folder, drive_folder_id')
+      .eq('id', linkId)
+      .maybeSingle();
+    if (!link || !link.is_folder || !link.drive_folder_id || link.drive_folder_id !== path[0]) {
+      return notAllowed;
+    }
+    const ctx = await getUserWorkspaceAccessContext(String(link.workspace_id), user.id);
+    const allowed = canUserAccessDocument(
+      {
+        workspace_id: String(link.workspace_id),
+        owner_id: link.user_id,
+        visibility: link.visibility || 'company',
+        department_id: link.department_id || null,
+        project_id: link.project_id || null,
+      },
+      String(link.workspace_id),
+      user.id,
+      ctx
+    );
+    if (!allowed) return notAllowed;
+
+    // Walk down from the linked folder: each next folder must be listed inside the one before.
+    for (let i = 1; i < path.length; i++) {
+      const parent = await listPublicDriveFolderItems(path[i - 1]);
+      const inside = parent.files.some((f) => f.id === path[i] && f.mimeType === FOLDER_MIME);
+      if (!inside) return notAllowed;
+    }
 
     // List Anyone-with-the-link folder contents via Google Drive's embedded view.
-    const publicResult = await listPublicDriveFolderItems(folderId);
+    const publicResult = await listPublicDriveFolderItems(path[path.length - 1]);
     return NextResponse.json({
       files: publicResult.files,
       source: 'public_embed',

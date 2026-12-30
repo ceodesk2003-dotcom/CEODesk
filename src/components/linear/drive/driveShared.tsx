@@ -75,6 +75,8 @@ export interface DriveFileEntry {
 export interface BreadcrumbNode {
   id: string | null;
   name: string;
+  /** On the linked folder: its link, which decides who may open it and what's inside. */
+  linkId?: string;
 }
 
 

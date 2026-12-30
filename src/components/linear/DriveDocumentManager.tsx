@@ -368,8 +368,9 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
     }
   }, [workspaceId, getAuthHeaders]);
 
+  // A folder opens through its linked folder: the link, then each folder from it down.
   const loadFolderContents = useCallback(
-    async (folderId: string) => {
+    async (linkId: string, path: string[]) => {
       folderRequestRef.current?.abort();
       const request = new AbortController();
       folderRequestRef.current = request;
@@ -382,7 +383,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         const headers = await getAuthHeaders();
         if (signal.aborted) return;
         const res = await fetch(
-          `/api/google-drive/files?folderId=${encodeURIComponent(folderId)}`,
+          `/api/google-drive/files?${new URLSearchParams({ linkId, path: path.join(',') }).toString()}`,
           { headers, credentials: 'include', cache: 'no-store', signal }
         );
         const data = await readJson(res);
@@ -460,11 +461,13 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
 //     }
 //   }, []);
 
+  const folderLinkId = breadcrumbs[1]?.linkId || '';
+  const folderPath = breadcrumbs.slice(1).map((b) => b.id).filter(Boolean).join(',');
   useEffect(() => {
-    if (activeFolderId) {
-      loadFolderContents(activeFolderId);
+    if (activeFolderId && folderLinkId && folderPath) {
+      loadFolderContents(folderLinkId, folderPath.split(','));
     }
-  }, [activeFolderId, loadFolderContents]);
+  }, [activeFolderId, folderLinkId, folderPath, loadFolderContents]);
 
   // Connecting, disconnecting, the Drive picker, uploading to Drive and new
   // folders all used the Google Drive connection, which is turned off.
@@ -1115,7 +1118,8 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
       return;
     }
     if (entry.mimeType === 'application/vnd.google-apps.folder') {
-      setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name }]);
+      // The first folder opened is the linked one: it carries its link.
+      setBreadcrumbs((prev) => [...prev, { id: entry.id, name: entry.name, linkId: prev.length === 1 ? entry.linkId : undefined }]);
     } else {
       setIframeLoading(true);
       setPreviewItem(entry);
