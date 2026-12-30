@@ -34,6 +34,9 @@ import {
   getMentionInsertion,
   getMentionSuggestions,
 } from './linear/MentionSupport';
+import { useSeatMembers } from './linear/shell/DemoSeatNames';
+
+const EMPTY_LIST: any[] = [];
 
 const t = linearTokens;
 
@@ -183,7 +186,8 @@ const Chat = ({
   const myUid: string | null = currentUser?.uid || currentUser?.id || null;
   const wsId = workspaceId || currentWorkspace?.id;
   const wsCache = wsId ? getWorkspaceCache(wsId) : null;
-  const mentionMembers = wsCache?.members || [];
+  // In the demo, the visitor's own seat under their name (see lib/demoSeat).
+  const mentionMembers = useSeatMembers(wsCache?.members || EMPTY_LIST);
   const mentionIssues = wsCache?.issues || [];
   const mentionProjects = wsCache?.projects || [];
   const mentionDepartments = wsCache?.departments || [];
@@ -544,6 +548,7 @@ const Chat = ({
                     isHighlighted={matchesHighlightSnippet(item.message.message, highlightSnippet)}
                     highlightRef={highlightedMsgRef}
                     members={mentionMembers}
+                    myUid={myUid}
                     issues={mentionIssues}
                     onOpenMember={(member) => setMentionDetail({ type: 'user', data: member })}
                     onOpenIssue={(issue) => setMentionDetail({ type: 'issue', data: issue })}
@@ -675,6 +680,7 @@ function MessageRow({
   isHighlighted,
   highlightRef,
   members,
+  myUid,
   issues,
   onOpenMember,
   onOpenIssue,
@@ -690,6 +696,8 @@ function MessageRow({
   docs,
 }: {
   docs: LinkedDoc[];
+  /** The signed-in person: their own messages say "You". */
+  myUid?: string | null;
   onReply: (message: ChatMessage) => void;
   /** Given only for your own messages: only the sender can delete one. */
   onDelete?: (message: ChatMessage) => void;
@@ -713,6 +721,8 @@ function MessageRow({
 }) {
   const { message, startsGroup, pending } = item;
   const name = message.message_by || 'Unknown';
+  // Your own messages say "You", not your name (asked for 2026-12-30).
+  const mine = Boolean(myUid && message.message_by_uid === myUid);
   const member = message.message_by_uid ? members.find((m) => m.uid === message.message_by_uid) : null;
   const time = formatTime(message.timestamp);
   const canEdit = useEditWindow(message.timestamp, Boolean(onSaveEdit) && !pending);
@@ -774,9 +784,9 @@ function MessageRow({
         {startsGroup && (
           <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.25, flexWrap: 'wrap', mb: 0.5 }}>
             <Typography sx={{ fontSize: t.typography.fontSize.small, fontWeight: t.typography.weights.medium, color: t.colors.textPrimary }}>
-              {name}
+              {mine ? 'You' : name}
             </Typography>
-            {message.title && (
+            {message.title && !mine && (
               <Typography sx={{ fontSize: t.typography.fontSize.mini, color: t.colors.textMuted }}>
                 {message.title}
               </Typography>
@@ -795,7 +805,7 @@ function MessageRow({
         )}
 
         {message.reply_to_id && (
-          <ReplyQuote original={original} isEarlier={originalIsEarlier} onJump={original ? () => onJumpTo(original.id) : undefined} />
+          <ReplyQuote original={original} myUid={myUid} isEarlier={originalIsEarlier} onJump={original ? () => onJumpTo(original.id) : undefined} />
         )}
         <Box
           sx={{
@@ -895,10 +905,12 @@ function snippet(text: string, max = 90) {
 
 function ReplyQuote({
   original,
+  myUid,
   isEarlier = false,
   onJump,
 }: {
   original: ChatMessage | null;
+  myUid?: string | null;
   isEarlier?: boolean;
   onJump?: () => void;
 }) {
@@ -943,7 +955,7 @@ function ReplyQuote({
         '&:focus-visible': { outline: `1px solid ${t.colors.focusRing}`, outlineOffset: 2, borderRadius: '2px' },
       }}
     >
-      <Box component="span" sx={{ color: t.colors.textSecondary }}>{original.message_by || 'Someone'}</Box>
+      <Box component="span" sx={{ color: t.colors.textSecondary }}>{myUid && original.message_by_uid === myUid ? 'You' : original.message_by || 'Someone'}</Box>
       {': '}
       {snippet(original.message)}
     </Box>
@@ -1103,7 +1115,7 @@ function Composer({
             }}
           >
             <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              Replying to <Box component="span" sx={{ color: t.colors.textSecondary }}>{replyTo.message_by || 'Someone'}</Box>
+              Replying to <Box component="span" sx={{ color: t.colors.textSecondary }}>{currentUserId && replyTo.message_by_uid === currentUserId ? 'yourself' : replyTo.message_by || 'Someone'}</Box>
               {': '}
               {snippet(replyTo.message, 120)}
             </Box>

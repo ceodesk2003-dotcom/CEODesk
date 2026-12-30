@@ -11,6 +11,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import TextButton from '../ui/TextButton';
 import LinkedAnswer, { linkedTextSx } from '../ui/LinkedAnswer';
 import { AskLine, AskSuggestions, askType, settle, srOnly, thinkingSx } from '../ui/AskLine';
+import { useDemoSeat } from '../linear/shell/DemoSeatNames';
 
 type Exchange = { q: string; status: 'thinking' | 'done' | 'error'; answer?: string; error?: string };
 
@@ -44,6 +45,8 @@ export default function AskGodsEye({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const request = useRef(0);
   const { currentUser, currentWorkspace } = useAuth();
+  // In the demo, a question naming the visitor asks about their seat (see lib/demoSeat).
+  const seat = useDemoSeat();
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
   // The demo saves nothing (its visitors share accounts): this visit's conversation stays in the tab.
   const visitKey = currentWorkspace?.isDemo ? demoVisitKey(workspaceId, uid) : null;
@@ -90,7 +93,7 @@ export default function AskGodsEye({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         credentials: 'include',
-        body: JSON.stringify({ query: q, workspaceId: askedIn, history: visitHistory }),
+        body: JSON.stringify({ query: seat ? seat.toSeat(q) : q, workspaceId: askedIn, history: seat && visitHistory ? visitHistory.map((m) => ({ ...m, text: seat.toSeat(m.text) })) : visitHistory }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json?.error || 'GodsEye couldn’t answer that.');

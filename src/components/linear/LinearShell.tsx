@@ -59,6 +59,7 @@ import { useWorkspaceData } from './shell/useWorkspaceData';
 import AppNav, { type NavView } from './shell/AppNav';
 import DemoBar, { DEMO_BAR_HEIGHT, type DemoRole } from './shell/DemoBar';
 import DemoWelcome, { forgetDemoVisitor, useDemoWelcome, useDemoVisitorName } from './shell/DemoWelcome';
+import DemoSeatNames, { useDemoSeat, useSeatMembers } from './shell/DemoSeatNames';
 import DemoRating from './shell/DemoRating';
 import type { SearchTarget } from './CommandPalette';
 import { PROJECT_TABS, type ProjectTab } from './projectTabs';
@@ -256,7 +257,7 @@ export default function LinearShell() {
     departments,
     setDepartments,
     loadingDepartments,
-    members,
+    members: loadedMembers,
     setMembers,
     loadingMembers,
     projects,
@@ -269,6 +270,9 @@ export default function LinearShell() {
     removeIssue,
     refreshMembers,
   } = useWorkspaceData(currentWorkspace?.id);
+  // In the demo, the seat is shown with the visitor's name: in every list, picker, avatar and search (see lib/demoSeat).
+  const seatSwapper = useDemoSeat();
+  const members = useSeatMembers(loadedMembers);
 
   // --- First steps of a new workspace ------------------------------------------
   // Until the owner has invited someone, made a team and added a task, the
@@ -1001,6 +1005,7 @@ export default function LinearShell() {
     <PeopleProvider members={members}>
     {isDemo && <DemoBar current={(userProfile?.demo_role as DemoRole) || null} onLeave={async () => setRatingOpen(true)} />}
     {isDemo && demoRole && demoWelcome.open && <DemoWelcome role={demoRole} onClose={demoWelcome.close} />}
+    {seatSwapper && <DemoSeatNames swap={seatSwapper} />}
     {isDemo && demoRole && (
       <DemoRating open={ratingOpen} name={visitorName} role={demoRole} onStay={() => setRatingOpen(false)} onLeave={leaveDemo} />
     )}
@@ -1287,8 +1292,9 @@ export default function LinearShell() {
             minHeight: 0,
             // Its own layer: nothing in the page (row buttons, sticky bars) can show through the search page.
             isolation: 'isolate',
-            // Room for "New task" above each page's own title row and buttons.
-            pt: canCreateTask ? { md: 3 } : 0,
+            // Room for "New task" above each page's own title row and buttons. The Inbox
+            // puts its titles on that row instead, so the line between its columns reaches the top.
+            pt: canCreateTask && shownView !== 'inbox' ? { md: 3 } : 0,
             animation: 'viewFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
             '@keyframes viewFadeIn': {
               from: { opacity: 0, transform: 'translateY(4px)' },

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs --test src/lib/sections/catalog.test.ts src/lib/search/compose.test.ts",
+    "test:search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mjs --test src/lib/sections/catalog.test.ts src/lib/search/compose.test.ts src/lib/demoSeat.test.ts",
     "memory:process": "node -e \"require('dotenv').config({path:'.env.local'}); fetch('http://localhost:3000/api/ai/memory/process',{method:'POST',headers:{'Content-Type':'application/json','x-cron-secret':process.env.CRON_SECRET||''},body:JSON.stringify({ignoreDebounce:true})}).then(r=>r.json()).then(console.log).catch(console.error)\"",
     "test:ui": "vitest run",
     "test": "npm run test:search && npm run test:ui"

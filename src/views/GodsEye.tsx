@@ -16,6 +16,7 @@ import LinkedAnswer, { linkedTextSx } from '../components/ui/LinkedAnswer';
 import { askSuggestionsFor } from '../lib/home/askSuggestions';
 import { AskLine, AskSuggestions, askType, settle, srOnly, thinkingSx } from '../components/ui/AskLine';
 import { readJson } from '@/lib/utils';
+import { useDemoSeat } from '../components/linear/shell/DemoSeatNames';
 
 export interface GodsEyeSourceTarget {
   kind: 'channel' | 'project_channel' | 'issue' | 'eod' | 'document' | 'godseye';
@@ -63,6 +64,8 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
   const sendRef = useRef<((text: string) => void) | null>(null);
 
   const { currentWorkspace, currentUser, capabilities } = useAuth();
+  // In the demo, a question naming the visitor asks about their seat (see lib/demoSeat).
+  const seat = useDemoSeat();
   const workspaceId: string | undefined = currentWorkspace?.id;
   const uid: string | undefined = currentUser?.uid || currentUser?.id;
   // The demo saves nothing: its visitors share accounts, so the conversation stays in this tab (demoGodsEyeVisit).
@@ -214,7 +217,7 @@ const GodsEye: React.FC<GodsEyeProps> = ({ onNavigateSource, issues, onOpenIssue
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({ query: userMessage.text, workspaceId: askedInWorkspace, history: visitHistory }),
+        body: JSON.stringify({ query: seat ? seat.toSeat(userMessage.text) : userMessage.text, workspaceId: askedInWorkspace, history: seat && visitHistory ? visitHistory.map((m) => ({ ...m, text: seat.toSeat(m.text) })) : visitHistory }),
       });
       const data = await readJson(res);
       if (!res.ok) {

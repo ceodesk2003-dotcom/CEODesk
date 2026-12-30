@@ -94,6 +94,11 @@ export default function InboxView({
   const openPerson = openUid ? byUid.get(openUid) : null;
   const open = Boolean(openUid);
 
+  // Both columns start on the row of the page's "New task" button, so the
+  // Inbox opens with no empty band above it (asked for 2026-12-30).
+  const top = { xs: 4, md: 5 };
+  const topOpen = { xs: 2, md: 5 };
+
   return (
     <Box sx={{ flex: 1, display: 'flex', minHeight: 0, height: '100%', overflow: 'hidden' }}>
       {/* The people */}
@@ -109,7 +114,7 @@ export default function InboxView({
           minHeight: 0,
         }}
       >
-        <Box sx={{ px: { xs: 2.5, md: 4 }, pt: { xs: 4, md: 9 }, pb: 2, flexShrink: 0 }}>
+        <Box sx={{ px: { xs: 2.5, md: 4 }, pt: top, pb: 2, flexShrink: 0 }}>
           <Typography
             component="h1"
             sx={{ fontSize: t.typography.fontSize.title2, fontWeight: t.typography.weights.normal, letterSpacing: t.typography.tracking.title, color: t.colors.textPrimary }}
@@ -184,7 +189,7 @@ export default function InboxView({
       <Box sx={{ flex: 1, display: { xs: open ? 'flex' : 'none', md: 'flex' }, flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
         {open ? (
           <>
-            <Box sx={{ px: { xs: 2.5, md: 6 }, pt: { xs: 2, md: 9 }, pb: 1, flexShrink: 0 }}>
+            <Box sx={{ px: { xs: 2.5, md: 6 }, pt: topOpen, pb: 1, flexShrink: 0 }}>
               <TextButton onClick={() => setOpenUid(null)} sx={{ display: { xs: 'inline-flex', md: 'none' }, ml: -1, mb: 1.5 }}>
                 Everyone
               </TextButton>
@@ -214,9 +219,12 @@ export default function InboxView({
             </Box>
           </>
         ) : (
-          <Box sx={{ px: 6, pt: 9 }}>
-            <Typography sx={{ fontSize: t.typography.fontSize.body, color: t.colors.textTertiary }}>
-              Choose someone to message.
+          <Box sx={{ px: 6, pt: top }}>
+            {/* On the same line as the "Inbox" title: a line of the title's size, holding smaller words on its baseline. */}
+            <Typography sx={{ fontSize: t.typography.fontSize.title2, letterSpacing: t.typography.tracking.title }}>
+              <Box component="span" sx={{ fontSize: t.typography.fontSize.body, letterSpacing: t.typography.tracking.body, color: t.colors.textTertiary }}>
+                Choose someone to message.
+              </Box>
             </Typography>
           </Box>
         )}
