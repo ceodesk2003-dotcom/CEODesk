@@ -50,7 +50,7 @@ import {
 export type { DocumentVisibility } from './drive/driveShared';
 
 import { forgetLinkedDocs } from '../../lib/linkedDocs';
-import { addDemoVisitDoc, isVisitDocId, removeDemoVisitDoc, useDemoVisitDocs } from '../../lib/demoDocsVisit';
+import { addDemoVisitDoc, isVisitDocId, removeDemoVisitDoc, updateDemoVisitDoc, useDemoVisitDocs } from '../../lib/demoDocsVisit';
 
 export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
   departments: departmentsProp,
@@ -330,8 +330,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         setIsWorkspaceAdmin(data.isAdmin);
       }
 
-      // Fetch AI indexing statuses for GodsEye (only when a real workspace is selected)
-      if (workspaceId && workspaceId !== 'default') {
+      // What GodsEye has read comes in the same answer; ask separately only if it didn't.
+      let aiDocuments: any[] | null = Array.isArray(data.aiDocuments) ? data.aiDocuments : null;
+      if (!aiDocuments) {
+        // The list is ready: show it now, GodsEye's status follows.
+        if (statusRequestRef.current === request) setLoading(false);
         try {
           const aiRes = await fetch(
             `/api/ai/ingest?workspaceId=${encodeURIComponent(workspaceId)}`,
@@ -340,17 +343,21 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
           if (aiRes.ok) {
             const aiData = await readJson(aiRes);
             if (signal.aborted) return;
-            const map: Record<string, any> = {};
-            (aiData.documents || []).forEach((d: any) => {
-              if (d.source_ref) map[d.source_ref] = d;
-              if (d.document_name) map[`name:${d.document_name}`] = d;
-            });
-            setAiDocsByRef(map);
-            snapshot.aiDocsByRef = map;
+            aiDocuments = aiData.documents || [];
           }
         } catch {
           // Non-fatal if AI tables not yet queried
         }
+      }
+      if (aiDocuments) {
+        const map: Record<string, any> = {};
+        aiDocuments.forEach((d: any) => {
+          if (d.source_ref) map[d.source_ref] = d;
+          if (d.document_name) map[`name:${d.document_name}`] = d;
+        });
+        setAiDocsByRef(map);
+        snapshot.aiDocsByRef = map;
+        setWorkspaceCacheField(workspaceId, 'drive', snapshot);
       }
     } catch (err: any) {
       if (signal.aborted || isAbortError(err)) return;
@@ -1290,6 +1297,11 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
         myProjects={myProjects}
         departmentsList={departmentsList}
         projectsList={projectsList}
+        saveLocally={(linkId, change) => {
+          if (!isVisitDocId(linkId)) return false;
+          updateDemoVisitDoc(linkId, change);
+          return true;
+        }}
       />
 
       <AddDriveLinkModal
@@ -1602,7 +1614,7 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                 ...(indexable && indexingNow
                   ? [{ text: 'Reading…', hint: 'GodsEye is reading this file' }]
                   : indexable && aiStatus === 'indexed'
-                  ? [{ text: 'In GodsEye', color: t.colors.done, hint: 'GodsEye can answer from this file' }]
+                  ? [{ text: 'Read by GodsEye', color: t.colors.done, hint: 'GodsEye can answer from this file' }]
                   : indexable && aiStatus === 'failed'
                   ? [{ text: 'GodsEye failed', color: t.colors.risk, hint: aiDocRecord?.error_message || 'GodsEye couldn’t read this file' }]
                   : []),
@@ -1791,9 +1803,10 @@ export const DriveDocumentManager: React.FC<DriveDocumentManagerProps> = ({
                             </Tooltip>
                           ) : null,
                           // Access: the person who added it, or a manager (the server checks too).
-                          entry.linkId && !isDemo && (entry.userId === currentUserId || isWorkspaceAdmin) ? (
+                          // In the demo, only the docs this visitor added (the shared sample stays as it is).
+                          entry.linkId && (isDemo ? isVisitDocId(entry.linkId) : entry.userId === currentUserId || isWorkspaceAdmin) ? (
                             <Tooltip key="access" title="Choose who can see it: everyone, a team, a project, or only you" placement="left" enterDelay={300}>
-                              <MenuItem onClick={() => handleOpenMoveModal(entry)}>Access</MenuItem>
+                              <MenuItem onClick={() => handleOpenMoveModal(entry)}>Change access</MenuItem>
                             </Tooltip>
                           ) : null,
                           canChoose && aiStatus === 'indexed' && !indexingNow ? (

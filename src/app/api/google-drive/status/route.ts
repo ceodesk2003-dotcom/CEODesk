@@ -49,7 +49,23 @@ export async function GET(request: NextRequest) {
     if (!UUID_REGEX.test(workspaceId)) {
       return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 });
     }
-    const ctx = await getUserWorkspaceAccessContext(workspaceId, user.id);
+    // One trip: who you are in the workspace, its links, and what GodsEye has read, side by side.
+    const [ctx, linksResult, aiDocsResult] = await Promise.all([
+      getUserWorkspaceAccessContext(workspaceId, user.id),
+      supabaseAdmin
+        .from('google_drive_links')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .order('is_folder', { ascending: false })
+        .order('created_at', { ascending: false }),
+      supabaseAdmin
+        .from('ai_documents')
+        .select(
+          'id, workspace_id, document_name, source_type, source_ref, mime_type, visibility, department_id, project_id, owner_id, total_pages, indexing_status, error_message, created_at, updated_at'
+        )
+        .eq('workspace_id', workspaceId)
+        .order('updated_at', { ascending: false }),
+    ]);
     if (!ctx.isMember) {
       return NextResponse.json({ error: 'You are not a member of this workspace.' }, { status: 403 });
     }
@@ -66,12 +82,7 @@ export async function GET(request: NextRequest) {
     //   connected = false;
     // }
 
-    const { data: links, error: linksError } = await supabaseAdmin
-      .from('google_drive_links')
-      .select('*')
-      .eq('workspace_id', workspaceId)
-      .order('is_folder', { ascending: false })
-      .order('created_at', { ascending: false });
+    const { data: links, error: linksError } = linksResult;
 
     if (linksError) {
       if (linksError.code === 'PGRST205') {
@@ -105,6 +116,12 @@ export async function GET(request: NextRequest) {
         ctx
       )
     );
+    // GodsEye's copies, by the same rule (null if that table couldn't be read: the page then asks separately).
+    const aiDocuments = aiDocsResult.error
+      ? null
+      : (aiDocsResult.data || []).filter((doc: any) =>
+          canUserAccessDocument(doc, workspaceId, user.id, ctx)
+        );
     const userDeptIds = ctx.userDeptIds;
     const userProjIds = ctx.userProjIds;
     const isAdmin = ctx.isCeo;
@@ -114,6 +131,7 @@ export async function GET(request: NextRequest) {
       googleEmail,
       accessToken,
       links: visibleLinks,
+      aiDocuments,
       userDepartmentIds: Array.from(userDeptIds),
       userProjectIds: Array.from(userProjIds),
       isAdmin,

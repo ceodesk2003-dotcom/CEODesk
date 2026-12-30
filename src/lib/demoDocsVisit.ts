@@ -54,6 +54,14 @@ export function addDemoVisitDoc(item: Omit<LinkedDriveItem, 'id' | 'created_at'>
   return doc;
 }
 
+/** Changes who can see a doc this visitor added (in this browser only). */
+export function updateDemoVisitDoc(
+  id: string,
+  change: Pick<LinkedDriveItem, 'scope' | 'visibility' | 'department_id' | 'project_id'>
+) {
+  write(read().map((l) => (l.id === id ? { ...l, ...change } : l)));
+}
+
 export function removeDemoVisitDoc(id: string) {
   write(read().filter((l) => l.id !== id));
 }

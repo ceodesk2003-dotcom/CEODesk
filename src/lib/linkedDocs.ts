@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from './supabaseClient';
+import { setWorkspaceCacheField } from './sessionCache';
 
 /** A doc linked in CEODesk, as far as mentions need it. */
 export type LinkedDoc = { id: string; name: string; isFolder: boolean };
@@ -145,6 +146,8 @@ export function forgetLinkedDocs(workspaceId?: string | null) {
 export function reloadWorkspaceDocs(workspaceId?: string | null): Promise<void> {
   if (!workspaceId) return Promise.resolve();
   delete cache[workspaceId];
+  // The Docs page keeps its own copy for a couple of minutes: drop it so the new doc shows there too.
+  setWorkspaceCacheField(workspaceId, 'drive', undefined);
   return load(workspaceId).then(
     () => undefined,
     () => undefined

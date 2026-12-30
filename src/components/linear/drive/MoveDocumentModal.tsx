@@ -22,6 +22,11 @@ type MoveDocumentModalProps = {
   myProjects: any[];
   departmentsList: any[];
   projectsList: any[];
+  /** Demo: a doc the visitor added changes in their browser only, never on the server. */
+  saveLocally?: (
+    linkId: string,
+    change: { scope: 'company' | 'team' | 'project'; visibility: DocumentVisibility; department_id: string | null; project_id: string | null }
+  ) => boolean;
 }
 
 /** Changes who can access a linked Drive document (company, team, project or private). */
@@ -37,6 +42,7 @@ export default function MoveDocumentModal({
   myProjects,
   departmentsList,
   projectsList,
+  saveLocally,
 }: MoveDocumentModalProps) {
   const [moveVisibility, setMoveVisibility] = useState<DocumentVisibility>('company');
   const [moveDepartmentId, setMoveDepartmentId] = useState<string>('');
@@ -71,23 +77,33 @@ export default function MoveDocumentModal({
           ? 'project'
           : 'company';
 
-      const headers = await getAuthHeaders('application/json');
-      const res = await fetch('/api/google-drive/status', {
-        method: 'PATCH',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({
-          id: moveTarget.linkId,
-          scope,
-          visibility: moveVisibility,
-          departmentId: moveVisibility === 'team' ? moveDepartmentId : null,
-          projectId: moveVisibility === 'project' ? moveProjectId : null,
-        }),
+      const departmentId = moveVisibility === 'team' ? moveDepartmentId : null;
+      const projectId = moveVisibility === 'project' ? moveProjectId : null;
+      const savedHere = saveLocally?.(moveTarget.linkId, {
+        scope,
+        visibility: moveVisibility,
+        department_id: departmentId,
+        project_id: projectId,
       });
-      const data = await readJson(res);
-      if (!res.ok) throw new Error(data.error || 'Failed to update document structure.');
+      if (!savedHere) {
+        const headers = await getAuthHeaders('application/json');
+        const res = await fetch('/api/google-drive/status', {
+          method: 'PATCH',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({
+            id: moveTarget.linkId,
+            scope,
+            visibility: moveVisibility,
+            departmentId,
+            projectId,
+          }),
+        });
+        const data = await readJson(res);
+        if (!res.ok) throw new Error(data.error || 'Failed to update document structure.');
 
-      await loadStatus({ silent: true });
+        await loadStatus({ silent: true });
+      }
       setMoveModalOpen(false);
       const who = { company: 'everyone', team: 'one team', project: 'one project', private: 'only you' }[moveVisibility] || 'everyone';
       setSuccessMsg(`${moveTarget?.name || 'The document'} is now visible to ${who}.`);

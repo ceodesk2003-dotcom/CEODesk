@@ -13,6 +13,7 @@ import TextButton from '../ui/TextButton';
 import { RowListSkeleton } from './ShimmerSkeleton';
 import AddDriveLinkModal from './drive/AddDriveLinkModal';
 import { getFileTypeMeta, type LinkedDriveItem } from './drive/driveShared';
+import { addDemoVisitDoc, useDemoVisitDocs } from '../../lib/demoDocsVisit';
 
 const sameYear = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const otherYear = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -56,10 +57,35 @@ export default function DocsTab({
   /** To name who added each doc (the saved name may be an email's first part). */
   members?: any[];
 }) {
-  const { currentWorkspace } = useAuth();
+  const { currentWorkspace, user } = useAuth();
   const toast = useToast();
   const workspaceId = currentWorkspace?.id;
-  const { status, docs, myTeamIds, myProjectIds, isAdmin, retry } = useWorkspaceDocs(workspaceId);
+  const { status, docs: savedDocs, myTeamIds, myProjectIds, isAdmin, retry } = useWorkspaceDocs(workspaceId);
+  // Demo: docs this visitor added live in their browser only; they show here as on the Docs page.
+  const isDemo = Boolean(currentWorkspace?.isDemo);
+  const visitDocs = useDemoVisitDocs(isDemo);
+  const docs = useMemo<WorkspaceDoc[]>(
+    () =>
+      visitDocs.length === 0
+        ? savedDocs
+        : [
+            ...savedDocs,
+            ...visitDocs.map((l) => ({
+              id: l.id,
+              name: l.name,
+              isFolder: Boolean(l.is_folder),
+              url: l.web_view_link || null,
+              mimeType: l.mime_type || null,
+              visibility: l.visibility || 'company',
+              departmentId: l.department_id || null,
+              projectId: l.project_id || null,
+              addedBy: l.uploader_name || null,
+              addedById: l.user_id || null,
+              addedAt: l.created_at || null,
+            })),
+          ],
+    [savedDocs, visitDocs]
+  );
   const [adding, setAdding] = useState(false);
 
   const teamId = 'teamId' in scope ? scope.teamId : null;
@@ -169,6 +195,13 @@ export default function DocsTab({
           defaultProjectId={projectId || ''}
           myDepartments={myDepartments}
           myProjects={myProjects}
+          saveLocally={
+            isDemo
+              ? (item) => {
+                  addDemoVisitDoc({ ...item, user_id: user?.id || null, uploader_name: user?.name || null });
+                }
+              : undefined
+          }
         />
       )}
     </Box>
